@@ -42,6 +42,11 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuTrigger,
+} from "@/components/ui/context-menu";
+import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -537,137 +542,141 @@ export function KnowledgeBrowser({
                     name: folder.name,
                     from: folder.parentId,
                   };
+                  const folderMenuItems = (
+                    <>
+                      <DropdownMenuItem
+                        onClick={() => queue.pick(target(folder.id))}
+                      >
+                        <UploadIcon />
+                        Subir archivos aquí
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onClick={() => askNewFolder(folder.id)}>
+                        <FolderPlusIcon />
+                        Nueva subcarpeta
+                      </DropdownMenuItem>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem onClick={() => askRenameFolder(folder)}>
+                        <PencilIcon />
+                        Renombrar
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onClick={() => setMoveRequest(item)}>
+                        <ArrowRightLeftIcon />
+                        Mover a…
+                      </DropdownMenuItem>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem
+                        variant="destructive"
+                        onClick={() =>
+                          stats.files === 0 && stats.folders === 0
+                            ? deleteFolder(folder)
+                            : setDeletingFolder(folder)
+                        }
+                      >
+                        <Trash2Icon />
+                        Eliminar
+                      </DropdownMenuItem>
+                    </>
+                  );
                   return (
                     <motion.li
                       key={folder.id}
                       {...rowMotion}
                       className="overflow-hidden"
                     >
-                      <div
-                        data-drop-folder={folder.id}
-                        draggable
-                        onDragStart={(event) => startDrag(event, item)}
-                        onDragEnd={endDrag}
-                        style={style}
-                        className={cn(
-                          rowGrid,
-                          "hover:bg-muted",
-                          highlighted && "bg-primary/5 hover:bg-primary/5",
-                          isTarget && "ring-2 ring-primary ring-inset",
-                          dragged?.id === folder.id && "opacity-50",
-                        )}
-                      >
-                        <span className="flex items-center gap-1">
-                          <ChevronRightIcon
-                            aria-hidden
-                            className={cn(
-                              "size-4 text-muted-foreground transition-transform",
-                              open && "rotate-90",
-                            )}
-                          />
-                          <span className="flex size-9 items-center justify-center rounded-full bg-primary/10">
-                            {open ? (
-                              <FolderOpenIcon className="size-4 text-primary" />
-                            ) : (
-                              <FolderIcon className="size-4 text-primary" />
-                            )}
+                      <ContextMenu>
+                        <ContextMenuTrigger
+                          data-drop-folder={folder.id}
+                          draggable
+                          onDragStart={(event) => startDrag(event, item)}
+                          onDragEnd={endDrag}
+                          style={style}
+                          className={cn(
+                            rowGrid,
+                            "hover:bg-muted data-popup-open:bg-muted",
+                            highlighted && "bg-primary/5 hover:bg-primary/5",
+                            isTarget && "ring-2 ring-primary ring-inset",
+                            dragged?.id === folder.id && "opacity-50",
+                          )}
+                        >
+                          <span className="flex items-center gap-1">
+                            <ChevronRightIcon
+                              aria-hidden
+                              className={cn(
+                                "size-4 text-muted-foreground transition-transform",
+                                open && "rotate-90",
+                              )}
+                            />
+                            <span className="flex size-9 items-center justify-center rounded-full bg-primary/10">
+                              {open ? (
+                                <FolderOpenIcon className="size-4 text-primary" />
+                              ) : (
+                                <FolderIcon className="size-4 text-primary" />
+                              )}
+                            </span>
                           </span>
-                        </span>
-                        <div className="flex min-w-0 flex-col gap-0.5">
-                          <button
-                            type="button"
-                            aria-expanded={open}
-                            onClick={() => setOpen(folder.id, !open)}
-                            className="min-w-0 truncate text-left text-sm font-medium outline-none after:absolute after:inset-0 focus-visible:underline"
-                          >
-                            {folder.name}
-                          </button>
-                          <span className="truncate text-xs text-muted-foreground tabular-nums">
-                            {isTarget && !dragged ? (
-                              <span className="font-medium text-primary">
-                                Suelta para subir aquí
-                              </span>
-                            ) : isTarget ? (
-                              <span className="font-medium text-primary">
-                                Suelta para mover aquí
-                              </span>
-                            ) : (
-                              <>
-                                {describeContents(stats)}
-                                <span className="@3xl/content:hidden">
-                                  {" "}
-                                  · {formatNumber(stats.chars)} caracteres
+                          <div className="flex min-w-0 flex-col gap-0.5">
+                            <button
+                              type="button"
+                              aria-expanded={open}
+                              onClick={() => setOpen(folder.id, !open)}
+                              className="min-w-0 truncate text-left text-sm font-medium outline-none after:absolute after:inset-0 focus-visible:underline"
+                            >
+                              {folder.name}
+                            </button>
+                            <span className="truncate text-xs text-muted-foreground tabular-nums">
+                              {isTarget && !dragged ? (
+                                <span className="font-medium text-primary">
+                                  Suelta para subir aquí
                                 </span>
-                              </>
-                            )}
+                              ) : isTarget ? (
+                                <span className="font-medium text-primary">
+                                  Suelta para mover aquí
+                                </span>
+                              ) : (
+                                <>
+                                  {describeContents(stats)}
+                                  <span className="@3xl/content:hidden">
+                                    {" "}
+                                    · {formatNumber(stats.chars)} caracteres
+                                  </span>
+                                </>
+                              )}
+                            </span>
+                          </div>
+                          <span className="hidden text-right text-sm tabular-nums @3xl/content:block">
+                            {formatNumber(stats.chars)}
+                            <span className="block text-xs text-muted-foreground">
+                              caracteres
+                            </span>
                           </span>
-                        </div>
-                        <span className="hidden text-right text-sm tabular-nums @3xl/content:block">
-                          {formatNumber(stats.chars)}
-                          <span className="block text-xs text-muted-foreground">
-                            caracteres
-                          </span>
-                        </span>
-                        <span className="hidden @3xl/content:block" />
-                        <div className="relative">
-                          <DropdownMenu>
-                            <DropdownMenuTrigger
-                              render={
-                                <Button
-                                  variant="ghost"
-                                  size="icon-sm"
-                                  className="max-md:size-9"
-                                  aria-label={`Acciones para la carpeta ${folder.name}`}
-                                />
-                              }
-                            >
-                              <EllipsisVerticalIcon />
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent
-                              align="end"
-                              className="min-w-48"
-                            >
-                              <DropdownMenuItem
-                                onClick={() => queue.pick(target(folder.id))}
-                              >
-                                <UploadIcon />
-                                Subir archivos aquí
-                              </DropdownMenuItem>
-                              <DropdownMenuItem
-                                onClick={() => askNewFolder(folder.id)}
-                              >
-                                <FolderPlusIcon />
-                                Nueva subcarpeta
-                              </DropdownMenuItem>
-                              <DropdownMenuSeparator />
-                              <DropdownMenuItem
-                                onClick={() => askRenameFolder(folder)}
-                              >
-                                <PencilIcon />
-                                Renombrar
-                              </DropdownMenuItem>
-                              <DropdownMenuItem
-                                onClick={() => setMoveRequest(item)}
-                              >
-                                <ArrowRightLeftIcon />
-                                Mover a…
-                              </DropdownMenuItem>
-                              <DropdownMenuSeparator />
-                              <DropdownMenuItem
-                                variant="destructive"
-                                onClick={() =>
-                                  stats.files === 0 && stats.folders === 0
-                                    ? deleteFolder(folder)
-                                    : setDeletingFolder(folder)
+                          <span className="hidden @3xl/content:block" />
+                          <div className="relative">
+                            <DropdownMenu>
+                              <DropdownMenuTrigger
+                                render={
+                                  <Button
+                                    variant="ghost"
+                                    size="icon-sm"
+                                    className="max-md:size-9"
+                                    aria-label={`Acciones para la carpeta ${folder.name}`}
+                                  />
                                 }
                               >
-                                <Trash2Icon />
-                                Eliminar
-                              </DropdownMenuItem>
-                            </DropdownMenuContent>
-                          </DropdownMenu>
-                        </div>
-                      </div>
+                                <EllipsisVerticalIcon />
+                              </DropdownMenuTrigger>
+                              <DropdownMenuContent
+                                align="end"
+                                className="min-w-48"
+                              >
+                                {folderMenuItems}
+                              </DropdownMenuContent>
+                            </DropdownMenu>
+                          </div>
+                        </ContextMenuTrigger>
+                        <ContextMenuContent className="min-w-48">
+                          {folderMenuItems}
+                        </ContextMenuContent>
+                      </ContextMenu>
                     </motion.li>
                   );
                 }
@@ -679,180 +688,183 @@ export function KnowledgeBrowser({
                   name: file.name,
                   from: file.folderId,
                 };
+                const fileMenuItems = (
+                  <>
+                    {previewKind !== "none" ? (
+                      <DropdownMenuItem onClick={() => onPreview(file)}>
+                        <EyeIcon />
+                        {previewKind === "image" || previewKind === "pdf"
+                          ? "Previsualizar"
+                          : "Ver texto"}
+                      </DropdownMenuItem>
+                    ) : null}
+                    {file.hasFile ? (
+                      <DropdownMenuItem onClick={() => void downloadFile(file)}>
+                        <DownloadIcon />
+                        Descargar archivo
+                      </DropdownMenuItem>
+                    ) : null}
+                    {(file.visibility === "public" && file.charCount > 0) ||
+                    (file.visibility === "internal" && file.hasFile) ? (
+                      <DropdownMenuItem onClick={() => toggleVisibility(file)}>
+                        {file.visibility === "public" ? (
+                          <>
+                            <LockIcon />
+                            Hacer interno (solo conocimiento)
+                          </>
+                        ) : (
+                          <>
+                            <GlobeIcon />
+                            Hacer público (enviable al lead)
+                          </>
+                        )}
+                      </DropdownMenuItem>
+                    ) : null}
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem onClick={() => askRenameFile(file)}>
+                      <PencilIcon />
+                      Renombrar
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => setMoveRequest(item)}>
+                      <ArrowRightLeftIcon />
+                      Mover a…
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onClick={() => {
+                        setReplacing(file);
+                        replaceInput.current?.click();
+                      }}
+                    >
+                      <RefreshCwIcon />
+                      Reemplazar
+                    </DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem
+                      variant="destructive"
+                      onClick={() => setDeletingFile(file)}
+                    >
+                      <Trash2Icon />
+                      Eliminar
+                    </DropdownMenuItem>
+                  </>
+                );
                 return (
                   <motion.li
                     key={file.id}
                     {...rowMotion}
                     className="overflow-hidden"
                   >
-                    <div
-                      data-drop-folder={file.folderId ?? ""}
-                      draggable
-                      onDragStart={(event) => startDrag(event, item)}
-                      onDragEnd={endDrag}
-                      style={style}
-                      className={cn(
-                        rowGrid,
-                        "hover:bg-muted",
-                        highlighted && "bg-primary/5 hover:bg-primary/5",
-                        dragged?.id === file.id && "opacity-50",
-                      )}
-                    >
-                      <span className="flex items-center gap-1">
-                        <span
-                          aria-hidden
-                          className="hidden size-4 @3xl/content:block"
-                        />
-                        <span className="flex size-9 items-center justify-center rounded-full bg-primary/10 text-primary">
-                          <FormatIcon format={file.format} />
-                        </span>
-                      </span>
-                      <div className="flex min-w-0 flex-col gap-0.5">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            previewKind !== "none"
-                              ? onPreview(file)
-                              : file.hasFile
-                                ? void downloadFile(file)
-                                : undefined
-                          }
-                          className="flex min-w-0 items-center gap-2 text-left text-sm font-medium outline-none after:absolute after:inset-0 focus-visible:underline"
-                        >
-                          <span className="truncate">{file.name}</span>
-                          <VisibilityBadge
-                            visibility={file.visibility}
-                            className="hidden py-0.5 @3xl/content:inline-flex"
-                          />
-                          {upload.isPending && replacing?.id === file.id ? (
-                            <Spinner className="size-3.5 shrink-0" />
-                          ) : null}
-                        </button>
-                        <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground tabular-nums">
-                          {/* Below @3xl the badge sits here, so the name keeps the whole line. */}
-                          <VisibilityBadge
-                            visibility={file.visibility}
-                            className="inline-flex leading-4 @3xl/content:hidden"
-                          />
-                          <span className="truncate">
-                            {file.formatLabel} · {formatBytes(file.sizeBytes)}
-                            {file.description ? ` · ${file.description}` : ""}
-                            {file.charCount > 0 ? (
-                              <span className="@3xl/content:hidden">
-                                {" "}
-                                · {formatNumber(file.charCount)} caracteres
-                              </span>
-                            ) : null}
-                          </span>
-                        </span>
-                      </div>
-                      <span className="hidden text-right text-sm tabular-nums @3xl/content:block">
-                        {file.charCount > 0 ? (
-                          <>
-                            {formatNumber(file.charCount)}
-                            <span className="block text-xs text-muted-foreground">
-                              caracteres
-                            </span>
-                          </>
-                        ) : (
-                          <span className="text-xs text-muted-foreground">
-                            Solo archivo
-                          </span>
+                    <ContextMenu>
+                      <ContextMenuTrigger
+                        data-drop-folder={file.folderId ?? ""}
+                        draggable
+                        onDragStart={(event) => startDrag(event, item)}
+                        onDragEnd={endDrag}
+                        style={style}
+                        className={cn(
+                          rowGrid,
+                          "hover:bg-muted data-popup-open:bg-muted",
+                          highlighted && "bg-primary/5 hover:bg-primary/5",
+                          dragged?.id === file.id && "opacity-50",
                         )}
-                      </span>
-                      <span className="hidden min-w-0 text-right text-sm text-muted-foreground @3xl/content:block">
-                        {formatRelative(file.updatedAt)}
-                        {file.uploadedBy ? (
-                          <span className="block truncate text-xs">
-                            {file.uploadedBy}
+                      >
+                        <span className="flex items-center gap-1">
+                          <span
+                            aria-hidden
+                            className="hidden size-4 @3xl/content:block"
+                          />
+                          <span className="flex size-9 items-center justify-center rounded-full bg-primary/10 text-primary">
+                            <FormatIcon format={file.format} />
                           </span>
-                        ) : null}
-                      </span>
-                      <div className="relative">
-                        <DropdownMenu>
-                          <DropdownMenuTrigger
-                            render={
-                              <Button
-                                variant="ghost"
-                                size="icon-sm"
-                                className="max-md:size-9"
-                                aria-label={`Acciones para ${file.name}`}
-                              />
+                        </span>
+                        <div className="flex min-w-0 flex-col gap-0.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              previewKind !== "none"
+                                ? onPreview(file)
+                                : file.hasFile
+                                  ? void downloadFile(file)
+                                  : undefined
                             }
+                            className="flex min-w-0 items-center gap-2 text-left text-sm font-medium outline-none after:absolute after:inset-0 focus-visible:underline"
                           >
-                            <EllipsisVerticalIcon />
-                          </DropdownMenuTrigger>
-                          <DropdownMenuContent align="end" className="min-w-52">
-                            {previewKind !== "none" ? (
-                              <DropdownMenuItem onClick={() => onPreview(file)}>
-                                <EyeIcon />
-                                {previewKind === "image" ||
-                                previewKind === "pdf"
-                                  ? "Previsualizar"
-                                  : "Ver texto"}
-                              </DropdownMenuItem>
+                            <span className="truncate">{file.name}</span>
+                            <VisibilityBadge
+                              visibility={file.visibility}
+                              className="hidden py-0.5 @3xl/content:inline-flex"
+                            />
+                            {upload.isPending && replacing?.id === file.id ? (
+                              <Spinner className="size-3.5 shrink-0" />
                             ) : null}
-                            {file.hasFile ? (
-                              <DropdownMenuItem
-                                onClick={() => void downloadFile(file)}
-                              >
-                                <DownloadIcon />
-                                Descargar archivo
-                              </DropdownMenuItem>
-                            ) : null}
-                            {(file.visibility === "public" &&
-                              file.charCount > 0) ||
-                            (file.visibility === "internal" && file.hasFile) ? (
-                              <DropdownMenuItem
-                                onClick={() => toggleVisibility(file)}
-                              >
-                                {file.visibility === "public" ? (
-                                  <>
-                                    <LockIcon />
-                                    Hacer interno (solo conocimiento)
-                                  </>
-                                ) : (
-                                  <>
-                                    <GlobeIcon />
-                                    Hacer público (enviable al lead)
-                                  </>
-                                )}
-                              </DropdownMenuItem>
-                            ) : null}
-                            <DropdownMenuSeparator />
-                            <DropdownMenuItem
-                              onClick={() => askRenameFile(file)}
+                          </button>
+                          <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground tabular-nums">
+                            {/* Below @3xl the badge sits here, so the name keeps the whole line. */}
+                            <VisibilityBadge
+                              visibility={file.visibility}
+                              className="inline-flex leading-4 @3xl/content:hidden"
+                            />
+                            <span className="truncate">
+                              {file.formatLabel} · {formatBytes(file.sizeBytes)}
+                              {file.description ? ` · ${file.description}` : ""}
+                              {file.charCount > 0 ? (
+                                <span className="@3xl/content:hidden">
+                                  {" "}
+                                  · {formatNumber(file.charCount)} caracteres
+                                </span>
+                              ) : null}
+                            </span>
+                          </span>
+                        </div>
+                        <span className="hidden text-right text-sm tabular-nums @3xl/content:block">
+                          {file.charCount > 0 ? (
+                            <>
+                              {formatNumber(file.charCount)}
+                              <span className="block text-xs text-muted-foreground">
+                                caracteres
+                              </span>
+                            </>
+                          ) : (
+                            <span className="text-xs text-muted-foreground">
+                              Solo archivo
+                            </span>
+                          )}
+                        </span>
+                        <span className="hidden min-w-0 text-right text-sm text-muted-foreground @3xl/content:block">
+                          {formatRelative(file.updatedAt)}
+                          {file.uploadedBy ? (
+                            <span className="block truncate text-xs">
+                              {file.uploadedBy}
+                            </span>
+                          ) : null}
+                        </span>
+                        <div className="relative">
+                          <DropdownMenu>
+                            <DropdownMenuTrigger
+                              render={
+                                <Button
+                                  variant="ghost"
+                                  size="icon-sm"
+                                  className="max-md:size-9"
+                                  aria-label={`Acciones para ${file.name}`}
+                                />
+                              }
                             >
-                              <PencilIcon />
-                              Renombrar
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                              onClick={() => setMoveRequest(item)}
+                              <EllipsisVerticalIcon />
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent
+                              align="end"
+                              className="min-w-52"
                             >
-                              <ArrowRightLeftIcon />
-                              Mover a…
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                              onClick={() => {
-                                setReplacing(file);
-                                replaceInput.current?.click();
-                              }}
-                            >
-                              <RefreshCwIcon />
-                              Reemplazar
-                            </DropdownMenuItem>
-                            <DropdownMenuSeparator />
-                            <DropdownMenuItem
-                              variant="destructive"
-                              onClick={() => setDeletingFile(file)}
-                            >
-                              <Trash2Icon />
-                              Eliminar
-                            </DropdownMenuItem>
-                          </DropdownMenuContent>
-                        </DropdownMenu>
-                      </div>
-                    </div>
+                              {fileMenuItems}
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+                        </div>
+                      </ContextMenuTrigger>
+                      <ContextMenuContent className="min-w-52">
+                        {fileMenuItems}
+                      </ContextMenuContent>
+                    </ContextMenu>
                   </motion.li>
                 );
               })}
