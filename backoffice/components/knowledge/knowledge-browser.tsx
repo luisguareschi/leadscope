@@ -542,137 +542,141 @@ export function KnowledgeBrowser({
                     name: folder.name,
                     from: folder.parentId,
                   };
+                  const folderMenuItems = (
+                    <>
+                      <DropdownMenuItem
+                        onClick={() => queue.pick(target(folder.id))}
+                      >
+                        <UploadIcon />
+                        Subir archivos aquí
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onClick={() => askNewFolder(folder.id)}>
+                        <FolderPlusIcon />
+                        Nueva subcarpeta
+                      </DropdownMenuItem>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem onClick={() => askRenameFolder(folder)}>
+                        <PencilIcon />
+                        Renombrar
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onClick={() => setMoveRequest(item)}>
+                        <ArrowRightLeftIcon />
+                        Mover a…
+                      </DropdownMenuItem>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem
+                        variant="destructive"
+                        onClick={() =>
+                          stats.files === 0 && stats.folders === 0
+                            ? deleteFolder(folder)
+                            : setDeletingFolder(folder)
+                        }
+                      >
+                        <Trash2Icon />
+                        Eliminar
+                      </DropdownMenuItem>
+                    </>
+                  );
                   return (
                     <motion.li
                       key={folder.id}
                       {...rowMotion}
                       className="overflow-hidden"
                     >
-                      <div
-                        data-drop-folder={folder.id}
-                        draggable
-                        onDragStart={(event) => startDrag(event, item)}
-                        onDragEnd={endDrag}
-                        style={style}
-                        className={cn(
-                          rowGrid,
-                          "hover:bg-muted",
-                          highlighted && "bg-primary/5 hover:bg-primary/5",
-                          isTarget && "ring-2 ring-primary ring-inset",
-                          dragged?.id === folder.id && "opacity-50",
-                        )}
-                      >
-                        <span className="flex items-center gap-1">
-                          <ChevronRightIcon
-                            aria-hidden
-                            className={cn(
-                              "size-4 text-muted-foreground transition-transform",
-                              open && "rotate-90",
-                            )}
-                          />
-                          <span className="flex size-9 items-center justify-center rounded-full bg-primary/10">
-                            {open ? (
-                              <FolderOpenIcon className="size-4 text-primary" />
-                            ) : (
-                              <FolderIcon className="size-4 text-primary" />
-                            )}
+                      <ContextMenu>
+                        <ContextMenuTrigger
+                          data-drop-folder={folder.id}
+                          draggable
+                          onDragStart={(event) => startDrag(event, item)}
+                          onDragEnd={endDrag}
+                          style={style}
+                          className={cn(
+                            rowGrid,
+                            "hover:bg-muted data-popup-open:bg-muted",
+                            highlighted && "bg-primary/5 hover:bg-primary/5",
+                            isTarget && "ring-2 ring-primary ring-inset",
+                            dragged?.id === folder.id && "opacity-50",
+                          )}
+                        >
+                          <span className="flex items-center gap-1">
+                            <ChevronRightIcon
+                              aria-hidden
+                              className={cn(
+                                "size-4 text-muted-foreground transition-transform",
+                                open && "rotate-90",
+                              )}
+                            />
+                            <span className="flex size-9 items-center justify-center rounded-full bg-primary/10">
+                              {open ? (
+                                <FolderOpenIcon className="size-4 text-primary" />
+                              ) : (
+                                <FolderIcon className="size-4 text-primary" />
+                              )}
+                            </span>
                           </span>
-                        </span>
-                        <div className="flex min-w-0 flex-col gap-0.5">
-                          <button
-                            type="button"
-                            aria-expanded={open}
-                            onClick={() => setOpen(folder.id, !open)}
-                            className="min-w-0 truncate text-left text-sm font-medium outline-none after:absolute after:inset-0 focus-visible:underline"
-                          >
-                            {folder.name}
-                          </button>
-                          <span className="truncate text-xs text-muted-foreground tabular-nums">
-                            {isTarget && !dragged ? (
-                              <span className="font-medium text-primary">
-                                Suelta para subir aquí
-                              </span>
-                            ) : isTarget ? (
-                              <span className="font-medium text-primary">
-                                Suelta para mover aquí
-                              </span>
-                            ) : (
-                              <>
-                                {describeContents(stats)}
-                                <span className="@3xl/content:hidden">
-                                  {" "}
-                                  · {formatNumber(stats.chars)} caracteres
+                          <div className="flex min-w-0 flex-col gap-0.5">
+                            <button
+                              type="button"
+                              aria-expanded={open}
+                              onClick={() => setOpen(folder.id, !open)}
+                              className="min-w-0 truncate text-left text-sm font-medium outline-none after:absolute after:inset-0 focus-visible:underline"
+                            >
+                              {folder.name}
+                            </button>
+                            <span className="truncate text-xs text-muted-foreground tabular-nums">
+                              {isTarget && !dragged ? (
+                                <span className="font-medium text-primary">
+                                  Suelta para subir aquí
                                 </span>
-                              </>
-                            )}
+                              ) : isTarget ? (
+                                <span className="font-medium text-primary">
+                                  Suelta para mover aquí
+                                </span>
+                              ) : (
+                                <>
+                                  {describeContents(stats)}
+                                  <span className="@3xl/content:hidden">
+                                    {" "}
+                                    · {formatNumber(stats.chars)} caracteres
+                                  </span>
+                                </>
+                              )}
+                            </span>
+                          </div>
+                          <span className="hidden text-right text-sm tabular-nums @3xl/content:block">
+                            {formatNumber(stats.chars)}
+                            <span className="block text-xs text-muted-foreground">
+                              caracteres
+                            </span>
                           </span>
-                        </div>
-                        <span className="hidden text-right text-sm tabular-nums @3xl/content:block">
-                          {formatNumber(stats.chars)}
-                          <span className="block text-xs text-muted-foreground">
-                            caracteres
-                          </span>
-                        </span>
-                        <span className="hidden @3xl/content:block" />
-                        <div className="relative">
-                          <DropdownMenu>
-                            <DropdownMenuTrigger
-                              render={
-                                <Button
-                                  variant="ghost"
-                                  size="icon-sm"
-                                  className="max-md:size-9"
-                                  aria-label={`Acciones para la carpeta ${folder.name}`}
-                                />
-                              }
-                            >
-                              <EllipsisVerticalIcon />
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent
-                              align="end"
-                              className="min-w-48"
-                            >
-                              <DropdownMenuItem
-                                onClick={() => queue.pick(target(folder.id))}
-                              >
-                                <UploadIcon />
-                                Subir archivos aquí
-                              </DropdownMenuItem>
-                              <DropdownMenuItem
-                                onClick={() => askNewFolder(folder.id)}
-                              >
-                                <FolderPlusIcon />
-                                Nueva subcarpeta
-                              </DropdownMenuItem>
-                              <DropdownMenuSeparator />
-                              <DropdownMenuItem
-                                onClick={() => askRenameFolder(folder)}
-                              >
-                                <PencilIcon />
-                                Renombrar
-                              </DropdownMenuItem>
-                              <DropdownMenuItem
-                                onClick={() => setMoveRequest(item)}
-                              >
-                                <ArrowRightLeftIcon />
-                                Mover a…
-                              </DropdownMenuItem>
-                              <DropdownMenuSeparator />
-                              <DropdownMenuItem
-                                variant="destructive"
-                                onClick={() =>
-                                  stats.files === 0 && stats.folders === 0
-                                    ? deleteFolder(folder)
-                                    : setDeletingFolder(folder)
+                          <span className="hidden @3xl/content:block" />
+                          <div className="relative">
+                            <DropdownMenu>
+                              <DropdownMenuTrigger
+                                render={
+                                  <Button
+                                    variant="ghost"
+                                    size="icon-sm"
+                                    className="max-md:size-9"
+                                    aria-label={`Acciones para la carpeta ${folder.name}`}
+                                  />
                                 }
                               >
-                                <Trash2Icon />
-                                Eliminar
-                              </DropdownMenuItem>
-                            </DropdownMenuContent>
-                          </DropdownMenu>
-                        </div>
-                      </div>
+                                <EllipsisVerticalIcon />
+                              </DropdownMenuTrigger>
+                              <DropdownMenuContent
+                                align="end"
+                                className="min-w-48"
+                              >
+                                {folderMenuItems}
+                              </DropdownMenuContent>
+                            </DropdownMenu>
+                          </div>
+                        </ContextMenuTrigger>
+                        <ContextMenuContent className="min-w-48">
+                          {folderMenuItems}
+                        </ContextMenuContent>
+                      </ContextMenu>
                     </motion.li>
                   );
                 }
