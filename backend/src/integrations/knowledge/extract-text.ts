@@ -113,7 +113,10 @@ type ColumnBlock = { startCol: number; endCol: number };
  * so they never fill a separator column.
  */
 function columnBlocks(grid: string[][]): ColumnBlock[] {
-  const width = Math.max(0, ...grid.map((row) => row.length));
+  let width = 0;
+  for (const row of grid) {
+    if (row.length > width) width = row.length;
+  }
   const blocks: ColumnBlock[] = [];
   let startCol = -1;
   for (let col = 0; col <= width; col++) {
@@ -141,7 +144,12 @@ function blockCsv(grid: string[][], { startCol, endCol }: ColumnBlock): string {
 
 function sheetText(sheet: XLSX.WorkSheet): string {
   const grid = XLSX.utils
-    .sheet_to_json<unknown[]>(sheet, { header: 1, raw: false, defval: "" })
+    .sheet_to_json<unknown[]>(sheet, {
+      header: 1,
+      raw: false,
+      defval: "",
+      blankrows: false,
+    })
     .map((row) => row.map(cellText));
   return columnBlocks(grid)
     .map((block) => blockCsv(grid, block))

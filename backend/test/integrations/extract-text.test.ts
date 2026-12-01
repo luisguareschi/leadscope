@@ -1,4 +1,6 @@
+import JSZip from "jszip";
 import { describe, expect, it } from "vitest";
+import * as XLSX from "xlsx";
 import {
   decodeText,
   extractKnowledgeText,
@@ -244,6 +246,54 @@ describe("extractKnowledgeText", () => {
     expect(text).toBe(
       '## Hoja: Precios\nProyecto,Notas\nTorre Sur,"Entrega 2027, ""llave"" en mano"',
     );
+  });
+
+  it("handles spreadsheets with an inflated dimension range of hundreds of thousands of blank rows", async () => {
+    const base = makeSpreadsheet(
+      [
+        ["Apto", "Precio"],
+        ["101", "USD 150,000"],
+      ],
+      "xlsx",
+    );
+    const zip = await JSZip.loadAsync(base);
+    const sheetXml = await zip
+      .file("xl/worksheets/sheet1.xml")!
+      .async("string");
+    zip.file(
+      "xl/worksheets/sheet1.xml",
+      sheetXml.replace(
+        /<dimension ref="[^"]+"\/>/,
+        '<dimension ref="A1:B200000"/>',
+      ),
+    );
+    const inflated = await zip.generateAsync({ type: "nodebuffer" });
+
+    const { text } = await extractKnowledgeText("inflated.xlsx", inflated);
+    expect(text).toBe('## Hoja: Precios\nApto,Precio\n101,"USD 150,000"');
+  });
+
+  it("preserves numeric 0, boolean false, and date cells, and rejects empty spreadsheets", async () => {
+    const wb = XLSX.utils.book_new();
+    const ws = XLSX.utils.aoa_to_sheet([
+      ["Piso", "Vendido", "Entrega"],
+      [0, false, new Date(Date.UTC(2028, 6, 15))],
+    ]);
+    XLSX.utils.book_append_sheet(wb, ws, "Datos");
+    const typed = Buffer.from(
+      XLSX.write(wb, { type: "buffer", bookType: "xlsx" }),
+    );
+    const { text } = await extractKnowledgeText("datos.xlsx", typed);
+    expect(text).toMatch(/^## Hoja: Datos\nPiso,Vendido,Entrega\n0,FALSE,/);
+
+    const blank = makeSpreadsheet(
+      [
+        [" ", "\t"],
+        ["\n", ""],
+      ],
+      "xlsx",
+    );
+    expect(await extractionError("vacio.xlsx", blank)).toBe("empty_text");
   });
 
   it("reads PowerPoint slides in order", async () => {
