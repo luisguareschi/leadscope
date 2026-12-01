@@ -8,6 +8,7 @@ import {
   buildTurnContext,
   documentPath,
   formatKnowledge,
+  formatSendableFiles,
   nextStepFor,
 } from "../../src/engine/prompt.js";
 import {
@@ -180,6 +181,111 @@ describe("knowledge in folders", () => {
     ]);
     expect(isSameOrInside(loop, "c", "a")).toBe(false);
     expect(folderPath(loop, "a")).toEqual(["B", "A"]);
+  });
+});
+
+describe("file descriptions and document priority", () => {
+  const day = new Date("2026-11-02");
+
+  it("puts a file's description on its <document> tag, escaped, and omits it when empty", () => {
+    const knowledge = formatKnowledge([
+      {
+        name: "Disponibilidad.xlsx",
+        folders: [],
+        updatedAt: day,
+        text: "Unidad 101: USD 150.000",
+        description: '  Lista oficial de "precios" & stock <vigente>  ',
+      },
+      {
+        name: "Brochure.pdf",
+        folders: [],
+        updatedAt: new Date("2026-11-26"),
+        text: "Desde USD 140.000",
+        description: "   ",
+      },
+      {
+        name: "faq.md",
+        folders: [],
+        updatedAt: day,
+        text: "Entrega: 2027",
+        description: null,
+      },
+    ]);
+    expect(knowledge).toContain(
+      '<document path="Disponibilidad.xlsx" updated="2026-11-02" description="Lista oficial de &quot;precios&quot; &amp; stock &lt;vigente>">\nUnidad 101: USD 150.000\n</document>',
+    );
+    expect(knowledge).toContain(
+      '<document path="Brochure.pdf" updated="2026-11-26">\nDesde USD 140.000\n</document>',
+    );
+    expect(knowledge).toContain(
+      '<document path="faq.md" updated="2026-11-02">\nEntrega: 2027\n</document>',
+    );
+  });
+
+  it("forwards each file's trimmed description, or null", () => {
+    const documents = knowledgeDocuments(
+      [],
+      [
+        {
+          id: "1",
+          folderId: null,
+          name: "a.txt",
+          updatedAt: day,
+          text: "a",
+          description: "  Precios oficiales  ",
+        },
+        {
+          id: "2",
+          folderId: null,
+          name: "b.txt",
+          updatedAt: day,
+          text: "b",
+          description: "  ",
+        },
+        { id: "3", folderId: null, name: "c.txt", updatedAt: day, text: "c" },
+      ],
+    );
+    expect(documents.map((doc) => doc.description)).toEqual([
+      "Precios oficiales",
+      null,
+      null,
+    ]);
+  });
+
+  it("only restricts attachments to public files, not the use of facts from <knowledge>", () => {
+    const section = formatSendableFiles([
+      {
+        id: "file-1",
+        path: "Brochure.pdf",
+        format: "pdf",
+        description: null,
+      },
+    ]);
+    expect(section).toContain(
+      "Only the files listed below may be sent to the lead as file attachments.",
+    );
+    expect(section).toContain("Never attach internal documents");
+    expect(section).toContain(
+      "you may and should use the facts, prices, and availability from <knowledge> to answer the lead's questions",
+    );
+    expect(section).not.toContain("Never share or mention internal");
+  });
+
+  it("lets specific price or availability lists override newer general brochures", () => {
+    const rules = buildPlatformRules(config, COMPANY);
+    expect(rules).toContain(
+      "specific price, inventory, or availability lists override general brochures or overviews even when a brochure was uploaded more recently",
+    );
+    expect(rules).toContain(
+      "between documents of the same kind, trust the most recently updated one",
+    );
+    expect(rules).toContain(
+      "Follow any file description attributes on <document> tags.",
+    );
+    expect(rules).not.toContain(
+      "- If documents disagree, trust the most recently updated one.",
+    );
+    expect(rules).not.toMatch(/real-estate|real estate/i);
   });
 });
 

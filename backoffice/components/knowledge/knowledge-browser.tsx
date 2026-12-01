@@ -10,6 +10,7 @@ import {
 import { toast } from "sonner";
 import { AnimatePresence, MotionConfig, motion } from "motion/react";
 import {
+  AlignLeftIcon,
   ArrowRightLeftIcon,
   ChevronRightIcon,
   DownloadIcon,
@@ -76,6 +77,7 @@ import type {
   KnowledgeList,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { DescriptionDialog } from "./description-dialog";
 import { filePreviewKind } from "./file-preview-dialog";
 import { MoveDialog, type MoveRequest } from "./move-dialog";
 import { NameDialog, splitExtension, type NameRequest } from "./name-dialog";
@@ -205,6 +207,7 @@ export function KnowledgeBrowser({
     null,
   );
   const [replacing, setReplacing] = useState<KnowledgeFile | null>(null);
+  const [describing, setDescribing] = useState<KnowledgeFile | null>(null);
   const [dragged, setDragged] = useState<MoveRequest | null>(null);
   const [dropTarget, setDropTarget] = useState<DropTarget>(undefined);
   const draggedRef = useRef<MoveRequest | null>(null);
@@ -326,6 +329,16 @@ export function KnowledgeBrowser({
         toast.success("Archivo renombrado.");
       },
     });
+  };
+
+  const saveDescription = async (
+    file: KnowledgeFile,
+    description: string | null,
+  ) => {
+    await updateFile.mutateAsync({ id: file.id, description });
+    toast.success(
+      description ? "Descripción actualizada." : "Descripción eliminada.",
+    );
   };
 
   const move = async (request: MoveRequest, to: string | null) => {
@@ -725,6 +738,10 @@ export function KnowledgeBrowser({
                       <PencilIcon />
                       Renombrar
                     </DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => setDescribing(file)}>
+                      <AlignLeftIcon />
+                      Editar descripción
+                    </DropdownMenuItem>
                     <DropdownMenuItem onClick={() => setMoveRequest(item)}>
                       <ArrowRightLeftIcon />
                       Mover a…
@@ -895,6 +912,11 @@ export function KnowledgeBrowser({
       />
 
       <NameDialog request={nameRequest} onClose={() => setNameRequest(null)} />
+      <DescriptionDialog
+        file={describing}
+        onSubmit={saveDescription}
+        onClose={() => setDescribing(null)}
+      />
       <MoveDialog
         tree={tree}
         request={moveRequest}
