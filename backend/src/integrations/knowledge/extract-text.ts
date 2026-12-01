@@ -93,6 +93,70 @@ async function extractPdf(data: Buffer): Promise<string> {
   return text.join("\n\n");
 }
 
+/** One cell as single-line text, so a cell with line breaks stays on its row. */
+function cellText(value: unknown): string {
+  return String(value ?? "")
+    .replace(/\s*[\r\n]+\s*/g, " ")
+    .trim();
+}
+
+function csvField(value: string): string {
+  return /[",]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
+}
+
+/** A run of adjacent non-empty columns: one table on a sheet. */
+type ColumnBlock = { startCol: number; endCol: number };
+
+/**
+ * Splits a sheet into side-by-side tables. A column empty on every row
+ * separates them; merged banners keep their value in the first cell only,
+ * so they never fill a separator column.
+ */
+function columnBlocks(grid: string[][]): ColumnBlock[] {
+  let width = 0;
+  for (const row of grid) {
+    if (row.length > width) width = row.length;
+  }
+  const blocks: ColumnBlock[] = [];
+  let startCol = -1;
+  for (let col = 0; col <= width; col++) {
+    const filled = col < width && grid.some((row) => row[col]);
+    if (filled && startCol < 0) startCol = col;
+    if (!filled && startCol >= 0) {
+      blocks.push({ startCol, endCol: col - 1 });
+      startCol = -1;
+    }
+  }
+  return blocks;
+}
+
+/** CSV rows of one block, without empty rows or trailing empty cells. */
+function blockCsv(grid: string[][], { startCol, endCol }: ColumnBlock): string {
+  return grid
+    .map((row) => {
+      const cells = row.slice(startCol, endCol + 1);
+      while (cells.length && !cells[cells.length - 1]) cells.pop();
+      return cells.map(csvField).join(",");
+    })
+    .filter(Boolean)
+    .join("\n");
+}
+
+function sheetText(sheet: XLSX.WorkSheet): string {
+  const grid = XLSX.utils
+    .sheet_to_json<unknown[]>(sheet, {
+      header: 1,
+      raw: false,
+      defval: "",
+      blankrows: false,
+    })
+    .map((row) => row.map(cellText));
+  return columnBlocks(grid)
+    .map((block) => blockCsv(grid, block))
+    .filter(Boolean)
+    .join("\n\n");
+}
+
 async function extractSpreadsheet(data: Buffer): Promise<string> {
   const workbook = XLSX.read(data, {
     type: "buffer",
@@ -101,10 +165,8 @@ async function extractSpreadsheet(data: Buffer): Promise<string> {
   });
   return workbook.SheetNames.map((sheetName) => {
     const sheet = workbook.Sheets[sheetName];
-    const csv = sheet
-      ? XLSX.utils.sheet_to_csv(sheet, { blankrows: false, strip: true })
-      : "";
-    return csv.trim() ? `## Hoja: ${sheetName}\n${csv}` : "";
+    const text = sheet ? sheetText(sheet) : "";
+    return text ? `## Hoja: ${sheetName}\n${text}` : "";
   })
     .filter(Boolean)
     .join("\n\n");

@@ -1,4 +1,6 @@
+import JSZip from "jszip";
 import { describe, expect, it } from "vitest";
+import * as XLSX from "xlsx";
 import {
   decodeText,
   extractKnowledgeText,
@@ -65,6 +67,234 @@ describe("extractKnowledgeText", () => {
       );
     },
   );
+
+  it("splits side-by-side tables separated by empty columns into blocks", async () => {
+    // Altamira Libertad: margin, Apartamentos B-L, two blank columns,
+    // Garajes O-Q, one blank column, Barbacoas S-U.
+    const row = (apto: string[], garaje: string[], barbacoa: string[]) => [
+      "",
+      ...apto,
+      ...Array(11 - apto.length).fill(""),
+      "",
+      "",
+      ...garaje,
+      ...Array(3 - garaje.length).fill(""),
+      "",
+      ...barbacoa,
+    ];
+    const apto = [
+      "001",
+      "Frente",
+      "3",
+      "2",
+      "85.2",
+      "10.1",
+      "90.5",
+      "0",
+      "185.8",
+      "Disponible",
+      "USD 459,627",
+    ];
+    const data = makeSpreadsheet(
+      [
+        row([], ["LISTA DE PRECIOS OCTUBRE 2026"], []),
+        row([], ["DIRECCIÓN: Libertad 2408"], []),
+        row(
+          [
+            "N° APTO",
+            "VISTA",
+            "DORMITORIOS",
+            "BAÑOS",
+            "ÁREA INTERIOR",
+            "TERRAZA",
+            "PATIO",
+            "BALCÓN",
+            "TOTAL",
+            "ESTADO",
+            "PRECIO IVA Incl.",
+          ],
+          ["N°", "ÁREA", "PRECIO IVA Incl."],
+          ["N°", "ÁREA", "PRECIO IVA Incl."],
+        ),
+        row(["PISO 0"], [], []),
+        row(apto, ["G1", "12.5", "VENDIDO"], ["B1", "20", "VENDIDO"]),
+        row([], ["G2", "12.5", "USD 25,000"], []),
+      ],
+      "xlsx",
+    );
+    const { text } = await extractKnowledgeText("libertad.xlsx", data);
+    const blocks = text.replace("## Hoja: Precios\n", "").split("\n\n");
+    expect(blocks).toEqual([
+      [
+        "N° APTO,VISTA,DORMITORIOS,BAÑOS,ÁREA INTERIOR,TERRAZA,PATIO,BALCÓN,TOTAL,ESTADO,PRECIO IVA Incl.",
+        "PISO 0",
+        '001,Frente,3,2,85.2,10.1,90.5,0,185.8,Disponible,"USD 459,627"',
+      ].join("\n"),
+      [
+        "LISTA DE PRECIOS OCTUBRE 2026",
+        "DIRECCIÓN: Libertad 2408",
+        "N°,ÁREA,PRECIO IVA Incl.",
+        "G1,12.5,VENDIDO",
+        'G2,12.5,"USD 25,000"',
+      ].join("\n"),
+      ["N°,ÁREA,PRECIO IVA Incl.", "B1,20,VENDIDO"].join("\n"),
+    ]);
+    const aptoLine = text.split("\n").find((line) => line.startsWith("001,"));
+    expect(aptoLine).toContain("USD 459,627");
+    expect(aptoLine).not.toContain("VENDIDO");
+  });
+
+  it("splits apartments, offers, and garages on one sheet", async () => {
+    // Altamira Tres Cruces: margin, Apartamentos B-J, blank, Ofertas L-N,
+    // blank, Garajes P-T.
+    const data = makeSpreadsheet(
+      [
+        [
+          "",
+          "APTO.",
+          "VISTA",
+          "DORMITORIOS",
+          "BAÑOS",
+          "ÁREA",
+          "TERRAZA",
+          "TOTAL",
+          "ESTADO",
+          "PRECIO IVA INCL.",
+          "",
+          "APTO.",
+          "PRECIO CONTADO",
+          "PRECIO FINANCIACION EN OBRA",
+          "",
+          "GGE.",
+          "ÁREA",
+          "BOX",
+          "ÁREA",
+          "PRECIO IVA INCL.",
+        ],
+        [
+          "",
+          "101",
+          "Norte",
+          "1",
+          "1",
+          "45",
+          "5",
+          "50",
+          "Disponible",
+          "USD 150.000",
+          "",
+          "101",
+          "USD 140.000",
+          "USD 150.000",
+          "",
+          "1",
+          "12",
+          "",
+          "",
+          "VENDIDO",
+        ],
+        [
+          "",
+          "102",
+          "Sur",
+          "2",
+          "1",
+          "60",
+          "6",
+          "66",
+          "Reservado",
+          "USD 190.000",
+          "",
+          "",
+          "",
+          "",
+          "",
+          "Condiciones: 30% firma, saldo en obra",
+        ],
+      ],
+      "xlsx",
+    );
+    const { text } = await extractKnowledgeText("tres-cruces.xlsx", data);
+    expect(text).toBe(
+      [
+        "## Hoja: Precios",
+        "APTO.,VISTA,DORMITORIOS,BAÑOS,ÁREA,TERRAZA,TOTAL,ESTADO,PRECIO IVA INCL.",
+        "101,Norte,1,1,45,5,50,Disponible,USD 150.000",
+        "102,Sur,2,1,60,6,66,Reservado,USD 190.000",
+        "",
+        "APTO.,PRECIO CONTADO,PRECIO FINANCIACION EN OBRA",
+        "101,USD 140.000,USD 150.000",
+        "",
+        "GGE.,ÁREA,BOX,ÁREA,PRECIO IVA INCL.",
+        "1,12,,,VENDIDO",
+        '"Condiciones: 30% firma, saldo en obra"',
+      ].join("\n"),
+    );
+  });
+
+  it("keeps a cell with line breaks on its row and drops blank margins", async () => {
+    const data = makeSpreadsheet(
+      [
+        ["", "", "", ""],
+        ["", "Proyecto", "Notas", ""],
+        ["", "Torre Sur", 'Entrega\n2027, "llave"\r\nen mano', ""],
+        ["", "", "", ""],
+      ],
+      "xlsx",
+    );
+    const { text } = await extractKnowledgeText("notas.xlsx", data);
+    expect(text).toBe(
+      '## Hoja: Precios\nProyecto,Notas\nTorre Sur,"Entrega 2027, ""llave"" en mano"',
+    );
+  });
+
+  it("handles spreadsheets with an inflated dimension range of hundreds of thousands of blank rows", async () => {
+    const base = makeSpreadsheet(
+      [
+        ["Apto", "Precio"],
+        ["101", "USD 150,000"],
+      ],
+      "xlsx",
+    );
+    const zip = await JSZip.loadAsync(base);
+    const sheetXml = await zip
+      .file("xl/worksheets/sheet1.xml")!
+      .async("string");
+    zip.file(
+      "xl/worksheets/sheet1.xml",
+      sheetXml.replace(
+        /<dimension ref="[^"]+"\/>/,
+        '<dimension ref="A1:B200000"/>',
+      ),
+    );
+    const inflated = await zip.generateAsync({ type: "nodebuffer" });
+
+    const { text } = await extractKnowledgeText("inflated.xlsx", inflated);
+    expect(text).toBe('## Hoja: Precios\nApto,Precio\n101,"USD 150,000"');
+  });
+
+  it("preserves numeric 0, boolean false, and date cells, and rejects empty spreadsheets", async () => {
+    const wb = XLSX.utils.book_new();
+    const ws = XLSX.utils.aoa_to_sheet([
+      ["Piso", "Vendido", "Entrega"],
+      [0, false, new Date(Date.UTC(2028, 6, 15))],
+    ]);
+    XLSX.utils.book_append_sheet(wb, ws, "Datos");
+    const typed = Buffer.from(
+      XLSX.write(wb, { type: "buffer", bookType: "xlsx" }),
+    );
+    const { text } = await extractKnowledgeText("datos.xlsx", typed);
+    expect(text).toMatch(/^## Hoja: Datos\nPiso,Vendido,Entrega\n0,FALSE,/);
+
+    const blank = makeSpreadsheet(
+      [
+        [" ", "\t"],
+        ["\n", ""],
+      ],
+      "xlsx",
+    );
+    expect(await extractionError("vacio.xlsx", blank)).toBe("empty_text");
+  });
 
   it("reads PowerPoint slides in order", async () => {
     const data = await makePptx([
