@@ -241,6 +241,65 @@ describe("a bot turn", () => {
     expect(await testDb().llmUsage.count()).toBe(1);
   });
 
+  it("drops an unsent reply and answers both messages when the lead writes while the model is thinking", async () => {
+    const { threadId } = await receive("Hola");
+    ctx.llm.push(
+      async () => {
+        await receive("Busco 2 dormitorios");
+        return { reply: "¡Hola Ana! ¿En qué te puedo ayudar?" };
+      },
+      { reply: "¡Hola Ana! ¿Con qué presupuesto contás?" },
+    );
+
+    await expect(processThread(ctx, threadId)).resolves.toBe("replied");
+
+    expect(ctx.integrations.fakes.channel.sent).toMatchObject([
+      { kind: "text", body: "¡Hola Ana! ¿Con qué presupuesto contás?" },
+    ]);
+    expect(ctx.llm.calls).toHaveLength(2);
+    expect(ctx.llm.calls[1]?.messages.at(-1)).toEqual({
+      role: "user",
+      content: "Hola\nBusco 2 dormitorios",
+    });
+    const saved = await thread();
+    expect(
+      saved.messages
+        .filter((m) => m.direction === "inbound")
+        .every((m) => m.handledAt !== null),
+    ).toBe(true);
+    expect(await testDb().llmUsage.count()).toBe(2);
+  });
+
+  it("asks the model again only once, leaving a later message for the next turn", async () => {
+    const { threadId } = await receive("Uno");
+    ctx.llm.push(
+      async () => {
+        await receive("Dos");
+        return { reply: "Respuesta a uno." };
+      },
+      async () => {
+        await receive("Tres");
+        return { reply: "Respuesta a uno y dos." };
+      },
+    );
+
+    await expect(processThread(ctx, threadId)).resolves.toBe("replied");
+
+    expect(ctx.llm.calls).toHaveLength(2);
+    expect(ctx.integrations.fakes.channel.sent).toMatchObject([
+      { kind: "text", body: "Respuesta a uno y dos." },
+    ]);
+    const inboundMessages = (await thread()).messages.filter(
+      (m) => m.direction === "inbound",
+    );
+    expect(inboundMessages.map((m) => [m.body, m.handledAt !== null])).toEqual([
+      ["Uno", true],
+      ["Dos", true],
+      ["Tres", false],
+    ]);
+    expect(await testDb().llmUsage.count()).toBe(2);
+  });
+
   it("does nothing when every message was already answered", async () => {
     const { threadId } = await receive("Hola");
     await processThread(ctx, threadId);
@@ -1239,7 +1298,23 @@ describe("multi-bubble replies", () => {
     ]);
   });
 
-  it("keeps a pending inbound message last when it arrives mid-burst before later bubbles finish", async () => {
+  it("stops the stale bubbles and files when the lead writes mid-burst, and answers the new message next", async () => {
+    const company = await testDb().company.findFirstOrThrow();
+    const pub = await testDb().knowledgeFile.create({
+      data: {
+        companyId: company.id,
+        name: "Brochure.pdf",
+        nameKey: "brochure.pdf",
+        format: "pdf",
+        mimeType: "application/pdf",
+        sizeBytes: 100,
+        sha256: "pub",
+        text: "Brochure",
+        charCount: 8,
+        visibility: "public",
+        storagePath: `${company.id}/brochure.pdf`,
+      },
+    });
     let now = new Date("2026-11-27T18:26:54.788Z");
     ctx = createTestContext({
       now: () => now,
@@ -1250,6 +1325,11 @@ describe("multi-bubble replies", () => {
         now = new Date("2026-11-27T18:26:57.485Z");
       },
     });
+    await ctx.storage.upload(
+      pub.storagePath!,
+      Buffer.from("%PDF-1.4"),
+      "application/pdf",
+    );
 
     const { threadId } = await receive("Hola, qué proyectos tienen?", {
       sentAt: new Date("2026-11-27T18:26:47.000Z"),
@@ -1259,8 +1339,25 @@ describe("multi-bubble replies", () => {
         "Hola Ana, soy Sofía.",
         "Tenemos Altamira Tres Cruces y Altamira Libertad.",
       ],
+      sendFileIds: [pub.id],
     });
     await expect(processThread(ctx, threadId)).resolves.toBe("replied");
+
+    expect(ctx.integrations.fakes.channel.sent).toMatchObject([
+      { kind: "text", body: "Hola Ana, soy Sofía." },
+    ]);
+    const afterFirst = await thread();
+    expect(
+      afterFirst.messages.map((m) => [
+        m.direction,
+        m.body,
+        m.handledAt !== null,
+      ]),
+    ).toEqual([
+      ["inbound", "Hola, qué proyectos tienen?", true],
+      ["outbound", "Hola Ana, soy Sofía.", false],
+      ["inbound", "Busco 2 dormitorios", false],
+    ]);
 
     now = new Date("2026-11-27T18:27:00.000Z");
     ctx.llm.push({ reply: "Genial, ¿con qué presupuesto contás?" });
@@ -1268,11 +1365,7 @@ describe("multi-bubble replies", () => {
 
     expect(ctx.llm.calls[1]?.messages).toEqual([
       { role: "user", content: "Hola, qué proyectos tienen?" },
-      {
-        role: "assistant",
-        content:
-          "Hola Ana, soy Sofía.\nTenemos Altamira Tres Cruces y Altamira Libertad.",
-      },
+      { role: "assistant", content: "Hola Ana, soy Sofía." },
       { role: "user", content: "Busco 2 dormitorios" },
     ]);
   });

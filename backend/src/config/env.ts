@@ -34,7 +34,7 @@ const envSchema = z
     PLATFORM_ADMIN_EMAILS: z.string().default(""),
     ALLOW_FAKE_INTEGRATIONS: booleanFlag.default(false),
     ANTHROPIC_API_KEY: optionalString,
-    REPLY_DEBOUNCE_MS: z.coerce.number().int().min(0).default(3500),
+    REPLY_DEBOUNCE_MS: z.coerce.number().int().min(0).default(5000),
     SENTRY_DSN: optionalString,
     SENTRY_TRACES_SAMPLE_RATE: z.preprocess(
       emptyToUndefined,
