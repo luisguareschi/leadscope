@@ -95,7 +95,7 @@ Type as the lead. `/audio` sends a voice note. `/estado` shows the lead stage, t
 
 In the panel, the thread's Lead panel shows the assistant's bullet summary (rewritten every turn) and the company's collected fields. HubSpot gets the same summary and fields at the top of the one long-text property, followed by the transcript. To check the real model on rental-yield and guaranteed-return questions (fixtures in `backend/test/fixtures/forbidden-topic-messages.ts`), run `ANTHROPIC_API_KEY=sk-ant-… npx vitest run forbidden-topics` in `backend/`. Without a key those live cases are skipped, and the engine and fake cases still run.
 
-**As Kapso would.** With the backend running, post a signed Kapso webhook. The reply arrives after the debounce (3.5 s) and shows in the panel. See [Local testing without Kapso](#local-testing-without-kapso) for the options and a hand-made `curl`:
+**As Kapso would.** With the backend running, post a signed Kapso webhook. The reply arrives after the debounce (5 s) and shows in the panel. See [Local testing without Kapso](#local-testing-without-kapso) for the options and a hand-made `curl`:
 
 ```bash
 npm run webhook:send -- "Hola, busco un 2 dormitorios" --from 59899000999 --name Ana

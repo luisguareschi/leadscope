@@ -344,16 +344,11 @@ async function sendPublicFiles(
   }
 }
 
-async function runTurn(
-  ctx: AppContext,
-  threadId: string,
-): Promise<TurnOutcome> {
-  const thread = await ctx.db.thread.findUnique({
-    where: { id: threadId },
-    include: { company: true },
-  });
-  if (!thread) return "no_pending";
-  const pending = await ctx.db.message.findMany({
+/** How many times a turn may drop its unsent reply to answer messages that arrived meanwhile. */
+const MAX_RECOLLECTS = 1;
+
+function loadPending(ctx: AppContext, threadId: string) {
+  return ctx.db.message.findMany({
     where: { threadId, direction: "inbound", handledAt: null },
     orderBy: [{ sentAt: "asc" }, { createdAt: "asc" }],
     select: {
@@ -367,8 +362,48 @@ async function runTurn(
       sentAt: true,
     },
   });
+}
+
+/** The lead wrote something this turn is not answering. */
+async function hasNewerInbound(
+  ctx: AppContext,
+  threadId: string,
+  knownPendingIds: string[],
+): Promise<boolean> {
+  const newer = await ctx.db.message.findFirst({
+    where: {
+      threadId,
+      direction: "inbound",
+      handledAt: null,
+      id: { notIn: knownPendingIds },
+    },
+    select: { id: true },
+  });
+  return newer !== null;
+}
+
+function hasUnderstandableInput(pending: PendingMessage[]): boolean {
+  return pending.some(
+    (message) =>
+      message.body.trim().length > 0 ||
+      (message.type === "image" &&
+        Boolean(message.mediaPath) &&
+        normalizeVisionMimeType(message.mediaMimeType) !== null),
+  );
+}
+
+async function runTurn(
+  ctx: AppContext,
+  threadId: string,
+): Promise<TurnOutcome> {
+  const thread = await ctx.db.thread.findUnique({
+    where: { id: threadId },
+    include: { company: true },
+  });
+  if (!thread) return "no_pending";
+  let pending = await loadPending(ctx, threadId);
   if (pending.length === 0) return "no_pending";
-  const pendingIds = pending.map((message) => message.id);
+  let pendingIds = pending.map((message) => message.id);
   const markHandled = () =>
     ctx.db.message.updateMany({
       where: { id: { in: pendingIds } },
@@ -417,38 +452,58 @@ async function runTurn(
     if (company.hubspot.enabled) ctx.crm.schedule(threadId);
     return "send_failed";
   }
-  const lastWaId = pending.at(-1)?.waMessageId;
+  let lastWaId = pending.at(-1)?.waMessageId;
   if (lastWaId) void channel.markReadWithTyping(lastWaId);
 
-  const hasUnderstandableInput = pending.some(
-    (message) =>
-      message.body.trim().length > 0 ||
-      (message.type === "image" &&
-        Boolean(message.mediaPath) &&
-        normalizeVisionMimeType(message.mediaMimeType) !== null),
-  );
-  const { input, usage } = hasUnderstandableInput
-    ? await askModel(ctx, company, thread, pending)
-    : { input: { kind: "non_text" } as TurnInput, usage: null };
-  const decision: TurnDecision = decideTurn(thread, input, rulesFor(company));
+  // Every model call is paid for, including a reply dropped for a newer message.
+  const usages: LlmUsageRecord[] = [];
+  const usageWrites = () =>
+    usages.map((usage) =>
+      ctx.db.llmUsage.create({
+        data: { companyId: company.id, threadId, ...usage },
+      }),
+    );
+  const stopWithoutReply = async (outcome: TurnOutcome) => {
+    await ctx.db.$transaction([markHandled(), ...usageWrites()]);
+    return outcome;
+  };
 
-  // A person who paused the thread, paused the company assistant, or wrote to the lead while
-  // the model was answering wins.
-  const latest = await ctx.db.thread.findUnique({
-    where: { id: threadId },
-    select: { paused: true, company: { select: { assistantPaused: true } } },
-  });
-  if (!latest) {
-    await markHandled();
-    return "silenced";
-  }
-  if (latest.company.assistantPaused) {
-    await markHandled();
-    return "company_paused";
-  }
-  if (latest.paused) {
-    await markHandled();
-    return "silenced";
+  let decision: TurnDecision;
+  for (let recollects = 0; ; recollects += 1) {
+    const { input, usage } = hasUnderstandableInput(pending)
+      ? await askModel(ctx, company, thread, pending)
+      : { input: { kind: "non_text" } as TurnInput, usage: null };
+    if (usage) usages.push(usage);
+    decision = decideTurn(thread, input, rulesFor(company));
+
+    // A person who paused the thread, paused the company assistant, or wrote to the lead while
+    // the model was answering wins.
+    const latest = await ctx.db.thread.findUnique({
+      where: { id: threadId },
+      select: { paused: true, company: { select: { assistantPaused: true } } },
+    });
+    if (!latest) {
+      await markHandled();
+      return "silenced";
+    }
+    if (latest.company.assistantPaused)
+      return stopWithoutReply("company_paused");
+    if (latest.paused) return stopWithoutReply("silenced");
+
+    // The lead wrote again while the model was answering: nothing is sent yet, so answer
+    // everything together instead of replying to half of it.
+    if (
+      recollects >= MAX_RECOLLECTS ||
+      !(await hasNewerInbound(ctx, threadId, pendingIds))
+    )
+      break;
+    pending = await loadPending(ctx, threadId);
+    pendingIds = pending.map((message) => message.id);
+    const newestWaId = pending.at(-1)?.waMessageId;
+    if (newestWaId && newestWaId !== lastWaId) {
+      lastWaId = newestWaId;
+      void channel.markReadWithTyping(newestWaId);
+    }
   }
 
   type AttemptedBubble = {
@@ -461,6 +516,7 @@ async function runTurn(
   const attempted: AttemptedBubble[] = [];
   let sendError: string | null = null;
   let interruptedByPause = false;
+  let interruptedByInbound = false;
   let lastBubbleTimeMs = 0;
 
   for (const [index, body] of decision.replies.entries()) {
@@ -478,6 +534,12 @@ async function runTurn(
       }
       if (midCheck.paused || midCheck.company.assistantPaused) {
         interruptedByPause = true;
+        break;
+      }
+      // The lead wrote again: the rest of this reply is stale. The new message stays unhandled,
+      // so the next turn answers it with everything sent so far.
+      if (await hasNewerInbound(ctx, threadId, pendingIds)) {
+        interruptedByInbound = true;
         break;
       }
     }
@@ -603,16 +665,15 @@ async function runTurn(
           }),
         ]
       : []),
-    ...(usage
-      ? [
-          ctx.db.llmUsage.create({
-            data: { companyId: company.id, threadId, ...usage },
-          }),
-        ]
-      : []),
+    ...usageWrites(),
   ]);
 
-  if (!sendError && !interruptedByPause && decision.sendFileIds.length > 0) {
+  if (
+    !sendError &&
+    !interruptedByPause &&
+    !interruptedByInbound &&
+    decision.sendFileIds.length > 0
+  ) {
     await sendPublicFiles(ctx, company, thread, channel, decision.sendFileIds);
   }
 
