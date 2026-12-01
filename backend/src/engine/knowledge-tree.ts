@@ -110,6 +110,7 @@ export function knowledgeDocuments(
       folders: path,
       updatedAt: file.updatedAt,
       text: file.text,
+      description: file.description?.trim() || null,
     }));
 }
 
