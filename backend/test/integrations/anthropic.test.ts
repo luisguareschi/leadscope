@@ -4,6 +4,7 @@ import { createAnthropicClient } from "../../src/llm/anthropic.js";
 import {
   FALLBACK_CLAUDE_MODELS,
   listClaudeModels,
+  modelSupportsForcedToolChoice,
 } from "../../src/llm/claude-models.js";
 import type { CompleteInput } from "../../src/llm/types.js";
 import { baseConfig } from "../support/harness.js";
@@ -49,6 +50,24 @@ function messageResponse(toolInput: unknown) {
     usage: {
       input_tokens: 1200,
       output_tokens: 80,
+      cache_read_input_tokens: 1000,
+      cache_creation_input_tokens: 0,
+    },
+  });
+}
+
+function textOnlyResponse(text: string, model = "claude-sonnet-5-5") {
+  return Response.json({
+    id: "msg_text_only",
+    type: "message",
+    role: "assistant",
+    model,
+    stop_reason: "end_turn",
+    stop_sequence: null,
+    content: [{ type: "text", text }],
+    usage: {
+      input_tokens: 1200,
+      output_tokens: 40,
       cache_read_input_tokens: 1000,
       cache_creation_input_tokens: 0,
     },
@@ -441,5 +460,118 @@ describe("Anthropic client", () => {
         supportsTemperature: true,
       },
     ]);
+  });
+
+  it("uses tool_choice auto for Sonnet 5.5, Opus 5.5, Fable 5.1, and future models, and forced tool for Haiku 5.5 and Claude 3.x/4.x", async () => {
+    const fetchImpl = vi.fn(async (..._args: Parameters<typeof fetch>) =>
+      messageResponse({
+        replies: ["Hola."],
+        collected: { interest: null, budget: null, knowsProjects: null },
+        callTime: null,
+        intent: "continue",
+        needsHuman: false,
+        callNow: false,
+        forbiddenTopic: null,
+        summary: ["Saludo inicial."],
+      }),
+    );
+    const client = createAnthropicClient("sk-test", {
+      fetch: fetchImpl as unknown as typeof fetch,
+      maxRetries: 0,
+    });
+
+    for (const model of [
+      "claude-sonnet-5-5",
+      "claude-sonnet-5-5-20261101",
+      "claude-opus-5-5",
+      "claude-fable-5-1",
+      "claude-sonnet-6-0",
+      "claude-future-model",
+    ]) {
+      expect(modelSupportsForcedToolChoice(model)).toBe(false);
+      await client.complete({ ...input, model });
+      const body = JSON.parse(String(fetchImpl.mock.calls.at(-1)![1]?.body));
+      expect(body.tool_choice).toEqual({
+        type: "auto",
+        disable_parallel_tool_use: true,
+      });
+    }
+
+    for (const model of [
+      "claude-haiku-5-5",
+      "claude-haiku-5-5-20261101",
+      "claude-sonnet-4-6",
+      "claude-haiku-4-5-20251001",
+      "claude-opus-4-8",
+      "claude-opus-4-1",
+      "claude-sonnet-4-0",
+      "claude-sonnet-4",
+      "claude-3-5-haiku-20241022",
+      " CLAUDE-HAIKU-5-5 ",
+    ]) {
+      expect(modelSupportsForcedToolChoice(model)).toBe(true);
+      await client.complete({ ...input, model });
+      const body = JSON.parse(String(fetchImpl.mock.calls.at(-1)![1]?.body));
+      expect(body.tool_choice).toEqual({
+        type: "tool",
+        name: "submit_turn",
+        disable_parallel_tool_use: true,
+      });
+    }
+  });
+
+  it("retries once when a response under tool_choice auto omits submit_turn, then gives up", async () => {
+    const sonnetInput: CompleteInput = {
+      ...input,
+      model: "claude-sonnet-5-5",
+    };
+
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(textOnlyResponse("¡Hola! ¿En qué te ayudo?"))
+      .mockResolvedValueOnce(
+        messageResponse({
+          replies: ["¡Hola! ¿En qué te ayudo?"],
+          collected: { interest: null, budget: null, knowsProjects: null },
+          callTime: null,
+          intent: "continue",
+          needsHuman: false,
+          callNow: false,
+          forbiddenTopic: null,
+          summary: ["Saludo inicial."],
+        }),
+      );
+    const client = createAnthropicClient("sk-test", {
+      fetch: fetchImpl as unknown as typeof fetch,
+      maxRetries: 0,
+    });
+
+    await expect(client.complete(sonnetInput)).resolves.toMatchObject({
+      output: {
+        reply: "¡Hola! ¿En qué te ayudo?",
+        replies: ["¡Hola! ¿En qué te ayudo?"],
+        intent: "continue",
+      },
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    for (const call of fetchImpl.mock.calls) {
+      const body = JSON.parse(String(call[1]?.body));
+      expect(body.tool_choice).toEqual({
+        type: "auto",
+        disable_parallel_tool_use: true,
+      });
+    }
+
+    const alwaysTextOnly = vi.fn(async () =>
+      textOnlyResponse("Sin llamada a herramienta"),
+    );
+    const failing = createAnthropicClient("sk-test", {
+      fetch: alwaysTextOnly as unknown as typeof fetch,
+      maxRetries: 0,
+    });
+    await expect(failing.complete(sonnetInput)).rejects.toThrow(
+      "model returned no tool call (stop_reason: end_turn)",
+    );
+    expect(alwaysTextOnly).toHaveBeenCalledTimes(2);
   });
 });

@@ -20,17 +20,38 @@ const LEGACY_TEMPERATURE_MODELS = new Set([
   "claude-opus-4-6",
 ]);
 
+const FORCED_TOOL_CHOICE_MODELS = new Set([
+  ...LEGACY_TEMPERATURE_MODELS,
+  "claude-opus-4-7",
+  "claude-opus-4-8",
+  "claude-haiku-5-5",
+]);
+
+function normalizeModelId(model: string): string {
+  return model
+    .trim()
+    .toLowerCase()
+    .replace(/-\d{8}$/, "");
+}
+
 /**
  * Anthropic deprecated `temperature` on models released after Claude 4.6 (Opus 4.7+, 5+, 5.5+);
  * sending non-default values returns HTTP 400. Allowlisting older generations keeps future models
  * safe by default.
  */
 export function modelSupportsTemperature(model: string): boolean {
-  const base = model
-    .trim()
-    .toLowerCase()
-    .replace(/-\d{8}$/, "");
+  const base = normalizeModelId(model);
   return base.startsWith("claude-3-") || LEGACY_TEMPERATURE_MODELS.has(base);
+}
+
+/**
+ * Newer Claude models (Sonnet 5.5, Opus 5.5, Fable 5.1, and future 5.5+ generations) reject
+ * forced `tool_choice` (`"tool"` or `"any"`) with HTTP 400 and require `"auto"`. Allowlisting
+ * older generations and Haiku 5.5 keeps future models safe by default.
+ */
+export function modelSupportsForcedToolChoice(model: string): boolean {
+  const base = normalizeModelId(model);
+  return base.startsWith("claude-3-") || FORCED_TOOL_CHOICE_MODELS.has(base);
 }
 
 const FALLBACK_MODEL_SPECS: Array<Omit<ModelOption, "supportsTemperature">> = [
