@@ -131,6 +131,78 @@ describe("decideTurn", () => {
     });
   });
 
+  it("does not let a pre-existing callTime bypass intent=continue while clarifying fit", () => {
+    const turn1 = decideTurn(
+      thread({ state: "greeting" }),
+      model({
+        collected: { interest: "2 dormitorios" },
+        callTime: "Por WhatsApp",
+        intent: "continue",
+      }),
+      rules,
+    );
+    expect(turn1).toMatchObject({
+      stage: "qualifying",
+      state: "qualify",
+      fields: { callTime: "Por WhatsApp" },
+      crm: null,
+    });
+
+    const turn2 = decideTurn(
+      thread({
+        stage: turn1.stage,
+        state: turn1.state,
+        collected: turn1.fields.collected,
+        callTime: turn1.fields.callTime,
+      }),
+      model({
+        collected: { budget: "USD 15.000", knowsProjects: "No" },
+        callTime: null,
+        intent: "continue",
+      }),
+      rules,
+    );
+    expect(turn2).toMatchObject({
+      stage: "qualifying",
+      state: "qualify",
+      fields: { callTime: "Por WhatsApp" },
+      crm: null,
+    });
+
+    const disq = decideTurn(
+      thread({
+        stage: turn2.stage,
+        state: turn2.state,
+        collected: turn2.fields.collected,
+        callTime: turn2.fields.callTime,
+      }),
+      model({ intent: "disqualified", reply: "No trabajamos esa opción." }),
+      rules,
+    );
+    expect(disq).toMatchObject({
+      stage: "disqualified",
+      state: "closed",
+      crm: "close",
+    });
+
+    const qual = decideTurn(
+      thread({
+        stage: turn2.stage,
+        state: turn2.state,
+        collected: turn2.fields.collected,
+        callTime: turn2.fields.callTime,
+      }),
+      model({ intent: "qualified", callTime: null }),
+      rules,
+    );
+    expect(qual).toMatchObject({
+      stage: "to_contact",
+      state: "answer",
+      fields: { callTime: "Por WhatsApp" },
+      crm: "handoff",
+    });
+  });
+
   it("moves to to_contact/handoff with crm=handoff once required items are stored and intent=qualified, in any order", () => {
     const decision = decideTurn(
       thread({ collected: { knowsProjects: "No", budget: "100k" } }),
@@ -857,7 +929,7 @@ describe("after a person picks the stage", () => {
       ),
     ).toBe("qualify");
     expect(stateForManualStage(answered, "qualifying", rules.collect)).toBe(
-      "answer",
+      "qualify",
     );
     expect(
       stateForManualStage(
@@ -954,6 +1026,26 @@ describe("disqualified, no_response, custom stages, consistency, and sendFileIds
       rules,
     );
     expect(stillChecking).toMatchObject({
+      stage: "disqualified",
+      state: "answer",
+      crm: null,
+    });
+
+    const stillCheckingWithStaleCallTime = decideTurn(
+      thread({
+        state: "closed",
+        stage: "disqualified",
+        collected: { interest: "2 dormitorios" },
+        callTime: "Por WhatsApp",
+      }),
+      model({
+        collected: { budget: "USD 150.000", knowsProjects: "No" },
+        callTime: null,
+        intent: "continue",
+      }),
+      rules,
+    );
+    expect(stillCheckingWithStaleCallTime).toMatchObject({
       stage: "disqualified",
       state: "answer",
       crm: null,

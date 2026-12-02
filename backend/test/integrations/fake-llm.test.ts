@@ -42,4 +42,29 @@ describe("the local fake model's greeting", () => {
       /^¡Hola! Soy el asistente virtual de Altamira\./,
     );
   });
+
+  it("does not emit intent=qualified on a casual reply to a bot-closed thread that already has required items", async () => {
+    const base = firstMessage("Almira");
+    for (const stage of ["disqualified", "not_interested"] as const) {
+      const { output } = await createFakeLlm().complete({
+        ...base,
+        messages: [{ role: "user", content: "Gracias" }],
+        scenario: {
+          ...base.scenario,
+          thread: {
+            ...base.scenario.thread,
+            state: "closed",
+            stage,
+            stageChangedByEmail: null,
+            collected: {
+              interest: "2 dormitorios",
+              budget: "USD 150.000",
+              knowsProjects: "No",
+            },
+          },
+        },
+      });
+      expect(output.intent).toBe("continue");
+    }
+  });
 });

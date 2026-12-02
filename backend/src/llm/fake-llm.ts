@@ -348,14 +348,17 @@ export function createFakeLlm(): LlmClient {
               ? `¡Hola! Soy ${config.assistantName.trim()}, asistente virtual de ${companyName}.`
               : `¡Hola! Soy el asistente virtual de ${companyName}.`
             : "";
+        const completedRequiredNow =
+          !hasRequiredItems(fields, items) &&
+          hasRequiredItems({ collected, callTime: fields.callTime }, items);
         if (
-          !isWithSalesTeam(leadStage) &&
-          !(
-            (leadStage === "not_interested" || leadStage === "disqualified") &&
-            stageSetByPerson(thread)
-          ) &&
           hasAnyRequiredItem(items) &&
-          hasRequiredItems({ collected, callTime: fields.callTime }, items)
+          hasRequiredItems({ collected, callTime: fields.callTime }, items) &&
+          (leadStage === "qualifying" ||
+            leadStage === "no_response" ||
+            ((leadStage === "not_interested" || leadStage === "disqualified") &&
+              !stageSetByPerson(thread) &&
+              completedRequiredNow))
         ) {
           intent = "qualified";
         }

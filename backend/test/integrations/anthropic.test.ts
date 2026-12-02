@@ -221,6 +221,12 @@ describe("Anthropic client", () => {
     expect(Object.keys(schema.properties.collected.properties)).toEqual([
       "zona",
     ]);
+    expect(schema.properties.intent.description).toContain(
+      '"qualified" when the lead is ready for an advisor to contact them',
+    );
+    expect(schema.properties.intent.description).not.toContain(
+      "every required item is confirmed",
+    );
     expect(schema.properties.forbiddenTopic.enum).toBeUndefined();
   });
 

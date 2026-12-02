@@ -1055,6 +1055,7 @@ describe("after a person changes the stage", () => {
     await receive("150 mil, y no conozco los proyectos", { sentAt: lastAt });
     ctx.llm.push({
       reply: "Perfecto, un asesor te va a llamar.",
+      intent: "qualified",
       collected: { budget: "USD 150.000", knowsProjects: "No" },
     });
     await processThread(ctx, threadId);
