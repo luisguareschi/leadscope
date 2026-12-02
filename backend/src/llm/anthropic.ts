@@ -6,7 +6,10 @@ import type { ChatTurn } from "../engine/history.js";
 import { normalizeSummary } from "../engine/summary.js";
 import { MAX_FILES_PER_TURN } from "../engine/turn.js";
 import { INTENTS } from "../engine/types.js";
-import { modelSupportsTemperature } from "./claude-models.js";
+import {
+  modelSupportsForcedToolChoice,
+  modelSupportsTemperature,
+} from "./claude-models.js";
 import type { CompleteInput, CompleteResult, LlmClient } from "./types.js";
 
 const nullableText = z
@@ -235,6 +238,18 @@ export function createAnthropicClient(
       (file) => file.id,
     );
     const tool = submitTurnTool(input.scenario.config, sendableIds);
+    const toolChoice: Anthropic.ToolChoice = modelSupportsForcedToolChoice(
+      input.model,
+    )
+      ? {
+          type: "tool",
+          name: tool.name,
+          disable_parallel_tool_use: true,
+        }
+      : {
+          type: "auto",
+          disable_parallel_tool_use: true,
+        };
     const response = await client.messages.create(
       {
         model: input.model,
@@ -252,11 +267,7 @@ export function createAnthropicClient(
         ],
         messages: toAnthropicMessages(input.messages),
         tools: [tool],
-        tool_choice: {
-          type: "tool",
-          name: tool.name,
-          disable_parallel_tool_use: true,
-        },
+        tool_choice: toolChoice,
       },
       { timeout: input.timeoutMs },
     );
