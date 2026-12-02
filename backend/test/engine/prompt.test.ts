@@ -88,6 +88,9 @@ describe("buildSystemPrompt", () => {
     const rules = buildPlatformRules(config, COMPANY);
     expect(rules).toContain("Always call the submit_turn tool exactly once.");
     expect(rules).toContain(
+      "Once every required item is confirmed and the lead fits what Constructora Test offers",
+    );
+    expect(rules).toContain(
       "The lead goes to an advisor only after every required item is known, or right away when they want to talk to a person now (callNow).",
     );
     expect(rules).toContain("set callNow to true");
@@ -98,7 +101,13 @@ describe("buildSystemPrompt", () => {
     expect(rules).toContain("within 24 hours of the lead's last message");
     expect(rules).toContain("set forbiddenTopic to that topic");
     expect(rules).toContain("- summary: 2 to 5 short bullets");
+    expect(rules).toContain("confirmed, unambiguous values");
+    expect(rules).toContain("never store provisional notes or placeholders");
+    expect(rules).toContain(
+      '"qualified" as soon as every required item is confirmed and the lead fits what Constructora Test offers',
+    );
     expect(rules).not.toContain("Optional items");
+    expect(rules).not.toMatch(/real-estate|real estate/i);
   });
 
   it("says so when there are no documents", () => {
@@ -716,6 +725,163 @@ describe("turn context", () => {
         COMPANY,
       ),
     ).toContain("already being handled by the sales team");
+  });
+
+  it("guides fit clarification without printing null when stage=qualify and all required items are already stored", () => {
+    const allFilled = nextStepFor(
+      {
+        state: "qualify",
+        stage: "qualifying",
+        collected: {
+          interest: "2 dormitorios",
+          budget: "USD 150.000",
+          knowsProjects: "No",
+        },
+        callTime: null,
+      },
+      config,
+      COMPANY,
+    );
+    expect(allFilled).not.toContain("null");
+    expect(allFilled).toContain("Every required item is already recorded");
+    expect(allFilled).toContain('set intent to "qualified"');
+    expect(allFilled).toContain('set intent to "disqualified"');
+
+    const withOptional = parseCompanyConfig({
+      ...baseConfig,
+      collect: [
+        ...baseConfig.collect,
+        {
+          key: "zone",
+          name: "Zona",
+          description: "Barrio preferido.",
+          required: false,
+        },
+      ],
+    });
+    const onlyOptionalOpen = nextStepFor(
+      {
+        state: "qualify",
+        stage: "qualifying",
+        collected: {
+          interest: "2 dormitorios",
+          budget: "USD 150.000",
+          knowsProjects: "No",
+        },
+        callTime: null,
+      },
+      withOptional,
+      COMPANY,
+    );
+    expect(onlyOptionalOpen).not.toContain("null");
+    expect(onlyOptionalOpen).toContain(
+      "Optional items still open: Zona [zone] (optional)",
+    );
+    expect(onlyOptionalOpen).toContain('set intent to "qualified"');
+    expect(onlyOptionalOpen).toContain('set intent to "disqualified"');
+
+    const silentAllFilled = nextStepFor(
+      {
+        state: "closed",
+        stage: "no_response",
+        collected: {
+          interest: "2 dormitorios",
+          budget: "USD 150.000",
+          knowsProjects: "No",
+        },
+        callTime: null,
+      },
+      config,
+      COMPANY,
+    );
+    expect(silentAllFilled).not.toContain("null");
+    expect(silentAllFilled).toContain(
+      "Every required item is already recorded",
+    );
+    expect(silentAllFilled).toContain('set intent to "qualified"');
+    expect(silentAllFilled).toContain('set intent to "disqualified"');
+
+    const withNotedCallTime = nextStepFor(
+      {
+        state: "qualify",
+        stage: "qualifying",
+        collected: {
+          interest: "2 dormitorios",
+          budget: "USD 150.000",
+          knowsProjects: "No",
+        },
+        callTime: "Por WhatsApp",
+      },
+      config,
+      COMPANY,
+    );
+    expect(withNotedCallTime).toContain(
+      "preferred contact already noted: Por WhatsApp",
+    );
+    expect(withNotedCallTime).not.toContain("already with an advisor");
+    expect(withNotedCallTime).not.toContain(
+      "ask when or how an advisor can contact them",
+    );
+  });
+
+  it("never prompts a bot-closed disqualified or not_interested lead with required items stored to schedule a call or claims they are with an advisor", () => {
+    const filled = {
+      interest: "2 dormitorios",
+      budget: "USD 15.000",
+      knowsProjects: "No",
+    };
+
+    const botDisqualified = nextStepFor(
+      {
+        state: "closed",
+        stage: "disqualified",
+        stageChangedByEmail: null,
+        collected: filled,
+        callTime: null,
+      },
+      config,
+      COMPANY,
+    );
+    expect(botDisqualified).toContain("previously marked as disqualified");
+    expect(botDisqualified).not.toContain("already with an advisor");
+    expect(botDisqualified).not.toContain("ask about when or how an advisor");
+
+    const botDisqualifiedWithCallTime = nextStepFor(
+      {
+        state: "closed",
+        stage: "disqualified",
+        stageChangedByEmail: null,
+        collected: filled,
+        callTime: "Por WhatsApp",
+      },
+      config,
+      COMPANY,
+    );
+    expect(botDisqualifiedWithCallTime).toContain(
+      "previously marked as disqualified",
+    );
+    expect(botDisqualifiedWithCallTime).not.toContain(
+      "already with an advisor",
+    );
+
+    const botNotInterestedWithCallTime = nextStepFor(
+      {
+        state: "closed",
+        stage: "not_interested",
+        stageChangedByEmail: null,
+        collected: filled,
+        callTime: "Por WhatsApp",
+      },
+      config,
+      COMPANY,
+    );
+    expect(botNotInterestedWithCallTime).toContain("not interested");
+    expect(botNotInterestedWithCallTime).not.toContain(
+      "already with an advisor",
+    );
+    expect(botNotInterestedWithCallTime).not.toContain(
+      "ask when or how an advisor can contact them",
+    );
   });
 });
 

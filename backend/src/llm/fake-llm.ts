@@ -3,6 +3,8 @@ import { foldText } from "../engine/guardrails.js";
 import {
   CALL_NOW_TIME,
   fieldsOf,
+  hasAnyRequiredItem,
+  hasRequiredItems,
   isWithSalesTeam,
   missingItems,
   stageForPrompt,
@@ -346,6 +348,20 @@ export function createFakeLlm(): LlmClient {
               ? `¡Hola! Soy ${config.assistantName.trim()}, asistente virtual de ${companyName}.`
               : `¡Hola! Soy el asistente virtual de ${companyName}.`
             : "";
+        const completedRequiredNow =
+          !hasRequiredItems(fields, items) &&
+          hasRequiredItems({ collected, callTime: fields.callTime }, items);
+        if (
+          hasAnyRequiredItem(items) &&
+          hasRequiredItems({ collected, callTime: fields.callTime }, items) &&
+          (leadStage === "qualifying" ||
+            leadStage === "no_response" ||
+            ((leadStage === "not_interested" || leadStage === "disqualified") &&
+              !stageSetByPerson(thread) &&
+              completedRequiredNow))
+        ) {
+          intent = "qualified";
+        }
         replies = [intro, answer, nextAsk()].filter(Boolean);
       }
 

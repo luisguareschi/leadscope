@@ -374,6 +374,7 @@ describe("a bot turn", () => {
     );
     ctx.llm.push({
       reply: "¿Cuándo te puede llamar un asesor?",
+      intent: "qualified",
       collected: {
         interest: "2 dormitorios",
         budget: "USD 150.000",
@@ -400,7 +401,8 @@ describe("a bot turn", () => {
 
     const saved = await thread();
     expect(saved).toMatchObject({
-      state: "handoff",
+      state: "answer",
+      stage: "to_contact",
       callTime: "Mañana a las 10",
       crmContactId: "fake-contact-1",
     });
@@ -437,6 +439,7 @@ describe("a bot turn", () => {
     );
     ctx.llm.push({
       reply: "¿Cuándo te puede llamar un asesor?",
+      intent: "qualified",
       collected: {
         interest: "2 dormitorios",
         budget: "USD 150.000",
@@ -604,12 +607,61 @@ describe("a bot turn", () => {
     await receive("En marzo");
     ctx.llm.push({
       reply: "¿Cuándo te llamamos?",
+      intent: "qualified",
       collected: { moveIn: "Marzo" },
     });
     await processThread(ctx, threadId);
     const saved = await thread();
-    expect(saved.state).toBe("handoff");
+    expect(saved).toMatchObject({ state: "handoff", stage: "to_contact" });
     expect(saved.collected).toEqual({ zone: "Pocitos", moveIn: "Marzo" });
+  });
+
+  it("keeps a lead in qualifying when required items are filled with intent=continue so a follow-up disqualification still closes (LUI-43)", async () => {
+    const { threadId } = await receive(
+      "Busco alquilar algo de 2 dormitorios, tengo 20 mil, no los conozco",
+    );
+    ctx.llm.push({
+      reply: "¿Buscás compra o alquiler? ¿Los 20 mil son en pesos o dólares?",
+      intent: "continue",
+      collected: {
+        interest: "2 dormitorios",
+        budget: "20 mil",
+        knowsProjects: "No",
+      },
+      summary: "- Aclarando si busca compra o alquiler.",
+    });
+    await processThread(ctx, threadId);
+    await ctx.crm.drain();
+
+    let saved = await thread();
+    expect(saved).toMatchObject({
+      stage: "qualifying",
+      state: "qualify",
+      handedOffAt: null,
+    });
+
+    await receive("Solo alquiler, en pesos");
+    ctx.llm.push({
+      reply: "Por el momento trabajamos solo venta.",
+      intent: "disqualified",
+      summary: "- Solo busca alquiler en pesos; fuera de oferta.",
+    });
+    await processThread(ctx, threadId);
+    await ctx.crm.drain();
+
+    expect(ctx.llm.calls.at(-1)?.turnContext).not.toContain("null");
+    expect(ctx.llm.calls.at(-1)?.turnContext).toContain(
+      "Every required item is already recorded",
+    );
+    saved = await thread();
+    expect(saved).toMatchObject({
+      stage: "disqualified",
+      state: "closed",
+      handedOffAt: null,
+    });
+    expect(
+      ctx.integrations.fakes.crm.contacts.get("+59899111222")?.lead.summary,
+    ).toContain("Estado: Descalificado\nEtapa: Descalificado");
   });
 
   it("keeps the handoff and flags the thread when WhatsApp refuses the reply", async () => {
@@ -968,6 +1020,7 @@ describe("after a person changes the stage", () => {
     );
     ctx.llm.push({
       reply: "¿Cuándo te puede llamar un asesor?",
+      intent: "qualified",
       collected: {
         interest: "2 dormitorios",
         budget: "USD 150.000",
@@ -1002,6 +1055,7 @@ describe("after a person changes the stage", () => {
     await receive("150 mil, y no conozco los proyectos", { sentAt: lastAt });
     ctx.llm.push({
       reply: "Perfecto, un asesor te va a llamar.",
+      intent: "qualified",
       collected: { budget: "USD 150.000", knowsProjects: "No" },
     });
     await processThread(ctx, threadId);

@@ -134,7 +134,7 @@ export function buildPlatformRules(
   const hasRequired = hasAnyRequiredItem(config.collect);
   const hasOptional = config.collect.some((item) => !item.required);
   const handoffJobLine = hasRequired
-    ? `4. Once every required item is known, ask when or how an advisor can contact them (call or WhatsApp), then confirm an advisor will reach out. The lead goes to an advisor only after every required item is known, or right away when they want to talk to a person now (callNow).${hasOptional ? " Optional items are nice to have: ask about them only when it fits, and never insist." : ""}`
+    ? `4. Once every required item is confirmed and the lead fits what ${company} offers, ask when or how an advisor can contact them (call or WhatsApp), then confirm an advisor will reach out. The lead goes to an advisor only after every required item is known, or right away when they want to talk to a person now (callNow).${hasOptional ? " Optional items are nice to have: ask about them only when it fits, and never insist." : ""}`
     : `4. None of the items above are required to reach an advisor.${hasOptional ? " Optional items are nice to have: ask about them naturally when it fits, and never insist or block handoff on them." : ""} Once the lead shows clear interest in hearing from an advisor, asks for something only an advisor provides (such as specific availability, a tailored quote, or an appointment), or agrees to be called or messaged, confirm an advisor will contact them and set intent to "qualified" (or callNow if they ask for immediate contact).`;
   const sections = [
     identity(config, company),
@@ -174,12 +174,12 @@ You can only reply within 24 hours of the lead's last message, and you never ini
     `# Returning your turn
 Always call the submit_turn tool exactly once.
 - replies: 1 to 3 short WhatsApp messages to send in order (at most ${MAX_REPLY_BUBBLES}). Split distinct ideas (greeting, answer, next question) into separate short bubbles, or return 1 item when a single short message fits.
-- collected: one entry per item key above. A value only when the lead's own messages state it, in a few words. Use null when this turn does not add or change it.
+- collected: one entry per item key above. Store only confirmed, unambiguous values stated by the lead's own messages, in a few words. Use null when this turn does not add or change an item, or when the lead's answer is still ambiguous, incomplete, or awaiting clarification — never store provisional notes or placeholders (such as "unconfirmed", "pending", or "to be clarified").
 - callTime: when or how the lead prefers an advisor to contact them, in a few words (for example "mañana después de las 18", "por la tarde", "Por mensaje / WhatsApp"), otherwise null.
 - intent:
   - "not_interested" if the lead says they are not interested, wrote by mistake, or asks you to stop.
   - "disqualified" if the lead is interested, but clearly does not fit what ${company} offers according to <knowledge> or the instructions from ${company} (for example, asking for a product/service ${company} does not offer, outside its coverage area, or clearly outside its stated requirements).
-  - "qualified" when the lead is ready for an advisor to contact them${hasRequired ? " (once every required item is known)" : ""} — they agreed to a call or WhatsApp message, gave a preferred time or channel, or asked for something an advisor must follow up on and your reply confirms an advisor will reach out.
+  - ${hasRequired ? `"qualified" as soon as every required item is confirmed and the lead fits what ${company} offers — even if you have not asked for or received a preferred contact time or channel yet (so the lead still enters the advisors' queue if they stop replying before giving one). Keep "continue" while any required item is missing or ambiguous, or while you are still clarifying whether the lead fits what ${company} offers.` : '"qualified" when the lead is ready for an advisor to contact them — they agreed to a call or WhatsApp message, gave a preferred time or channel, or asked for something an advisor must follow up on and your reply confirms an advisor will reach out.'}
   - Otherwise "continue".
   Rule: whenever your reply tells the lead that an advisor will call, write, or contact them (outside needsHuman or forbiddenTopic), you must set intent to "qualified" or callNow to true. Do not set "qualified" on a greeting, a general question, or while you are still answering initial questions without handing off.
 - needsHuman: true for complaints, existing purchases/orders, or anything only a person from ${company} can answer; otherwise false. A lead who just wants an advisor to call or message them is callNow or intent "qualified", not needsHuman.
@@ -238,6 +238,20 @@ function describeMissing(items: CollectItem[]): string | null {
   return parts.length ? parts.join("; ") : null;
 }
 
+function clarifyFitGuidance(
+  companyName: string,
+  missing: string | null,
+  callTime: string | null,
+): string {
+  const optional = missing
+    ? ` Optional items still open: ${missing} (ask only if it fits, never insist).`
+    : "";
+  const onFit = callTime
+    ? `If they fit, set intent to "qualified" (preferred contact already noted: ${callTime}) and confirm an advisor will contact them.`
+    : `If they fit, set intent to "qualified" and ask when or how an advisor can contact them (call or WhatsApp; respect the business hours if they are set).`;
+  return `${optional} Briefly answer anything they asked and finish clarifying whether they fit what ${companyName} offers. ${onFit} If they do not fit, set intent to "disqualified".`;
+}
+
 export function nextStepFor(
   thread: ThreadSnapshot,
   config: CompanyConfig,
@@ -270,20 +284,41 @@ export function nextStepFor(
     return `This lead already goes to an advisor.${optional ? ` Still missing, optional: ${optional}.` : ""} Briefly answer anything they asked, then ask when or how an advisor can contact them (call or WhatsApp; respect the business hours if they are set) unless they already stated a preference. Do not ask again for what you already know.`;
   }
 
-  if (
-    (leadStage === "not_interested" || leadStage === "disqualified") &&
-    stageSetByPerson(thread)
-  ) {
-    const greet =
-      stage === "greeting"
-        ? `First message to this lead: greet them and introduce yourself as ${introduction(config, companyName)}. `
-        : "";
-    const reason =
-      leadStage === "disqualified" ? "disqualified" : "not interested";
-    return `${greet}Someone from ${companyName} marked this lead as ${reason}. Answer their questions from <knowledge>. Do not ask for anything: no items, no call time. If they ask to talk to a person or to be called or messaged, set callNow.`;
+  if (leadStage === "not_interested" || leadStage === "disqualified") {
+    if (stageSetByPerson(thread)) {
+      const greet =
+        stage === "greeting"
+          ? `First message to this lead: greet them and introduce yourself as ${introduction(config, companyName)}. `
+          : "";
+      const reason =
+        leadStage === "disqualified" ? "disqualified" : "not interested";
+      return `${greet}Someone from ${companyName} marked this lead as ${reason}. Answer their questions from <knowledge>. Do not ask for anything: no items, no call time. If they ask to talk to a person or to be called or messaged, set callNow.`;
+    }
+    if (leadStage === "disqualified") {
+      if (
+        hasAnyRequiredItem(config.collect) &&
+        !hasRequiredItems(fields, config.collect)
+      ) {
+        return `This lead was previously marked as disqualified and came back to the conversation. Answer their questions from <knowledge>. Only if they now show interest in what ${companyName} offers, ask naturally about one thing still missing: ${missing}. Do not ask for a contact time unless they now fit what ${companyName} offers.`;
+      }
+      return `This lead was previously marked as disqualified and came back to the conversation. Answer their questions from <knowledge>. Do not assume they qualify or proactively ask for a contact time; only if their new message shows they now fit what ${companyName} offers and want advisor follow-up, set intent to "qualified" (or callNow if they ask for a person).`;
+    }
+    if (
+      hasAnyRequiredItem(config.collect) &&
+      !hasRequiredItems(fields, config.collect)
+    ) {
+      return `The lead came back to the conversation after saying they were not interested. Answer their questions from <knowledge>. When it fits naturally, ask about one thing still missing: ${missing}.`;
+    }
+    return `The lead came back to the conversation after saying they were not interested. Answer their questions from <knowledge>. Only if they now clearly fit what ${companyName} offers and want advisor follow-up, set intent to "qualified" (or callNow if they ask for a person)${fields.callTime ? "" : " and ask when or how an advisor can contact them"}.`;
   }
 
   if (leadStage === "no_response") {
+    if (
+      hasAnyRequiredItem(config.collect) &&
+      hasRequiredItems(fields, config.collect)
+    ) {
+      return `This lead had gone silent and just wrote back. Every required item is already recorded.${clarifyFitGuidance(companyName, missing, fields.callTime)}`;
+    }
     return `This lead had gone silent and just wrote back. Answer their questions from <knowledge>, and continue naturally${missing ? ` by asking about one thing still missing: ${missing}` : ""}.`;
   }
 
@@ -293,6 +328,9 @@ export function nextStepFor(
   if (stage === "qualify") {
     if (!hasAnyRequiredItem(config.collect)) {
       return `Getting to know the lead (all items are optional). Briefly answer anything they asked.${missing ? ` When it fits naturally, you may ask about one open optional item (${missing}), without insisting.` : ""} If the lead shows clear interest in advisor follow-up, asks for something only an advisor handles, or agrees to be called or messaged, confirm an advisor will contact them, set intent to "qualified", and record any preferred time or channel in callTime.`;
+    }
+    if (hasRequiredItems(fields, config.collect)) {
+      return `Every required item is already recorded, but this lead is still being qualified.${clarifyFitGuidance(companyName, missing, fields.callTime)}`;
     }
     return `Getting to know the lead. Briefly answer anything they asked, then ask naturally about one thing still missing: ${missing}.`;
   }

@@ -109,6 +109,7 @@ describe("the panel's test chat (Probar asistente)", () => {
 
     ctx.llm.push({
       reply: "¡Genial! ¿Cuándo te puede llamar un asesor?",
+      intent: "qualified",
       collected: { budget: "USD 150.000" },
       summary: "- Busca 2 dormitorios",
     });

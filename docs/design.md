@@ -276,7 +276,7 @@ The model writes the reply and extracts data. The engine owns the state.
 Every model call returns, through Anthropic tool use (`submit_turn`, built per company from its config):
 
 - `reply` is the text to send.
-- `collected` has one entry per collect item key, filled in a few words when the lead's own messages state it, and null when the turn adds nothing. Values are text (a yes/no item is "Sí"/"No" plus any detail).
+- `collected` has one entry per collect item key, filled in a few words only with confirmed, unambiguous values stated by the lead's own messages, and null when the turn adds nothing or the answer is still ambiguous or awaiting clarification (never provisional placeholders). Values are text (a yes/no item is "Sí"/"No" plus any detail).
 - `callTime` is when the lead agrees to a call.
 - `intent` is one of `continue`, `qualified`, `not_interested`, `disqualified`. `not_interested` (lead declined) and `disqualified` (lead does not match offering/profile) close a `qualifying` thread and write the CRM with no advisor, while keeping a `to_contact`, `contacted`, or custom sales-stage thread open in `answer` so HubSpot never contradicts `Etapa`.
 - `sendFileIds` is an optional array of up to 2 `public` `KnowledgeFile` IDs from `<sendable_files>` to send as WhatsApp media right after the text reply (always ignored/stripped on stop or close paths, and validated against `visibility === "public"` in code).
@@ -285,7 +285,7 @@ Every model call returns, through Anthropic tool use (`submit_turn`, built per c
 - `forbiddenTopic` is the forbidden topic the lead asked about or the reply would touch, copied from the config's list (which is the schema's enum), and otherwise null. Any non-empty value counts as flagged.
 - `summary` is two to five short bullets for the advisor, saying what happened and what the lead wants. It is rewritten every turn from the whole conversation (the previous one is in the turn context) and stored on the thread (`Thread.summary`, capped at 1,200 characters). An empty one keeps the previous.
 
-The engine moves the state from those fields. The model never sets the state directly. `qualified` is accepted but moves nothing on its own, because the stored required items are the gate. Values under keys the company does not have are ignored.
+The engine moves the state from those fields. The model never sets the state directly. Required items remain a hard prerequisite (`qualified` cannot skip missing required items), and when required items are stored the engine waits for `intent: "qualified"` or a `callTime` before moving to `to_contact` (so a lead still clarifying fit is not promoted prematurely). Values under keys the company does not have are ignored.
 
 The system prompt has two blocks. The first (platform rules filled from the company config, the company instructions, all knowledge documents) is identical across turns, so it carries Anthropic's cache breakpoint. The second is per turn: the lead's local time, business hours, each item with what is known, the summary so far, and the next step the engine wants (for example, "ask naturally about one thing still missing: Presupuesto [budget] (required)"). History is the last 40 messages. The call has a 25-second timeout. An invalid tool call is retried once before it counts as a model failure.
 
@@ -306,14 +306,14 @@ A thread carries three separate things. The panel shows the last two. The first 
 | Stage | Who moves it there |
 | --- | --- |
 | **Calificando** (`qualifying`) | Every new thread. A person. |
-| **Por contactar** (`to_contact`) | The engine, on the turn that leaves every required item stored (before the call time; the bot still asks for it), or with no required items in the config, on the turn that stores a call time; or on a `callNow` turn, whatever is missing. `handedOffAt` is the time of the lead message that did it. A person. |
+| **Por contactar** (`to_contact`) | The engine, on the turn where every required item is stored and either `intent === "qualified"` or `callTime` is set (same gate with or without required items); or on a `callNow` turn, whatever is missing. `handedOffAt` is the time of the lead message that did it. A person. |
 | **Contactado** (`contacted`) | Only a person. |
 | **Sin interés** (`not_interested`) | The engine, when the model returns `not_interested` while the lead is Calificando. A person. |
 | **Descalificado** (`disqualified`) | The engine, when the model returns `disqualified` while the lead is Calificando (lead does not match profile/offering). A person. |
 | **Sin respuesta** (`no_response`) | The sweeper, when a `qualifying` thread has been silent for `config.inactivity.noResponseHours` (if enabled). Returns to `qualifying` (or `to_contact` if ready) when the lead writes back. A person. |
 | **Custom stages** (`config.stages`, up to 10) | Only a person. Treated as sales-owned (bot keeps answering without re-qualifying or closing). |
 
-The bot never moves a thread backwards. Once a thread is Por contactar, Contactado, or a custom sales stage, it stays there until a person changes the stage, whatever the lead writes. Even if the lead later says "ya no me interesa", the conversation step stays `answer` (never `closed`) and HubSpot gets an `update` with status derived strictly from `stage` + `needsHuman`, so `Estado` and `Etapa` never contradict each other. A Sin interés or Descalificado lead comes back to Por contactar only if they re-qualify, when a turn completes the required items, the model returns `qualified`, or `callNow` is set. Turns where the bot stops itself (`needsHuman`, forbidden topic, model failure, non-text) never move the stage.
+The bot never moves a thread backwards. Once a thread is Por contactar, Contactado, or a custom sales stage, it stays there until a person changes the stage, whatever the lead writes. Even if the lead later says "ya no me interesa", the conversation step stays `answer` (never `closed`) and HubSpot gets an `update` with status derived strictly from `stage` + `needsHuman`, so `Estado` and `Etapa` never contradict each other. A Sin interés or Descalificado lead comes back to Por contactar only if they re-qualify (every required item stored plus `intent: "qualified"` or a newly recorded `callTime`), or `callNow` is set. Turns where the bot stops itself (`needsHuman`, forbidden topic, model failure, non-text) never move the stage.
 
 The turn writes the stage and the conversation step only if the stage and the last stage change are still what it read. So a person who changes the stage while the model is answering wins, even with a round trip back to the same stage. The turn still saves its reply, collected values, and summary, and a thread it greeted leaves Greeting either way.
 
@@ -336,7 +336,7 @@ What a manual move writes, besides the stage:
 - **Who and when.** The thread gets `stageChangedAt`, `stageChangedById`, and `stageChangedByEmail` for the last change. A bot move sets the time and clears the person, so the panel says "el asistente". One `LeadStageChange` row is written (from, to, operator id, email, support access, time). Seguimiento shows the last change as "Cambio de etapa".
 - **Contactado** records `contactedAt`, `contactedById`, and `contactedByEmail`, and assigns the thread to that operator if nobody had it (an existing assignee is kept). Leaving Contactado, to any stage, clears the three.
 - **Handoff time.** Moving to Por contactar keeps `handedOffAt` if the thread has one, so undoing Contactado keeps the lead's place in the queue. Otherwise it sets it to now (end of the queue). Calificando and Sin interés clear it. Contactado keeps it.
-- **Conversation step** (`stateForManualStage`), so the next turn behaves like the stage. Calificando goes to Qualify while a required item is missing, else to Handoff with no call time, else to Answer. Sin interés goes to Closed. Por contactar and Contactado reopen a Closed thread in Answer and keep any other step. A thread nobody has answered yet stays in Greeting.
+- **Conversation step** (`stateForManualStage`), so the next turn behaves like the stage. Calificando always goes to Qualify (unless the thread is still in Greeting). Closed stages go to Closed. Sales stages reopen a Closed thread in Answer and keep any other step. A thread nobody has answered yet stays in Greeting.
 - **HubSpot.** A CRM write is queued like any stage change. The pending action is kept if one was waiting, else it is `update`. The property's Etapa line names who picked the stage and when.
 - **Audit.** Through support access the change records the admin's email with no operator id, and the request is in `AdminAuditEntry` like every support-access write.
 
@@ -346,10 +346,10 @@ How the bot continues after a manual move (it only moves forward, from wherever 
 
 | Stage set by a person | What the bot does next |
 | --- | --- |
-| Calificando | Asks for the required items still missing. Once they are all stored it moves the lead to Por contactar again, at the end of the queue; with nothing missing, that is the lead's next message. To keep a lead out of the queue, use Sin interés or Contactado. |
+| Calificando | Asks for the required items still missing (or finishes clarifying fit if all required items are stored). Once every required item is stored and the model returns `qualified` or a `callTime` is recorded, it moves the lead to Por contactar again, at the end of the queue. To keep a lead out of the queue, use Sin interés or Contactado. |
 | Por contactar | Asks only for a call time if there is none; otherwise answers and may remind them an advisor will call. |
 | Contactado | Answers and asks for nothing. |
-| Sin interés | Answers and asks for nothing (no items, no call time). Comes back to Por contactar only if a turn completes the required items, the model returns `qualified` with them stored, or the lead asks for a person (`callNow`). |
+| Sin interés | Answers and asks for nothing (no items, no call time). Comes back to Por contactar only if the lead re-qualifies (required items stored plus `qualified` or a new `callTime`), or asks for a person (`callNow`). |
 
 ### Rules
 

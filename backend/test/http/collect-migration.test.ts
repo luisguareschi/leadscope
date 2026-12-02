@@ -266,6 +266,7 @@ describe("a company and threads saved before configurable items", () => {
     });
     ctx.llm.push({
       reply: "¿Cuándo te llama un asesor?",
+      intent: "qualified",
       collected: { budget: "USD 150.000" },
     });
     await processThread(ctx, recorded.threadId);
