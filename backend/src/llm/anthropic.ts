@@ -103,6 +103,7 @@ export function submitTurnTool(
   sendableFileIds: string[] = [],
 ): Anthropic.Tool {
   const topics = config.forbiddenTopics.describe;
+  const hasRequired = config.collect.some((item) => item.required);
   const hasSendable = sendableFileIds.length > 0;
   return {
     name: "submit_turn",
@@ -124,7 +125,7 @@ export function submitTurnTool(
           type: "object",
           additionalProperties: false,
           description:
-            "What the lead's own messages state about each item, in a few words. null when this turn does not add or change it.",
+            'Only confirmed, unambiguous values stated by the lead about each item, in a few words. Use null when this turn does not add or change it, or when the answer is still ambiguous, incomplete, or awaiting clarification (never store provisional notes or placeholders like "unconfirmed" or "to be clarified").',
           properties: Object.fromEntries(
             config.collect.map((item) => [
               item.key,
@@ -144,8 +145,9 @@ export function submitTurnTool(
         intent: {
           type: "string",
           enum: [...INTENTS],
-          description:
-            '"not_interested" if not interested or asks to stop; "disqualified" if interested but does not fit what the company offers; "qualified" when the lead is ready for an advisor to contact them (including whenever reply confirms an advisor will call or message them); otherwise "continue".',
+          description: hasRequired
+            ? '"not_interested" if not interested or asks to stop; "disqualified" if interested but does not fit what the company offers; "qualified" as soon as every required item is confirmed and the lead fits what the company offers (even if preferred contact time/channel has not been asked or answered yet, and whenever reply confirms an advisor will call or message them); otherwise "continue".'
+            : '"not_interested" if not interested or asks to stop; "disqualified" if interested but does not fit what the company offers; "qualified" when the lead is ready for an advisor to contact them (including whenever reply confirms an advisor will call or message them); otherwise "continue".',
         },
         needsHuman: {
           type: "boolean",

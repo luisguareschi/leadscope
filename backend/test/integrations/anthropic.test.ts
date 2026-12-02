@@ -156,6 +156,12 @@ describe("Anthropic client", () => {
       "budget",
       "knowsProjects",
     ]);
+    expect(schema.properties.collected.description).toContain(
+      "confirmed, unambiguous values",
+    );
+    expect(schema.properties.collected.description).toContain(
+      "never store provisional notes or placeholders",
+    );
     expect(schema.properties.collected.properties.budget.description).toBe(
       "Presupuesto: Con qué presupuesto cuenta.",
     );
@@ -165,6 +171,9 @@ describe("Anthropic client", () => {
       "not_interested",
       "disqualified",
     ]);
+    expect(schema.properties.intent.description).toContain(
+      "as soon as every required item is confirmed and the lead fits what the company offers",
+    );
     expect(schema.properties.forbiddenTopic.enum).toEqual([
       "Rentabilidad futura",
       "Alquiler o renta garantizada, o cualquier promesa de ingresos.",

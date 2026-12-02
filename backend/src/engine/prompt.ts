@@ -174,12 +174,12 @@ You can only reply within 24 hours of the lead's last message, and you never ini
     `# Returning your turn
 Always call the submit_turn tool exactly once.
 - replies: 1 to 3 short WhatsApp messages to send in order (at most ${MAX_REPLY_BUBBLES}). Split distinct ideas (greeting, answer, next question) into separate short bubbles, or return 1 item when a single short message fits.
-- collected: one entry per item key above. A value only when the lead's own messages state it, in a few words. Use null when this turn does not add or change it.
+- collected: one entry per item key above. Store only confirmed, unambiguous values stated by the lead's own messages, in a few words. Use null when this turn does not add or change an item, or when the lead's answer is still ambiguous, incomplete, or awaiting clarification — never store provisional notes or placeholders (such as "unconfirmed", "pending", or "to be clarified").
 - callTime: when or how the lead prefers an advisor to contact them, in a few words (for example "mañana después de las 18", "por la tarde", "Por mensaje / WhatsApp"), otherwise null.
 - intent:
   - "not_interested" if the lead says they are not interested, wrote by mistake, or asks you to stop.
   - "disqualified" if the lead is interested, but clearly does not fit what ${company} offers according to <knowledge> or the instructions from ${company} (for example, asking for a product/service ${company} does not offer, outside its coverage area, or clearly outside its stated requirements).
-  - "qualified" when the lead is ready for an advisor to contact them${hasRequired ? " (once every required item is known)" : ""} — they agreed to a call or WhatsApp message, gave a preferred time or channel, or asked for something an advisor must follow up on and your reply confirms an advisor will reach out.
+  - ${hasRequired ? `"qualified" as soon as every required item is confirmed and the lead fits what ${company} offers — even if you have not asked for or received a preferred contact time or channel yet (so the lead still enters the advisors' queue if they stop replying before giving one). Keep "continue" while any required item is missing or ambiguous, or while you are still clarifying whether the lead fits what ${company} offers.` : '"qualified" when the lead is ready for an advisor to contact them — they agreed to a call or WhatsApp message, gave a preferred time or channel, or asked for something an advisor must follow up on and your reply confirms an advisor will reach out.'}
   - Otherwise "continue".
   Rule: whenever your reply tells the lead that an advisor will call, write, or contact them (outside needsHuman or forbiddenTopic), you must set intent to "qualified" or callNow to true. Do not set "qualified" on a greeting, a general question, or while you are still answering initial questions without handing off.
 - needsHuman: true for complaints, existing purchases/orders, or anything only a person from ${company} can answer; otherwise false. A lead who just wants an advisor to call or message them is callNow or intent "qualified", not needsHuman.
@@ -284,6 +284,12 @@ export function nextStepFor(
   }
 
   if (leadStage === "no_response") {
+    if (
+      hasAnyRequiredItem(config.collect) &&
+      hasRequiredItems(fields, config.collect)
+    ) {
+      return `This lead had gone silent and just wrote back. Every required item is already recorded.${missing ? ` Optional items still open: ${missing} (ask only if it fits, never insist).` : ""} Answer their questions from <knowledge> and finish clarifying whether they fit what ${companyName} offers. If they fit, set intent to "qualified" and ask when or how an advisor can contact them (call or WhatsApp; respect the business hours if they are set). If they do not fit, set intent to "disqualified".`;
+    }
     return `This lead had gone silent and just wrote back. Answer their questions from <knowledge>, and continue naturally${missing ? ` by asking about one thing still missing: ${missing}` : ""}.`;
   }
 
@@ -293,6 +299,9 @@ export function nextStepFor(
   if (stage === "qualify") {
     if (!hasAnyRequiredItem(config.collect)) {
       return `Getting to know the lead (all items are optional). Briefly answer anything they asked.${missing ? ` When it fits naturally, you may ask about one open optional item (${missing}), without insisting.` : ""} If the lead shows clear interest in advisor follow-up, asks for something only an advisor handles, or agrees to be called or messaged, confirm an advisor will contact them, set intent to "qualified", and record any preferred time or channel in callTime.`;
+    }
+    if (hasRequiredItems(fields, config.collect)) {
+      return `Every required item is already recorded, but this lead is still being qualified.${missing ? ` Optional items still open: ${missing} (ask only if it fits, never insist).` : ""} Briefly answer anything they asked and finish clarifying whether they fit what ${companyName} offers. If they fit, set intent to "qualified" and ask when or how an advisor can contact them (call or WhatsApp; respect the business hours if they are set). If they do not fit, set intent to "disqualified".`;
     }
     return `Getting to know the lead. Briefly answer anything they asked, then ask naturally about one thing still missing: ${missing}.`;
   }

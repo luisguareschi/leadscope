@@ -87,9 +87,10 @@ export function hasRequiredItems(
 }
 
 /**
- * The lead is ready for Por contactar: every required item is stored. When a company has no
- * required items, a bare greeting does not enter the queue; the gate is a preferred contact
- * time/channel (`callTime`) or the model judging the conversation ready (`intent === "qualified"`).
+ * The lead is ready for Por contactar: every required item is stored, and either a preferred
+ * contact time/channel (`callTime`) is known or the model confirms the lead is ready
+ * (`intent === "qualified"`). Required items remain a hard prerequisite (`callNow` bypasses this
+ * gate separately in `decideTurn`).
  */
 export function isReadyForAdvisor(
   fields: LeadFields,
@@ -97,7 +98,6 @@ export function isReadyForAdvisor(
   intent: Intent = "continue",
 ): boolean {
   if (!hasRequiredItems(fields, items)) return false;
-  if (hasAnyRequiredItem(items)) return true;
   return fields.callTime !== null || intent === "qualified";
 }
 
@@ -181,8 +181,9 @@ export function stageSetByPerson(
 
 /**
  * The conversation step that goes with a stage a person picked, so the next turn behaves like that
- * stage: Calificando asks for what is still missing (then the call time), closed stages close, and
- * sales stages reopen a closed conversation. A thread nobody has answered yet keeps its greeting.
+ * stage: Calificando stays in qualify until a call time is known (asking for missing required items
+ * or finishing fit clarification), closed stages close, and sales stages reopen a closed
+ * conversation. A thread nobody has answered yet keeps its greeting.
  */
 export function stateForManualStage(
   thread: ThreadSnapshot,
@@ -193,20 +194,19 @@ export function stateForManualStage(
   if (isClosedStage(stage)) return "closed";
   if (stage === "qualifying") {
     const fields = fieldsOf(thread);
-    if (!hasRequiredItems(fields, items)) return "qualify";
-    if (!hasAnyRequiredItem(items) && fields.callTime === null)
+    if (!hasRequiredItems(fields, items) || fields.callTime === null)
       return "qualify";
-    return fields.callTime === null ? "handoff" : "answer";
+    return "answer";
   }
   return thread.state === "closed" ? "answer" : thread.state;
 }
 
 /**
  * Forward-only for the bot, from whatever stage the thread is in (a person may have set it by
- * hand). Calificando moves to Por contactar once every required item is stored (with no required
- * items, once there is a preferred contact time/channel or the model marks intent as "qualified"),
- * or right away on `callNow`, or to Sin interés / Descalificado. A silent thread in Sin respuesta
- * re-enters Calificando (or Por contactar) as soon as the lead writes back. From sales stages
+ * hand). Calificando moves to Por contactar once every required item is stored and either a
+ * preferred contact time/channel is known or the model marks intent as "qualified" (or right away
+ * on `callNow`), or to Sin interés / Descalificado. A silent thread in Sin respuesta re-enters
+ * Calificando (or Por contactar if ready) as soon as the lead writes back. From sales stages
  * (`to_contact`, `contacted`, custom) only a person moves the lead; nothing the lead writes moves
  * it back. Sin interés / Descalificado come back to Por contactar only when the lead re-qualifies.
  */
@@ -235,23 +235,34 @@ function nextState(
   nextLeadStage: LeadStage,
   items: CollectRule[],
 ): Pick<TurnDecision, "state" | "crm"> {
-  const wasComplete = isHandoffComplete(fieldsOf(previous), items);
-  if (!wasComplete && isHandoffComplete(fields, items))
-    return { state: "handoff", crm: "handoff" };
-
   const justHandedOff =
     nextLeadStage === "to_contact" && !isWithSalesTeam(stageOf(previous));
-  if (justHandedOff && !hasAnyRequiredItem(items))
-    return { state: "answer", crm: "handoff" };
+  if (justHandedOff) {
+    return {
+      state: fields.callTime === null ? "handoff" : "answer",
+      crm: "handoff",
+    };
+  }
 
-  const reopened =
-    stageForPrompt(previous, items) === "answer" &&
-    stageOf(previous) !== "no_response";
-  if (!hasRequiredItems(fields, items))
+  if (!isWithSalesTeam(nextLeadStage)) {
+    const reopened =
+      stageForPrompt(previous, items) === "answer" &&
+      stageOf(previous) !== "no_response";
     return { state: reopened ? "answer" : "qualify", crm: null };
-  if (!hasAnyRequiredItem(items) && !isWithSalesTeam(nextLeadStage))
-    return { state: reopened ? "answer" : "qualify", crm: null };
-  if (fields.callTime === null) return { state: "handoff", crm: null };
+  }
+
+  const wasComplete = isHandoffComplete(fieldsOf(previous), items);
+  if (
+    nextLeadStage === "to_contact" &&
+    !wasComplete &&
+    isHandoffComplete(fields, items)
+  ) {
+    return { state: "answer", crm: "handoff" };
+  }
+
+  if (nextLeadStage === "to_contact" && fields.callTime === null) {
+    return { state: "handoff", crm: null };
+  }
   return { state: "answer", crm: null };
 }
 

@@ -108,7 +108,7 @@ If the lead qualifies, the bot asks when an advisor can call, then leaves the ca
 
 **Stage and bot activity.** A thread tracks two separate things. The lead stage is configurable per company on top of 6 read-only system base stages: Calificando (`qualifying`), Por contactar (`to_contact`), Contactado (`contacted`), Sin interés (`not_interested`), Descalificado (`disqualified`), and Sin respuesta (`no_response`), plus up to 10 customizable company stages (editable name, color, and order; treated as sales-owned). The bot only moves stages forward; a person can set any configured stage in any direction. The bot activity is respondiendo, pausado, or requiere asesor, which map to the existing pause and `needsHuman`.
 
-- The thread reaches Por contactar once every required item ("Necesario para Por contactar" in the panel) is stored. With no required items, it gets there once the lead gives a call time.
+- The thread reaches Por contactar once every required item ("Necesario para Por contactar" in the panel) is stored and either the lead gives a preferred contact time/channel or the model confirms the lead fits and is ready (`intent: "qualified"`). Leaving `collected` values `null` until confirmed and unambiguous prevents premature handoffs while fit or details are still being clarified.
 - It also reaches Por contactar right away when the lead wants to talk to a person now ("llámenme", "quiero hablar con alguien"). That sets the `callNow` flag, stores the call time as "Lo antes posible", and stops the questions. Otherwise it is a normal Por contactar thread, with no badge and no special order.
 - The thread stays in Por contactar until a person changes the stage. Nothing the lead writes moves it back.
 - After the handoff, and after Contactado, the bot keeps answering questions without re-qualifying. It may remind the lead that an advisor will call.
@@ -122,10 +122,10 @@ If the lead qualifies, the bot asks when an advisor can call, then leaves the ca
 
 **After a manual stage change.** The bot follows the new stage:
 
-- Calificando: the bot asks for the required items still missing. Once they are all stored it moves the thread back to Por contactar, at the end of the queue. If nothing is missing, that happens on the next lead message.
+- Calificando: the bot asks for the required items still missing (or finishes clarifying fit if all required items are already stored). Once every required item is stored and the model returns `qualified` (or a call time is recorded), it moves the thread back to Por contactar, at the end of the queue.
 - Por contactar: the bot asks only for a call time, if there is none.
 - Contactado: the bot answers and asks for nothing.
-- Sin interés set by a person: the bot answers without qualifying. The thread comes back only if the lead completes the required items, the model returns `qualified`, or the lead asks for a person (`callNow`).
+- Sin interés set by a person: the bot answers without qualifying. The thread comes back only if the lead re-qualifies (every required item stored plus `qualified` or a new call time), or asks for a person (`callNow`).
 
 A turn that was running when a person changed the stage keeps its reply, collected values, and summary, but not its stage or conversation step. Every manual change rewrites the HubSpot property, whose Etapa line says who picked the stage and when. It is logged in `LeadStageChange` (from, to, who, when, support access). Seguimiento shows the thread's last stage change as "Cambio de etapa", or "el asistente" when the bot moved it.
 

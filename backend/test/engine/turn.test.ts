@@ -95,16 +95,57 @@ describe("decideTurn", () => {
     expect(decision.crm).toBeNull();
   });
 
-  it("moves to handoff to ask for a call time once the last required item arrives, in any order", () => {
+  it("stays in qualify/qualifying when required items are stored with intent=continue and callTime=null, and allows a follow-up disqualification", () => {
+    const first = decideTurn(
+      thread({ collected: { knowsProjects: "No", budget: "100k" } }),
+      model({
+        collected: { interest: "Para vivir" },
+        intent: "continue",
+        reply: "¿Buscás compra o alquiler?",
+      }),
+      rules,
+    );
+    expect(first).toMatchObject({
+      state: "qualify",
+      stage: "qualifying",
+      crm: null,
+    });
+
+    const second = decideTurn(
+      thread({
+        state: first.state,
+        stage: first.stage,
+        collected: first.fields.collected,
+        callTime: first.fields.callTime,
+      }),
+      model({
+        intent: "disqualified",
+        reply: "Solo trabajamos venta, no alquileres.",
+      }),
+      rules,
+    );
+    expect(second).toMatchObject({
+      state: "closed",
+      stage: "disqualified",
+      crm: "close",
+    });
+  });
+
+  it("moves to to_contact/handoff with crm=handoff once required items are stored and intent=qualified, in any order", () => {
     const decision = decideTurn(
       thread({ collected: { knowsProjects: "No", budget: "100k" } }),
       model({
         collected: { interest: "Para vivir" },
+        intent: "qualified",
         reply: "¿Cuándo te llamamos?",
       }),
       rules,
     );
-    expect(decision).toMatchObject({ state: "handoff", crm: null });
+    expect(decision).toMatchObject({
+      state: "handoff",
+      stage: "to_contact",
+      crm: "handoff",
+    });
   });
 
   it("does not wait for optional items", () => {
@@ -117,10 +158,14 @@ describe("decideTurn", () => {
     };
     const decision = decideTurn(
       thread(),
-      model({ collected: { budget: "USD 200.000" } }),
+      model({ collected: { budget: "USD 200.000" }, intent: "qualified" }),
       withOptional,
     );
-    expect(decision.state).toBe("handoff");
+    expect(decision).toMatchObject({
+      state: "handoff",
+      stage: "to_contact",
+      crm: "handoff",
+    });
     expect(
       hasRequiredItems(
         { collected: { zone: "Pocitos" }, callTime: null },
@@ -141,22 +186,31 @@ describe("decideTurn", () => {
 
   it("writes the CRM once, on the turn that completes the handoff", () => {
     const first = decideTurn(
-      thread({ state: "handoff", collected: qualified }),
+      thread({ state: "handoff", stage: "to_contact", collected: qualified }),
       model({ callTime: "Mañana a las 10" }),
       rules,
     );
-    expect(first).toMatchObject({ state: "handoff", crm: "handoff" });
+    expect(first).toMatchObject({
+      state: "answer",
+      stage: "to_contact",
+      crm: "handoff",
+    });
 
     const again = decideTurn(
       thread({
-        state: "handoff",
+        state: "answer",
+        stage: "to_contact",
         collected: qualified,
         callTime: "Mañana a las 10",
       }),
       model(),
       rules,
     );
-    expect(again).toMatchObject({ state: "answer", crm: null });
+    expect(again).toMatchObject({
+      state: "answer",
+      stage: "to_contact",
+      crm: null,
+    });
   });
 
   it("completes the handoff in a single turn when the lead gives everything at once", () => {
@@ -165,7 +219,11 @@ describe("decideTurn", () => {
       model({ collected: qualified, callTime: "Hoy 18 h" }),
       rules,
     );
-    expect(decision).toMatchObject({ state: "handoff", crm: "handoff" });
+    expect(decision).toMatchObject({
+      state: "answer",
+      stage: "to_contact",
+      crm: "handoff",
+    });
   });
 
   it("closes the thread and writes the CRM when the lead is not interested", () => {
@@ -194,13 +252,28 @@ describe("decideTurn", () => {
     });
   });
 
-  it("asks for a call time again after a reopened closed thread completes the required items", () => {
-    const decision = decideTurn(
-      thread({ state: "closed" }),
+  it("asks for a call time again after a reopened closed thread re-qualifies with required items", () => {
+    const stillChecking = decideTurn(
+      thread({ state: "closed", stage: "not_interested" }),
       model({ collected: qualified }),
       rules,
     );
-    expect(decision.state).toBe("handoff");
+    expect(stillChecking).toMatchObject({
+      state: "answer",
+      stage: "not_interested",
+      crm: null,
+    });
+
+    const decision = decideTurn(
+      thread({ state: "closed", stage: "not_interested" }),
+      model({ collected: qualified, intent: "qualified" }),
+      rules,
+    );
+    expect(decision).toMatchObject({
+      state: "handoff",
+      stage: "to_contact",
+      crm: "handoff",
+    });
   });
 
   it("sends the fixed line, stops, and writes the CRM when the lead needs a person", () => {
@@ -339,20 +412,45 @@ describe("decideTurn", () => {
 });
 
 describe("lead stage", () => {
-  it("moves Calificando to Por contactar once every required item is stored, before the call time", () => {
+  it("moves Calificando to Por contactar once every required item is stored and intent=qualified or callTime is set", () => {
     expect(
       decideTurn(thread(), model({ collected: { interest: "x" } }), rules)
         .stage,
     ).toBe("qualifying");
-    const decision = decideTurn(
+    const stillQualifying = decideTurn(
       thread({ collected: { interest: "x", budget: "y" } }),
       model({ collected: { knowsProjects: "No" } }),
       rules,
     );
-    expect(decision).toMatchObject({
+    expect(stillQualifying).toMatchObject({
+      state: "qualify",
+      stage: "qualifying",
+      crm: null,
+    });
+
+    const byQualified = decideTurn(
+      thread({ collected: { interest: "x", budget: "y" } }),
+      model({ collected: { knowsProjects: "No" }, intent: "qualified" }),
+      rules,
+    );
+    expect(byQualified).toMatchObject({
       state: "handoff",
       stage: "to_contact",
-      crm: null,
+      crm: "handoff",
+    });
+
+    const byCallTime = decideTurn(
+      thread({ collected: { interest: "x", budget: "y" } }),
+      model({
+        collected: { knowsProjects: "No" },
+        callTime: "Mañana a las 10",
+      }),
+      rules,
+    );
+    expect(byCallTime).toMatchObject({
+      state: "answer",
+      stage: "to_contact",
+      crm: "handoff",
     });
   });
 
@@ -408,7 +506,29 @@ describe("lead stage", () => {
     );
     expect(
       decideTurn(notInterested, model({ collected: qualified }), rules).stage,
-    ).toBe("to_contact");
+    ).toBe("not_interested");
+    expect(
+      decideTurn(
+        notInterested,
+        model({ collected: qualified, intent: "qualified" }),
+        rules,
+      ),
+    ).toMatchObject({
+      stage: "to_contact",
+      state: "handoff",
+      crm: "handoff",
+    });
+    expect(
+      decideTurn(
+        notInterested,
+        model({ collected: qualified, callTime: "Mañana" }),
+        rules,
+      ),
+    ).toMatchObject({
+      stage: "to_contact",
+      state: "answer",
+      crm: "handoff",
+    });
 
     const alreadyKnown = thread({
       state: "closed",
@@ -419,8 +539,34 @@ describe("lead stage", () => {
       decideTurn(alreadyKnown, model({ reply: "Gracias" }), rules).stage,
     ).toBe("not_interested");
     expect(
-      decideTurn(alreadyKnown, model({ intent: "qualified" }), rules).stage,
-    ).toBe("to_contact");
+      decideTurn(alreadyKnown, model({ intent: "qualified" }), rules),
+    ).toMatchObject({
+      stage: "to_contact",
+      state: "handoff",
+      crm: "handoff",
+    });
+
+    const alreadyKnownWithCallTime = thread({
+      state: "closed",
+      stage: "not_interested",
+      collected: qualified,
+      callTime: "Mañana",
+    });
+    expect(
+      decideTurn(alreadyKnownWithCallTime, model({ reply: "Gracias" }), rules)
+        .stage,
+    ).toBe("not_interested");
+    expect(
+      decideTurn(
+        alreadyKnownWithCallTime,
+        model({ intent: "qualified" }),
+        rules,
+      ),
+    ).toMatchObject({
+      stage: "to_contact",
+      state: "answer",
+      crm: "handoff",
+    });
   });
 
   it("does not hand off on a turn where the bot stops itself", () => {
@@ -579,7 +725,7 @@ describe("a company with no required items", () => {
       allOptional,
     );
     expect(withTime).toMatchObject({
-      state: "handoff",
+      state: "answer",
       stage: "to_contact",
       fields: { callTime: "Mañana a las 10" },
       crm: "handoff",
@@ -595,7 +741,7 @@ describe("a company with no required items", () => {
       allOptional,
     );
     expect(byMessage).toMatchObject({
-      state: "handoff",
+      state: "answer",
       stage: "to_contact",
       fields: { callTime: "Por mensaje / WhatsApp" },
       crm: "handoff",
@@ -617,7 +763,7 @@ describe("a company with no required items", () => {
       allOptional,
     );
     expect(decision).toMatchObject({
-      state: "answer",
+      state: "handoff",
       stage: "to_contact",
       fields: { callTime: null },
       crm: "handoff",
@@ -709,7 +855,7 @@ describe("after a person picks the stage", () => {
         "qualifying",
         rules.collect,
       ),
-    ).toBe("handoff");
+    ).toBe("qualify");
     expect(stateForManualStage(answered, "qualifying", rules.collect)).toBe(
       "answer",
     );
@@ -743,16 +889,32 @@ describe("after a person picks the stage", () => {
     ).toBe("greeting");
   });
 
-  it("moves forward again from a stage a person set back: Calificando with every item goes to Por contactar", () => {
+  it("moves forward again from a stage a person set back: Calificando with every item waits for intent=qualified or callTime", () => {
     const backToQualifying = thread({
-      state: "handoff",
+      state: "qualify",
       stage: "qualifying",
       stageChangedByEmail: "vicky@altamira.uy",
       collected: qualified,
     });
-    expect(decideTurn(backToQualifying, model(), rules).stage).toBe(
-      "to_contact",
-    );
+    expect(decideTurn(backToQualifying, model(), rules)).toMatchObject({
+      stage: "qualifying",
+      state: "qualify",
+      crm: null,
+    });
+    expect(
+      decideTurn(backToQualifying, model({ intent: "qualified" }), rules),
+    ).toMatchObject({
+      stage: "to_contact",
+      state: "handoff",
+      crm: "handoff",
+    });
+    expect(
+      decideTurn(backToQualifying, model({ callTime: "Mañana" }), rules),
+    ).toMatchObject({
+      stage: "to_contact",
+      state: "answer",
+      crm: "handoff",
+    });
   });
 
   it("keeps a Sin interés a person set until the lead re-qualifies or asks for a person", () => {
@@ -786,12 +948,42 @@ describe("disqualified, no_response, custom stages, consistency, and sendFileIds
       sendFileIds: [],
     });
 
-    const reopened = decideTurn(
+    const stillChecking = decideTurn(
       thread({ state: "closed", stage: "disqualified" }),
-      model({ collected: qualified, reply: "¡Genial!" }),
+      model({ collected: qualified, reply: "¿Podés contarme un poco más?" }),
       rules,
     );
-    expect(reopened.stage).toBe("to_contact");
+    expect(stillChecking).toMatchObject({
+      stage: "disqualified",
+      state: "answer",
+      crm: null,
+    });
+
+    const reopened = decideTurn(
+      thread({ state: "closed", stage: "disqualified" }),
+      model({ collected: qualified, intent: "qualified", reply: "¡Genial!" }),
+      rules,
+    );
+    expect(reopened).toMatchObject({
+      stage: "to_contact",
+      state: "handoff",
+      crm: "handoff",
+    });
+
+    const reopenedWithCallTime = decideTurn(
+      thread({ state: "closed", stage: "disqualified" }),
+      model({
+        collected: qualified,
+        callTime: "Mañana a las 11",
+        reply: "¡Genial!",
+      }),
+      rules,
+    );
+    expect(reopenedWithCallTime).toMatchObject({
+      stage: "to_contact",
+      state: "answer",
+      crm: "handoff",
+    });
   });
 
   it("never sets state=closed or crm=close when a to_contact or custom-stage lead says not_interested (LUI-18)", () => {
@@ -814,17 +1006,53 @@ describe("disqualified, no_response, custom stages, consistency, and sendFileIds
     }
   });
 
-  it("re-enters qualifying when a no_response lead replies", () => {
+  it("re-enters qualifying when a no_response lead replies, and promotes only when ready", () => {
     const back = decideTurn(
-      thread({ state: "qualify", stage: "no_response" }),
+      thread({ state: "closed", stage: "no_response" }),
       model({
         collected: { interest: "2 dormitorios" },
         reply: "¡Qué bueno verte de nuevo!",
       }),
       rules,
     );
-    expect(back.stage).toBe("qualifying");
-    expect(back.state).toBe("qualify");
+    expect(back).toMatchObject({
+      stage: "qualifying",
+      state: "qualify",
+      crm: null,
+    });
+
+    const allFilledContinue = decideTurn(
+      thread({ state: "closed", stage: "no_response" }),
+      model({ collected: qualified, intent: "continue" }),
+      rules,
+    );
+    expect(allFilledContinue).toMatchObject({
+      stage: "qualifying",
+      state: "qualify",
+      crm: null,
+    });
+
+    const allFilledQualified = decideTurn(
+      thread({ state: "closed", stage: "no_response" }),
+      model({ collected: qualified, intent: "qualified" }),
+      rules,
+    );
+    expect(allFilledQualified).toMatchObject({
+      stage: "to_contact",
+      state: "handoff",
+      crm: "handoff",
+    });
+
+    const allFilledCallTime = decideTurn(
+      thread({ state: "closed", stage: "no_response" }),
+      model({ collected: qualified, callTime: "Hoy 17 h" }),
+      rules,
+    );
+    expect(allFilledCallTime).toMatchObject({
+      stage: "to_contact",
+      state: "answer",
+      crm: "handoff",
+    });
   });
 
   it("caps and deduplicates sendFileIds, and strips them on stop/close paths", () => {
