@@ -23,6 +23,7 @@
     "db:migrate:dev": "prisma migrate dev",
     "db:seed": "tsx prisma/seed.ts",
     "chat": "tsx scripts/chat.ts",
+    "eval:smoke": "tsx scripts/smoke-eval.ts",
     "webhook:send": "tsx scripts/send-test-webhook.ts",
     "company:secret": "tsx scripts/set-company-secret.ts",
     "secrets:prune": "tsx scripts/prune-legacy-secrets.ts",
