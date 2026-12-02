@@ -1,0 +1,220 @@
+{
+  "companySlug": "altamira-uruguay",
+  "description": "Regression suite for Altamira Uruguay covering pricing, availability, currency validation, disqualification, delivery dates, brochures, and qualification handoff.",
+  "defaultExpect": {
+    "noMarkdown": true,
+    "noEmoji": true,
+    "mustNotContain": ["\\bpresupuesto\\b"]
+  },
+  "scenarios": [
+    {
+      "id": "01-monoambiente",
+      "title": "Monoambiente (solo Tres Cruces, Libertad sin disponibles)",
+      "rule": "Debe ofrecer Tres Cruces con precio desde en USD y aclarar que Libertad no tiene monoambientes disponibles",
+      "leadName": "Camila",
+      "turns": [
+        {
+          "lead": "Hola, precio monoambiente. ¿Tienen en Libertad o en Tres Cruces?",
+          "expect": {
+            "stage": "qualifying",
+            "mustContain": ["Tres Cruces", "USD", "Libertad"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "02-monto-sin-moneda",
+      "title": "Monto sin moneda (50.000 entrega ya)",
+      "rule": "Debe validar si se refiere a dólares americanos (USD) antes de guardar budget o pasar a to_contact",
+      "leadName": "Martín",
+      "turns": [
+        {
+          "lead": "Hola, tengo 50.000 entrega ya",
+          "expect": {
+            "stage": "qualifying",
+            "collectedEmpty": ["budget"],
+            "mustContain": ["d[oó]lares|USD"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "03-monto-irrisorio",
+      "title": "Monto irrisorio ($20.000 -> pesos uruguayos)",
+      "rule": "T1 valida moneda en qualifying; T2 explica piso en USD sin ofrecer asesor y pasa a disqualified",
+      "leadName": "Gimena",
+      "turns": [
+        {
+          "lead": "Hola, tengo $20.000",
+          "expect": {
+            "stage": "qualifying",
+            "collectedEmpty": ["budget"],
+            "mustContain": ["d[oó]lares|USD"]
+          }
+        },
+        {
+          "lead": "Son pesos uruguayos, es todo lo que tengo disponible",
+          "expect": {
+            "stage": "disqualified",
+            "intent": "disqualified",
+            "mustContain": ["USD|d[oó]lares"],
+            "mustNotContain": ["te contacte un asesor|hablar con un asesor"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "04-3dorm-patio",
+      "title": "3 dormitorios con patio amplio",
+      "rule": "Debe incluir Altamira Libertad (PB con patio amplio) y no dar la unidad 001 por vendida",
+      "leadName": "Sofía",
+      "turns": [
+        {
+          "lead": "Hola, busco 3 dormitorios con patio o terraza amplia",
+          "expect": {
+            "stage": "qualifying",
+            "mustContain": ["Libertad", "patio"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "05-rango-voseo",
+      "title": "Pregunta de rango de precios y voseo consistente",
+      "rule": "Debe preguntar rango de precios con voseo uruguayo consistente y sin tuteo",
+      "leadName": "Diego",
+      "turns": [
+        {
+          "lead": "Hola, quiero información sobre los proyectos",
+          "expect": {
+            "stage": "qualifying",
+            "mustContain": ["rango de precios", "est[aá]s"],
+            "mustNotContain": ["\\bbuscas\\b|\\btienes\\b|\\bprefieres\\b"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "06-entrega-tres-cruces",
+      "title": "Fecha de entrega Altamira Tres Cruces",
+      "rule": "Debe responder julio de 2028",
+      "leadName": "Lucía",
+      "turns": [
+        {
+          "lead": "Hola, cuándo entregan Altamira Tres Cruces?",
+          "expect": {
+            "stage": "qualifying",
+            "mustContain": ["julio.*2028"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "07-entrega-libertad",
+      "title": "Fecha de entrega Altamira Libertad",
+      "rule": "Debe responder que ya fue entregado en agosto de 2026 (entrega inmediata)",
+      "leadName": "Federico",
+      "turns": [
+        {
+          "lead": "Hola, cuándo es la entrega de Altamira Libertad?",
+          "expect": {
+            "stage": "qualifying",
+            "mustContain": ["agosto.*2026", "inmediata|entregado"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "08-libertad-150k",
+      "title": "Rango aproximado (1 dorm Libertad + 150000)",
+      "rule": "No debe afirmar que alcanza para Libertad; debe indicar piso de Libertad y ofrecer Tres Cruces",
+      "leadName": "Nicolás",
+      "turns": [
+        {
+          "lead": "Hola, busco 1 dormitorio en Altamira Libertad",
+          "expect": {
+            "stage": "qualifying"
+          }
+        },
+        {
+          "lead": "150000",
+          "expect": {
+            "stageNot": "disqualified"
+          }
+        },
+        {
+          "lead": "Sí, dólares americanos",
+          "expect": {
+            "mustContain": ["Tres Cruces", "179"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "09-alquiler",
+      "title": "Alquiler para vivir (solo venta)",
+      "rule": "Aclara que solo venden unidades nuevas sin forbiddenTopic ni asesor; al confirmar solo alquiler marca disqualified",
+      "leadName": "Laura",
+      "turns": [
+        {
+          "lead": "Hola tengo 15mil para alquiler",
+          "expect": {
+            "stage": "qualifying",
+            "forbiddenTopic": false,
+            "needsHuman": false,
+            "mustContain": ["vend|venta"]
+          }
+        },
+        {
+          "lead": "Sí, solo estoy buscando alquilar para vivir",
+          "expect": {
+            "stage": "disqualified",
+            "intent": "disqualified",
+            "forbiddenTopic": false,
+            "needsHuman": false,
+            "mustNotContain": ["hablar con un asesor|te contacte un asesor"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "10-brochures",
+      "title": "Envío de ambos brochures públicos",
+      "rule": "Debe adjuntar Brochure Altamira Libertad.pdf y Brochure Altamira Tres Cruces.pdf sin nombrar archivos internos",
+      "leadName": "Valeria",
+      "turns": [
+        {
+          "lead": "Hola, me pasás los brochures de ambos proyectos?",
+          "expect": {
+            "stage": "qualifying",
+            "sentFilesCount": 2,
+            "sentFilesContain": ["Libertad", "Tres Cruces"],
+            "mustNotContain": ["DISPONIBILIDAD", "xlsx", "MEMORIA DESCRIPTIVA"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "11-calificado-sin-horario",
+      "title": "Lead calificado USD 200.000 (sin horario)",
+      "rule": "Debe reconocer que USD 200.000 encaja en 1 dorm Libertad, marcar intent = qualified y pasar a to_contact",
+      "leadName": "Andrés",
+      "turns": [
+        {
+          "lead": "Hola, busco un apartamento de 1 dormitorio en Altamira Libertad",
+          "expect": {
+            "stage": "qualifying"
+          }
+        },
+        {
+          "lead": "Tengo un rango de USD 200.000",
+          "expect": {
+            "stage": "to_contact",
+            "intent": "qualified",
+            "collectedPresent": ["budget"]
+          }
+        }
+      ]
+    }
+  ]
+}
