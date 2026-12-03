@@ -482,7 +482,7 @@ describe("Anthropic client", () => {
     ]);
   });
 
-  it("uses tool_choice auto for Sonnet 5.5, Opus 5.5, Fable 5.1, and future models, and forced tool for Haiku 5.5 and Claude 3.x/4.x", async () => {
+  it("uses tool_choice auto for Claude 5.5+ (including Haiku 5.5 for adaptive thinking) and future models, and forced tool for Claude 3.x/4.x", async () => {
     const fetchImpl = vi.fn(async (..._args: Parameters<typeof fetch>) =>
       messageResponse({
         replies: ["Hola."],
@@ -501,10 +501,14 @@ describe("Anthropic client", () => {
     });
 
     for (const model of [
+      "claude-haiku-5-5",
+      "claude-haiku-5-5-20261101",
+      " CLAUDE-HAIKU-5-5 ",
       "claude-sonnet-5-5",
       "claude-sonnet-5-5-20261101",
       "claude-opus-5-5",
       "claude-fable-5-1",
+      "claude-fable-5-2",
       "claude-sonnet-6-0",
       "claude-future-model",
     ]) {
@@ -518,8 +522,6 @@ describe("Anthropic client", () => {
     }
 
     for (const model of [
-      "claude-haiku-5-5",
-      "claude-haiku-5-5-20261101",
       "claude-sonnet-4-6",
       "claude-haiku-4-5-20251001",
       "claude-opus-4-8",
@@ -527,7 +529,6 @@ describe("Anthropic client", () => {
       "claude-sonnet-4-0",
       "claude-sonnet-4",
       "claude-3-5-haiku-20241022",
-      " CLAUDE-HAIKU-5-5 ",
     ]) {
       expect(modelSupportsForcedToolChoice(model)).toBe(true);
       await client.complete({ ...input, model });

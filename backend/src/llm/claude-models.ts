@@ -25,7 +25,6 @@ const FORCED_TOOL_CHOICE_MODELS = new Set([
   ...LEGACY_TEMPERATURE_MODELS,
   "claude-opus-4-7",
   "claude-opus-4-8",
-  "claude-haiku-5-5",
 ]);
 
 const EFFORT_SUPPORTED_MODELS = new Set([
@@ -81,9 +80,10 @@ export function modelSupportsTemperature(model: string): boolean {
 }
 
 /**
- * Newer Claude models (Sonnet 5.5, Opus 5.5, Fable 5.1+, and future 5.5+ generations) reject
- * forced `tool_choice` (`"tool"` or `"any"`) with HTTP 400 and require `"auto"`. Allowlisting
- * older generations and Haiku 5.5 keeps future models safe by default.
+ * Claude 5.5+ models (Haiku 5.5, Sonnet 5.5, Opus 5.5, Fable 5.1+, and future generations) use
+ * `tool_choice: "auto"` — Sonnet/Opus/Fable reject forced tool choice with HTTP 400, and Haiku
+ * 5.5 disables adaptive thinking when forced tool choice is active. Allowlisting older generations
+ * keeps future models safe and thinking-enabled by default.
  */
 export function modelSupportsForcedToolChoice(model: string): boolean {
   const base = normalizeModelId(model);
