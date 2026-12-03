@@ -21,6 +21,7 @@ export function toKnowledgeFileDto(
     sizeBytes: file.sizeBytes,
     charCount: file.charCount,
     visibility: file.visibility,
+    includeInPrompt: file.includeInPrompt,
     hasFile: Boolean(file.storagePath),
     description: file.description ?? null,
     uploadedBy: file.uploadedBy?.email ?? null,

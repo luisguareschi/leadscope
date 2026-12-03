@@ -12,6 +12,7 @@ import { AnimatePresence, MotionConfig, motion } from "motion/react";
 import {
   AlignLeftIcon,
   ArrowRightLeftIcon,
+  BookOpenIcon,
   ChevronRightIcon,
   DownloadIcon,
   EllipsisVerticalIcon,
@@ -26,6 +27,7 @@ import {
   HouseIcon,
   ImageIcon,
   LockIcon,
+  PaperclipIcon,
   PencilIcon,
   PresentationIcon,
   RefreshCwIcon,
@@ -141,6 +143,21 @@ function visibleRows(tree: KnowledgeTree, collapsed: Set<string>): Row[] {
   return rows;
 }
 
+function AttachOnlyBadge({ className }: { className?: string }) {
+  return (
+    <span
+      title="No entra al conocimiento del asistente ni consume caracteres; solo se envía como adjunto."
+      className={cn(
+        "shrink-0 items-center gap-1 rounded-full bg-amber-500/12 px-2 text-[11px] font-medium text-amber-700 dark:text-amber-400",
+        className,
+      )}
+    >
+      <PaperclipIcon className="size-2.5" />
+      Solo adjuntable
+    </span>
+  );
+}
+
 function VisibilityBadge({
   visibility,
   className,
@@ -232,6 +249,22 @@ export function KnowledgeBrowser({
             next === "public"
               ? `"${file.name}" ahora es público y se puede enviar a leads.`
               : `"${file.name}" ahora es interno (solo conocimiento).`,
+          ),
+        onError: (error) => toast.error(error.message),
+      },
+    );
+  };
+
+  const toggleIncludeInPrompt = (file: KnowledgeFile) => {
+    const next = !file.includeInPrompt;
+    updateFile.mutate(
+      { id: file.id, includeInPrompt: next },
+      {
+        onSuccess: () =>
+          toast.success(
+            next
+              ? `"${file.name}" volvió al conocimiento del asistente.`
+              : `"${file.name}" quedó solo como adjuntable (no entra al conocimiento).`,
           ),
         onError: (error) => toast.error(error.message),
       },
@@ -695,6 +728,10 @@ export function KnowledgeBrowser({
                 }
                 const { file } = row;
                 const previewKind = filePreviewKind(file);
+                const attachOnly =
+                  file.visibility === "public" &&
+                  !file.includeInPrompt &&
+                  file.charCount > 0;
                 const item: MoveRequest = {
                   kind: "file",
                   id: file.id,
@@ -729,6 +766,23 @@ export function KnowledgeBrowser({
                           <>
                             <GlobeIcon />
                             Hacer público (enviable al lead)
+                          </>
+                        )}
+                      </DropdownMenuItem>
+                    ) : null}
+                    {file.visibility === "public" && file.charCount > 0 ? (
+                      <DropdownMenuItem
+                        onClick={() => toggleIncludeInPrompt(file)}
+                      >
+                        {file.includeInPrompt ? (
+                          <>
+                            <PaperclipIcon />
+                            Excluir del conocimiento (solo adjuntable)
+                          </>
+                        ) : (
+                          <>
+                            <BookOpenIcon />
+                            Incluir en el conocimiento
                           </>
                         )}
                       </DropdownMenuItem>
@@ -811,6 +865,9 @@ export function KnowledgeBrowser({
                               visibility={file.visibility}
                               className="hidden py-0.5 @3xl/content:inline-flex"
                             />
+                            {attachOnly ? (
+                              <AttachOnlyBadge className="hidden py-0.5 @3xl/content:inline-flex" />
+                            ) : null}
                             {upload.isPending && replacing?.id === file.id ? (
                               <Spinner className="size-3.5 shrink-0" />
                             ) : null}
@@ -821,10 +878,13 @@ export function KnowledgeBrowser({
                               visibility={file.visibility}
                               className="inline-flex leading-4 @3xl/content:hidden"
                             />
+                            {attachOnly ? (
+                              <AttachOnlyBadge className="inline-flex leading-4 @3xl/content:hidden" />
+                            ) : null}
                             <span className="truncate">
                               {file.formatLabel} · {formatBytes(file.sizeBytes)}
                               {file.description ? ` · ${file.description}` : ""}
-                              {file.charCount > 0 ? (
+                              {file.charCount > 0 && file.includeInPrompt ? (
                                 <span className="@3xl/content:hidden">
                                   {" "}
                                   · {formatNumber(file.charCount)} caracteres
@@ -834,7 +894,7 @@ export function KnowledgeBrowser({
                           </span>
                         </div>
                         <span className="hidden text-right text-sm tabular-nums @3xl/content:block">
-                          {file.charCount > 0 ? (
+                          {file.charCount > 0 && file.includeInPrompt ? (
                             <>
                               {formatNumber(file.charCount)}
                               <span className="block text-xs text-muted-foreground">
@@ -843,7 +903,9 @@ export function KnowledgeBrowser({
                             </>
                           ) : (
                             <span className="text-xs text-muted-foreground">
-                              Solo archivo
+                              {file.charCount > 0
+                                ? "No entra al conocimiento"
+                                : "Solo archivo"}
                             </span>
                           )}
                         </span>

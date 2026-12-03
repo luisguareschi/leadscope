@@ -347,6 +347,7 @@ export function useUploadKnowledgeFile() {
       replaceId,
       folderId,
       visibility,
+      includeInPrompt,
       description,
     }: {
       file: File;
@@ -354,11 +355,14 @@ export function useUploadKnowledgeFile() {
       /** Where a new upload goes; null or missing is the root. */
       folderId?: string | null;
       visibility?: KnowledgeVisibility;
+      includeInPrompt?: boolean;
       description?: string;
     }) => {
       const body = new FormData();
       if (folderId) body.append("folderId", folderId);
       if (visibility) body.append("visibility", visibility);
+      if (includeInPrompt !== undefined)
+        body.append("includeInPrompt", String(includeInPrompt));
       if (description) body.append("description", description);
       body.append("file", file);
       return replaceId
@@ -403,6 +407,7 @@ export type KnowledgeFileChange = {
   name?: string;
   folderId?: string | null;
   visibility?: KnowledgeVisibility;
+  includeInPrompt?: boolean;
   description?: string | null;
 };
 

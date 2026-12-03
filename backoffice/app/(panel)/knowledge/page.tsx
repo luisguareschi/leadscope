@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { GlobeIcon, LockIcon, UploadIcon } from "lucide-react";
+import { GlobeIcon, LockIcon, PaperclipIcon, UploadIcon } from "lucide-react";
 import { FilePreviewDialog } from "@/components/knowledge/file-preview-dialog";
 import { KnowledgeBrowser } from "@/components/knowledge/knowledge-browser";
 import { useUploadQueue } from "@/components/knowledge/upload-dropzone";
@@ -12,15 +12,20 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useKnowledgeFiles } from "@/lib/queries";
-import type { KnowledgeFile, KnowledgeVisibility } from "@/lib/types";
+import type { KnowledgeFile } from "@/lib/types";
+
+type UploadMode = "internal" | "public" | "attach_only";
 
 export default function KnowledgePage() {
   const query = useKnowledgeFiles();
   const [preview, setPreview] = useState<KnowledgeFile | null>(null);
-  const [uploadVisibility, setUploadVisibility] =
-    useState<KnowledgeVisibility>("internal");
+  const [uploadMode, setUploadMode] = useState<UploadMode>("internal");
   const accept = query.data?.acceptedExtensions ?? [];
-  const queue = useUploadQueue(accept, uploadVisibility);
+  const queue = useUploadQueue(
+    accept,
+    uploadMode === "internal" ? "internal" : "public",
+    uploadMode === "attach_only" ? false : true,
+  );
   const files = query.data?.files ?? [];
 
   return (
@@ -31,10 +36,14 @@ export default function KnowledgePage() {
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Tabs
-              value={uploadVisibility}
+              value={uploadMode}
               onValueChange={(value) => {
-                if (value === "internal" || value === "public")
-                  setUploadVisibility(value);
+                if (
+                  value === "internal" ||
+                  value === "public" ||
+                  value === "attach_only"
+                )
+                  setUploadMode(value);
               }}
             >
               <TabsList aria-label="Visibilidad al subir" className="h-9">
@@ -44,7 +53,11 @@ export default function KnowledgePage() {
                 </TabsTrigger>
                 <TabsTrigger value="public" className="px-2.5 text-xs">
                   <GlobeIcon className="size-3.5" />
-                  Público (enviable)
+                  Público
+                </TabsTrigger>
+                <TabsTrigger value="attach_only" className="px-2.5 text-xs">
+                  <PaperclipIcon className="size-3.5" />
+                  Solo adjuntable
                 </TabsTrigger>
               </TabsList>
             </Tabs>
@@ -86,8 +99,10 @@ export default function KnowledgePage() {
         {files.length > 0 || (query.data?.folders.length ?? 0) > 0 ? (
           <p className="-mt-2 text-xs text-muted-foreground">
             Los archivos marcados como <strong>Público</strong> pueden ser
-            enviados al lead por el asistente o desde el chat. Las imágenes se
-            suben siempre como públicas.
+            enviados al lead por el asistente o desde el chat. Si marcas uno
+            como <strong>Solo adjuntable</strong>, sigue disponible para enviar
+            sin consumir caracteres del conocimiento. Las imágenes se suben
+            siempre como públicas.
           </p>
         ) : null}
       </Section>

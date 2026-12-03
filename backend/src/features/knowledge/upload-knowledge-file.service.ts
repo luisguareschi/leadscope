@@ -13,6 +13,8 @@ import {
 } from "./knowledge-folders.js";
 import {
   assertFitsCompanyTotal,
+  assertFitsFileCharLimit,
+  cleanFilename,
   prepareKnowledgeFile,
   type KnowledgeVisibility,
   type UploadedFile,
@@ -34,6 +36,7 @@ export async function uploadKnowledgeFile(
   file: UploadedFile | undefined,
   options: {
     visibility?: KnowledgeVisibility;
+    includeInPrompt?: boolean;
     description?: string | null;
   } = {},
 ) {
@@ -42,10 +45,33 @@ export async function uploadKnowledgeFile(
     access.companyId,
     ctx.encryptionKey,
   );
+  // Look up an existing file with the same name so replacing a public attach-only file
+  // skips per-file prompt limits before locking (re-checked inside the lock).
+  const preExisting = file
+    ? await ctx.db.knowledgeFile.findFirst({
+        where: {
+          companyId: company.id,
+          folderId,
+          nameKey: cleanFilename(file.originalname).toLowerCase(),
+        },
+        select: { visibility: true, includeInPrompt: true },
+      })
+    : null;
+  const effectiveVisibility = preExisting
+    ? preExisting.visibility
+    : options.visibility;
+  const effectiveIncludeInPrompt = preExisting
+    ? preExisting.visibility === "internal"
+      ? options.visibility !== "public" && options.includeInPrompt === false
+        ? false
+        : true
+      : preExisting.includeInPrompt
+    : options.includeInPrompt;
   const prepared = await prepareKnowledgeFile(
     company,
     file,
-    options.visibility,
+    effectiveVisibility,
+    { includeInPrompt: effectiveIncludeInPrompt },
   );
   const { buffer, ...metadata } = prepared;
   const storagePath = knowledgeStoragePath(company.id, metadata.name);
@@ -58,24 +84,40 @@ export async function uploadKnowledgeFile(
       const existing = await tx.knowledgeFile.findFirst({
         where: { companyId: company.id, folderId, nameKey: metadata.nameKey },
       });
-      await assertFitsCompanyTotal(
-        tx,
-        company,
-        metadata.charCount,
-        existing?.id ?? null,
-      );
       oldStoragePath = existing?.storagePath ?? null;
       const description =
         options.description !== undefined
           ? options.description?.trim() || null
           : (existing?.description ?? null);
+      const mediaOnly = isMediaOnlyFormat(metadata.format);
       // Preserve an existing file's visibility when replacing by name so dropping an updated
       // internal file while the Público tab is active never silently exposes it to leads.
       const visibility = existing
-        ? isMediaOnlyFormat(metadata.format)
+        ? mediaOnly
           ? "public"
           : existing.visibility
         : metadata.visibility;
+      if (
+        visibility === "internal" &&
+        options.visibility !== "public" &&
+        options.includeInPrompt === false
+      ) {
+        throw new HttpError(
+          422,
+          "Solo los archivos públicos pueden excluirse del conocimiento (solo adjuntable).",
+          "include_in_prompt_requires_public",
+        );
+      }
+      // Preserve an existing file's `includeInPrompt` when replacing by name so dropping a new
+      // version while another upload tab (Público vs Solo adjuntable) is active never silently
+      // mutates whether the file enters <knowledge> or fails with a char-limit error.
+      const includeInPrompt = mediaOnly
+        ? false
+        : visibility === "internal"
+          ? true
+          : existing
+            ? existing.includeInPrompt
+            : metadata.includeInPrompt;
       if (visibility === "internal" && metadata.charCount === 0) {
         throw new HttpError(
           422,
@@ -83,10 +125,20 @@ export async function uploadKnowledgeFile(
           "empty_text",
         );
       }
+      if (includeInPrompt) {
+        assertFitsFileCharLimit(company, metadata.charCount);
+        await assertFitsCompanyTotal(
+          tx,
+          company,
+          metadata.charCount,
+          existing?.id ?? null,
+        );
+      }
       const data = {
         uploadedById: access.operatorId,
         ...metadata,
         visibility,
+        includeInPrompt,
         storagePath,
         description,
       };

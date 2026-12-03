@@ -32,6 +32,7 @@ export type PreparedKnowledgeFile = {
   text: string;
   charCount: number;
   visibility: KnowledgeVisibility;
+  includeInPrompt: boolean;
   buffer: Buffer;
 };
 
@@ -139,11 +140,27 @@ export function cleanFilename(raw: string): string {
   );
 }
 
+/** Rejects a file whose extracted text exceeds the company's per-file prompt limit. */
+export function assertFitsFileCharLimit(
+  company: LoadedCompany,
+  charCount: number,
+): void {
+  const limit = company.config.knowledge.maxCharsPerFile;
+  if (charCount > limit) {
+    throw new HttpError(
+      422,
+      `El archivo tiene ${formatNumber(charCount)} caracteres de texto y el máximo por archivo es ${formatNumber(limit)}. Divídelo o quita lo que el asistente no necesita.`,
+      "file_text_too_long",
+    );
+  }
+}
+
 /** Extracts text (if applicable) and checks limits. Images automatically become `public`. */
 export async function prepareKnowledgeFile(
   company: LoadedCompany,
   file: UploadedFile | undefined,
   requestedVisibility?: KnowledgeVisibility,
+  options: { includeInPrompt?: boolean } = {},
 ): Promise<PreparedKnowledgeFile> {
   if (!file)
     throw new HttpError(400, "Elige un archivo para subir.", "missing_file");
@@ -168,11 +185,23 @@ export async function prepareKnowledgeFile(
   const visibility: KnowledgeVisibility = mediaOnly
     ? "public"
     : (requestedVisibility ?? "internal");
+  if (visibility === "internal" && options.includeInPrompt === false) {
+    throw new HttpError(
+      422,
+      "Solo los archivos públicos pueden excluirse del conocimiento (solo adjuntable).",
+      "include_in_prompt_requires_public",
+    );
+  }
+  const includeInPrompt = mediaOnly
+    ? false
+    : visibility === "internal"
+      ? true
+      : (options.includeInPrompt ?? true);
 
   let extracted;
   try {
     extracted = await extractKnowledgeText(name, file.buffer, {
-      allowEmptyText: visibility === "public",
+      allowEmptyText: visibility === "public" || !includeInPrompt,
     });
   } catch (error) {
     if (error instanceof KnowledgeExtractionError) {
@@ -184,12 +213,8 @@ export async function prepareKnowledgeFile(
     }
     throw error;
   }
-  if (extracted.text.length > limits.maxCharsPerFile) {
-    throw new HttpError(
-      422,
-      `El archivo tiene ${formatNumber(extracted.text.length)} caracteres de texto y el máximo por archivo es ${formatNumber(limits.maxCharsPerFile)}. Divídelo o quita lo que el asistente no necesita.`,
-      "file_text_too_long",
-    );
+  if (includeInPrompt) {
+    assertFitsFileCharLimit(company, extracted.text.length);
   }
   return {
     name,
@@ -203,11 +228,12 @@ export async function prepareKnowledgeFile(
     text: extracted.text,
     charCount: extracted.text.length,
     visibility,
+    includeInPrompt,
     buffer: file.buffer,
   };
 }
 
-/** Rejects the upload if all the company's files together would no longer fit in the prompt. */
+/** Rejects the upload if all prompt-included files together would no longer fit in the prompt. */
 export async function assertFitsCompanyTotal(
   tx: KnowledgeTx,
   company: LoadedCompany,
@@ -218,6 +244,7 @@ export async function assertFitsCompanyTotal(
   const others = await tx.knowledgeFile.aggregate({
     where: {
       companyId: company.id,
+      includeInPrompt: true,
       ...(replacingId ? { NOT: { id: replacingId } } : {}),
     },
     _sum: { charCount: true },

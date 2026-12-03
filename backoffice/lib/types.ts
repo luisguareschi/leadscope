@@ -160,6 +160,7 @@ export type KnowledgeFile = {
   sizeBytes: number;
   charCount: number;
   visibility: KnowledgeVisibility;
+  includeInPrompt: boolean;
   hasFile: boolean;
   description: string | null;
   uploadedBy: string | null;

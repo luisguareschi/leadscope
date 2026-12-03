@@ -296,6 +296,59 @@ describe("extractKnowledgeText", () => {
     expect(await extractionError("vacio.xlsx", blank)).toBe("empty_text");
   });
 
+  it("ignores hidden and very hidden sheets in spreadsheets", async () => {
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(
+      wb,
+      XLSX.utils.aoa_to_sheet([
+        ["Unidad", "Precio"],
+        ["101", "USD 150.000"],
+      ]),
+      "Disponibles",
+    );
+    XLSX.utils.book_append_sheet(
+      wb,
+      XLSX.utils.aoa_to_sheet([
+        ["Unidad", "Precio"],
+        ["999", "USD 99.000"],
+      ]),
+      "Oculta",
+    );
+    XLSX.utils.book_append_sheet(
+      wb,
+      XLSX.utils.aoa_to_sheet([
+        ["Nota", "Valor"],
+        ["Margen interno", "42%"],
+      ]),
+      "MuyOculta",
+    );
+    wb.Workbook = {
+      Sheets: [{ Hidden: 0 }, { Hidden: 1 }, { Hidden: 2 }],
+    };
+    const data = Buffer.from(
+      XLSX.write(wb, { type: "buffer", bookType: "xlsx" }),
+    );
+    const { text } = await extractKnowledgeText("lista.xlsx", data);
+    expect(text).toBe("## Hoja: Disponibles\nUnidad,Precio\n101,USD 150.000");
+    expect(text).not.toContain("Oculta");
+    expect(text).not.toContain("999");
+    expect(text).not.toContain("MuyOculta");
+    expect(text).not.toContain("Margen interno");
+
+    // If every sheet is hidden, no text is extracted.
+    const allHidden = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(
+      allHidden,
+      XLSX.utils.aoa_to_sheet([["Solo oculta"]]),
+      "Borrador",
+    );
+    allHidden.Workbook = { Sheets: [{ Hidden: 1 }] };
+    const hiddenBuf = Buffer.from(
+      XLSX.write(allHidden, { type: "buffer", bookType: "xlsx" }),
+    );
+    expect(await extractionError("ocultas.xlsx", hiddenBuf)).toBe("empty_text");
+  });
+
   it("reads PowerPoint slides in order", async () => {
     const data = await makePptx([
       ["Proyecto Rambla", "Desde USD 129.000"],

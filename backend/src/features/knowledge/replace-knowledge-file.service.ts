@@ -12,6 +12,7 @@ import {
 } from "./knowledge-folders.js";
 import {
   assertFitsCompanyTotal,
+  assertFitsFileCharLimit,
   prepareKnowledgeFile,
   type UploadedFile,
 } from "./prepare-upload.js";
@@ -26,7 +27,7 @@ export async function replaceKnowledgeFile(
 ) {
   const found = await ctx.db.knowledgeFile.findFirst({
     where: { id: fileId, companyId: access.companyId },
-    select: { id: true, visibility: true },
+    select: { id: true, visibility: true, includeInPrompt: true },
   });
   if (!found) throw notFound("Archivo no encontrado");
   const company = await loadCompanyById(
@@ -34,7 +35,9 @@ export async function replaceKnowledgeFile(
     access.companyId,
     ctx.encryptionKey,
   );
-  const prepared = await prepareKnowledgeFile(company, file, found.visibility);
+  const prepared = await prepareKnowledgeFile(company, file, found.visibility, {
+    includeInPrompt: found.includeInPrompt,
+  });
   const { buffer, ...metadata } = prepared;
   const storagePath = knowledgeStoragePath(company.id, metadata.name);
   await ctx.storage.upload(storagePath, buffer, metadata.mimeType);
@@ -54,15 +57,27 @@ export async function replaceKnowledgeFile(
           exceptId: current.id,
         });
       }
-      await assertFitsCompanyTotal(tx, company, metadata.charCount, current.id);
-      const visibility = isMediaOnlyFormat(metadata.format)
-        ? "public"
-        : current.visibility;
+      const mediaOnly = isMediaOnlyFormat(metadata.format);
+      const visibility = mediaOnly ? "public" : current.visibility;
+      const includeInPrompt = mediaOnly
+        ? false
+        : visibility === "internal"
+          ? true
+          : current.includeInPrompt;
       if (visibility === "internal" && metadata.charCount === 0) {
         throw new HttpError(
           422,
           "No encontramos texto en este archivo para reemplazar un documento interno.",
           "empty_text",
+        );
+      }
+      if (includeInPrompt) {
+        assertFitsFileCharLimit(company, metadata.charCount);
+        await assertFitsCompanyTotal(
+          tx,
+          company,
+          metadata.charCount,
+          current.id,
         );
       }
       oldStoragePath = current.storagePath ?? null;
@@ -72,6 +87,7 @@ export async function replaceKnowledgeFile(
           uploadedById: access.operatorId,
           ...metadata,
           visibility,
+          includeInPrompt,
           storagePath,
         },
         include: { uploadedBy: { select: { email: true } } },

@@ -163,7 +163,9 @@ async function extractSpreadsheet(data: Buffer): Promise<string> {
     cellDates: true,
     dense: true,
   });
-  return workbook.SheetNames.map((sheetName) => {
+  const sheetMeta = workbook.Workbook?.Sheets;
+  return workbook.SheetNames.map((sheetName, index) => {
+    if (sheetMeta?.[index]?.Hidden) return "";
     const sheet = workbook.Sheets[sheetName];
     const text = sheet ? sheetText(sheet) : "";
     return text ? `## Hoja: ${sheetName}\n${text}` : "";

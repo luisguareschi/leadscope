@@ -214,6 +214,231 @@ describe("knowledge files", () => {
     await upload("uno.txt", Buffer.from("c".repeat(390))).expect(200);
   });
 
+  it("supports includeInPrompt=false on public files, excludes them from quotas and <knowledge>, and re-validates on re-inclusion or internal switch", async () => {
+    // Rejects includeInPrompt=false on internal files (default or explicit).
+    const rejectedDefault = await request(app)
+      .post("/internal/knowledge/files")
+      .set(auth)
+      .field("includeInPrompt", "false")
+      .attach("file", Buffer.from("interno"), "interno.txt")
+      .expect(422);
+    expect(rejectedDefault.body.error.code).toBe(
+      "include_in_prompt_requires_public",
+    );
+
+    const rejectedExplicit = await request(app)
+      .post("/internal/knowledge/files")
+      .set(auth)
+      .field("visibility", "internal")
+      .field("includeInPrompt", "false")
+      .attach("file", Buffer.from("interno"), "interno.txt")
+      .expect(422);
+    expect(rejectedExplicit.body.error.code).toBe(
+      "include_in_prompt_requires_public",
+    );
+
+    // Upload an internal file taking 350 chars of the 600-char total quota.
+    const internal = await upload(
+      "precios.txt",
+      Buffer.from("p".repeat(350)),
+    ).expect(201);
+    expect(internal.body.file.includeInPrompt).toBe(true);
+
+    // Upload a public attach-only document exceeding both maxCharsPerFile (400) and remaining total quota (250).
+    const longText = "B".repeat(500);
+    const brochure = await request(app)
+      .post("/internal/knowledge/files")
+      .set(auth)
+      .field("visibility", "public")
+      .field("includeInPrompt", "false")
+      .field("description", "Brochure comercial")
+      .attach("file", await makeDocx([longText]), "Brochure.docx")
+      .expect(201);
+    expect(brochure.body.file).toMatchObject({
+      name: "Brochure.docx",
+      visibility: "public",
+      includeInPrompt: false,
+      charCount: 500,
+    });
+
+    // Empty/scanned public file with includeInPrompt=false also succeeds.
+    const scanned = await request(app)
+      .post("/internal/knowledge/files")
+      .set(auth)
+      .field("visibility", "public")
+      .field("includeInPrompt", "false")
+      .attach("file", makePdf(""), "Escaneado.pdf")
+      .expect(201);
+    expect(scanned.body.file).toMatchObject({
+      visibility: "public",
+      includeInPrompt: false,
+      charCount: 0,
+    });
+
+    // Usage only counts prompt-included files (350 chars, not 350 + 500).
+    const list = await request(app)
+      .get("/internal/knowledge/files")
+      .set(auth)
+      .expect(200);
+    expect(list.body.usage.usedChars).toBe(350);
+
+    // Prompt preview excludes attach-only files from <knowledge> but keeps them in <sendable_files>.
+    const preview = await request(app)
+      .get("/internal/settings/prompt")
+      .set(auth)
+      .expect(200);
+    expect(preview.body.knowledge.documents).toEqual([
+      { path: "precios.txt", chars: 350 },
+    ]);
+    expect(preview.body.system).toContain('<document path="precios.txt"');
+    expect(preview.body.system).not.toContain('<document path="Brochure.docx"');
+    expect(preview.body.system).toContain("<sendable_files>");
+    expect(preview.body.system).toContain(
+      `<file id="${brochure.body.file.id}" path="Brochure.docx" format="docx" description="Brochure comercial" />`,
+    );
+
+    // Replacing by same name preserves includeInPrompt=false even when the UI sends the
+    // active tab's visibility=public + includeInPrompt=true (still bypasses limits).
+    const replacedByName = await request(app)
+      .post("/internal/knowledge/files")
+      .set(auth)
+      .field("visibility", "public")
+      .field("includeInPrompt", "true")
+      .attach("file", await makeDocx(["C".repeat(520)]), "brochure.docx")
+      .expect(200);
+    expect(replacedByName.body).toMatchObject({
+      replaced: true,
+      file: {
+        id: brochure.body.file.id,
+        visibility: "public",
+        includeInPrompt: false,
+        charCount: 520,
+      },
+    });
+
+    // Conversely, replacing a public prompt-included file while the attach-only tab sends
+    // visibility=public + includeInPrompt=false preserves includeInPrompt=true.
+    const catalog = await request(app)
+      .post("/internal/knowledge/files")
+      .set(auth)
+      .field("visibility", "public")
+      .field("includeInPrompt", "true")
+      .attach("file", Buffer.from("C".repeat(100)), "Catalogo.txt")
+      .expect(201);
+    const replacedCatalog = await request(app)
+      .post("/internal/knowledge/files")
+      .set(auth)
+      .field("visibility", "public")
+      .field("includeInPrompt", "false")
+      .attach("file", Buffer.from("C".repeat(120)), "catalogo.txt")
+      .expect(200);
+    expect(replacedCatalog.body).toMatchObject({
+      replaced: true,
+      file: {
+        id: catalog.body.file.id,
+        visibility: "public",
+        includeInPrompt: true,
+        charCount: 120,
+      },
+    });
+    await request(app)
+      .delete(`/internal/knowledge/files/${catalog.body.file.id}`)
+      .set(auth)
+      .expect(204);
+
+    // Replacing via PUT /:id preserves includeInPrompt=false (still bypasses limits).
+    const replacedById = await request(app)
+      .put(`/internal/knowledge/files/${brochure.body.file.id}`)
+      .set(auth)
+      .attach("file", await makeDocx(["D".repeat(450)]), "Brochure-v2.docx")
+      .expect(200);
+    expect(replacedById.body.file).toMatchObject({
+      id: brochure.body.file.id,
+      name: "Brochure-v2.docx",
+      visibility: "public",
+      includeInPrompt: false,
+      charCount: 450,
+    });
+
+    // Re-enabling includeInPrompt on the 450-char file fails maxCharsPerFile (400).
+    const reenableTooLong = await request(app)
+      .patch(`/internal/knowledge/files/${brochure.body.file.id}`)
+      .set(auth)
+      .send({ includeInPrompt: true })
+      .expect(422);
+    expect(reenableTooLong.body.error.code).toBe("file_text_too_long");
+
+    // Switching public -> internal on the 450-char file also forces includeInPrompt=true and fails maxCharsPerFile.
+    const internalTooLong = await request(app)
+      .patch(`/internal/knowledge/files/${brochure.body.file.id}`)
+      .set(auth)
+      .send({ visibility: "internal" })
+      .expect(422);
+    expect(internalTooLong.body.error.code).toBe("file_text_too_long");
+
+    // Replace with a 300-char file: fits per-file (400) but 350 + 300 = 650 > maxCharsTotal (600).
+    await request(app)
+      .put(`/internal/knowledge/files/${brochure.body.file.id}`)
+      .set(auth)
+      .attach("file", await makeDocx(["E".repeat(300)]), "Brochure-v3.docx")
+      .expect(200);
+    const overTotalDirect = await request(app)
+      .patch(`/internal/knowledge/files/${brochure.body.file.id}`)
+      .set(auth)
+      .send({ includeInPrompt: true })
+      .expect(422);
+    expect(overTotalDirect.body.error.code).toBe("company_text_limit");
+    const overTotalInternal = await request(app)
+      .patch(`/internal/knowledge/files/${brochure.body.file.id}`)
+      .set(auth)
+      .send({ visibility: "internal" })
+      .expect(422);
+    expect(overTotalInternal.body.error.code).toBe("company_text_limit");
+
+    // Explicit visibility=internal + includeInPrompt=false is rejected.
+    const invalidCombo = await request(app)
+      .patch(`/internal/knowledge/files/${brochure.body.file.id}`)
+      .set(auth)
+      .send({ visibility: "internal", includeInPrompt: false })
+      .expect(400);
+    expect(invalidCombo.body.error.code).toBe(
+      "include_in_prompt_requires_public",
+    );
+
+    // Replace with a 200-char file (350 + 200 = 550 <= 600): switching public -> internal forces includeInPrompt=true.
+    await request(app)
+      .put(`/internal/knowledge/files/${brochure.body.file.id}`)
+      .set(auth)
+      .attach("file", await makeDocx(["F".repeat(200)]), "Brochure-v4.docx")
+      .expect(200);
+    const nowInternal = await request(app)
+      .patch(`/internal/knowledge/files/${brochure.body.file.id}`)
+      .set(auth)
+      .send({ visibility: "internal" })
+      .expect(200);
+    expect(nowInternal.body.file).toMatchObject({
+      visibility: "internal",
+      includeInPrompt: true,
+    });
+
+    // Now usage is 350 + 200 = 550.
+    const listAfter = await request(app)
+      .get("/internal/knowledge/files")
+      .set(auth)
+      .expect(200);
+    expect(listAfter.body.usage.usedChars).toBe(550);
+
+    // Excluding an internal file via PATCH is rejected.
+    const excludeInternal = await request(app)
+      .patch(`/internal/knowledge/files/${internal.body.file.id}`)
+      .set(auth)
+      .send({ includeInPrompt: false })
+      .expect(400);
+    expect(excludeInternal.body.error.code).toBe(
+      "include_in_prompt_requires_public",
+    );
+  });
+
   it("enforces the per-file size limit", async () => {
     const response = await upload(
       "grande.txt",
