@@ -7,10 +7,18 @@ import { normalizeSummary } from "../engine/summary.js";
 import { MAX_FILES_PER_TURN } from "../engine/turn.js";
 import { INTENTS } from "../engine/types.js";
 import {
+  defaultEffortForModel,
+  modelSupportsEffort,
   modelSupportsForcedToolChoice,
   modelSupportsTemperature,
 } from "./claude-models.js";
-import type { CompleteInput, CompleteResult, LlmClient } from "./types.js";
+import type {
+  CompleteInput,
+  CompleteResult,
+  LlmClient,
+  LlmResponseMeta,
+  LlmUsageRecord,
+} from "./types.js";
 
 const nullableText = z
   .string()
@@ -222,7 +230,53 @@ function toAnthropicMessages(turns: ChatTurn[]): Anthropic.MessageParam[] {
 
 const MAX_ATTEMPTS_ON_INVALID_OUTPUT = 2;
 
-export class InvalidModelOutputError extends Error {}
+/**
+ * High enough to accommodate internal adaptive thinking tokens (Claude 5.5+) plus the structured
+ * `submit_turn` payload without truncating JSON mid-output. Billing only counts tokens actually
+ * generated.
+ */
+const MAX_OUTPUT_TOKENS = 4_096;
+
+export type InvalidModelOutputDetails = {
+  usage?: LlmUsageRecord;
+  stopReason?: string | null;
+  stopDetails?: unknown;
+  thinkingTokens?: number;
+  retryable?: boolean;
+};
+
+export class InvalidModelOutputError extends Error {
+  usage?: LlmUsageRecord;
+  readonly stopReason: string | null;
+  readonly stopDetails: unknown;
+  readonly thinkingTokens: number;
+  readonly retryable: boolean;
+
+  constructor(message: string, details: InvalidModelOutputDetails = {}) {
+    super(message);
+    this.name = "InvalidModelOutputError";
+    this.usage = details.usage;
+    this.stopReason = details.stopReason ?? null;
+    this.stopDetails = details.stopDetails ?? null;
+    this.thinkingTokens = details.thinkingTokens ?? 0;
+    this.retryable = details.retryable ?? true;
+  }
+}
+
+function mergeUsage(
+  previous: LlmUsageRecord | null,
+  next: LlmUsageRecord,
+): LlmUsageRecord {
+  if (!previous) return next;
+  return {
+    model: next.model,
+    inputTokens: previous.inputTokens + next.inputTokens,
+    outputTokens: previous.outputTokens + next.outputTokens,
+    cacheReadTokens: previous.cacheReadTokens + next.cacheReadTokens,
+    cacheWriteTokens: previous.cacheWriteTokens + next.cacheWriteTokens,
+    latencyMs: previous.latencyMs + next.latencyMs,
+  };
+}
 
 export function createAnthropicClient(
   apiKey: string,
@@ -240,9 +294,13 @@ export function createAnthropicClient(
       (file) => file.id,
     );
     const tool = submitTurnTool(input.scenario.config, sendableIds);
-    const toolChoice: Anthropic.ToolChoice = modelSupportsForcedToolChoice(
-      input.model,
-    )
+    const useForcedTool =
+      input.toolChoice === "tool"
+        ? true
+        : input.toolChoice === "auto"
+          ? false
+          : modelSupportsForcedToolChoice(input.model);
+    const toolChoice: Anthropic.ToolChoice = useForcedTool
       ? {
           type: "tool",
           name: tool.name,
@@ -252,13 +310,17 @@ export function createAnthropicClient(
           type: "auto",
           disable_parallel_tool_use: true,
         };
+    const effort = modelSupportsEffort(input.model)
+      ? (input.effort ?? defaultEffortForModel(input.model))
+      : undefined;
     const response = await client.messages.create(
       {
         model: input.model,
-        max_tokens: 1024,
+        max_tokens: MAX_OUTPUT_TOKENS,
         ...(modelSupportsTemperature(input.model)
           ? { temperature: input.temperature }
           : {}),
+        ...(effort ? { output_config: { effort } } : {}),
         system: [
           {
             type: "text",
@@ -273,44 +335,80 @@ export function createAnthropicClient(
       },
       { timeout: input.timeoutMs },
     );
+    const usage: LlmUsageRecord = {
+      model: response.model,
+      inputTokens: response.usage.input_tokens,
+      outputTokens: response.usage.output_tokens,
+      cacheReadTokens: response.usage.cache_read_input_tokens ?? 0,
+      cacheWriteTokens: response.usage.cache_creation_input_tokens ?? 0,
+      latencyMs: Date.now() - started,
+    };
+    const stopReason = response.stop_reason ?? null;
+    const stopDetails = response.stop_details ?? null;
+    const thinkingTokens =
+      response.usage.output_tokens_details?.thinking_tokens ?? 0;
+
     const toolUse = response.content.find((block) => block.type === "tool_use");
     if (!toolUse || toolUse.type !== "tool_use") {
+      const retryable = stopReason !== "max_tokens" && stopReason !== "refusal";
       throw new InvalidModelOutputError(
-        `model returned no tool call (stop_reason: ${response.stop_reason})`,
+        `model returned no tool call (stop_reason: ${stopReason})`,
+        { usage, stopReason, stopDetails, thinkingTokens, retryable },
       );
     }
     const parsed = modelTurnSchema.safeParse(toolUse.input);
-    if (!parsed.success)
+    if (!parsed.success) {
+      const retryable = stopReason !== "max_tokens";
       throw new InvalidModelOutputError(
         `invalid submit_turn input: ${parsed.error.message}`,
+        { usage, stopReason, stopDetails, thinkingTokens, retryable },
       );
+    }
+    const meta: LlmResponseMeta = {
+      stopReason,
+      stopDetails,
+      thinkingTokens,
+      attempts: 1,
+    };
     return {
       output: parsed.data,
-      usage: {
-        model: response.model,
-        inputTokens: response.usage.input_tokens,
-        outputTokens: response.usage.output_tokens,
-        cacheReadTokens: response.usage.cache_read_input_tokens ?? 0,
-        cacheWriteTokens: response.usage.cache_creation_input_tokens ?? 0,
-        latencyMs: Date.now() - started,
-      },
+      usage,
+      meta,
     };
   }
 
   return {
     kind: "anthropic",
     async complete(input) {
-      let lastError: unknown;
+      let lastError: InvalidModelOutputError | undefined;
+      let accumulatedUsage: LlmUsageRecord | null = null;
+      let totalThinkingTokens = 0;
       for (
         let attempt = 1;
         attempt <= MAX_ATTEMPTS_ON_INVALID_OUTPUT;
         attempt += 1
       ) {
         try {
-          return await callOnce(input);
+          const result = await callOnce(input);
+          const usage = mergeUsage(accumulatedUsage, result.usage);
+          const meta: LlmResponseMeta | undefined = result.meta
+            ? {
+                ...result.meta,
+                thinkingTokens:
+                  totalThinkingTokens + result.meta.thinkingTokens,
+                attempts: attempt,
+              }
+            : undefined;
+          return { output: result.output, usage, ...(meta ? { meta } : {}) };
         } catch (error) {
           if (!(error instanceof InvalidModelOutputError)) throw error;
+          if (error.usage) {
+            accumulatedUsage = mergeUsage(accumulatedUsage, error.usage);
+            error.usage = accumulatedUsage;
+          }
+          totalThinkingTokens += error.thinkingTokens;
           lastError = error;
+          if (!error.retryable) throw error;
         }
       }
       throw lastError;

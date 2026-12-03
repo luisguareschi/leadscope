@@ -1,12 +1,13 @@
 import { localParts } from "./time-zone.js";
 
 /**
- * Anthropic list prices, checked 9 Nov 2026. Update when Anthropic changes prices.
+ * Anthropic list prices, checked 3 Dec 2026. Update when Anthropic changes prices.
  * USD per million tokens. `input` is the uncached input price: `LlmUsage.inputTokens`
  * stores Anthropic's `input_tokens`, which does not include cache read or cache write.
  */
 export const ANTHROPIC_TOKEN_PRICES_USD_PER_MILLION = {
   "claude-haiku-4-5": { input: 1, output: 5, cacheRead: 0.1, cacheWrite: 1.25 },
+  // Rates for prompts up to 100k tokens (LeadScope prompts stay well below 100k).
   "claude-haiku-5-5": {
     input: 0.1,
     output: 0.5,
@@ -23,7 +24,7 @@ export const ANTHROPIC_TOKEN_PRICES_USD_PER_MILLION = {
   "claude-sonnet-5-5": {
     input: 2,
     output: 10,
-    cacheRead: 0.2,
+    cacheRead: 0.1,
     cacheWrite: 2.5,
   },
   "claude-opus-4-8": { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 },
@@ -35,6 +36,12 @@ export const ANTHROPIC_TOKEN_PRICES_USD_PER_MILLION = {
     output: 50,
     cacheRead: 0.25,
     cacheWrite: 12.5,
+  },
+  "claude-fable-5-2": {
+    input: 8,
+    output: 40,
+    cacheRead: 0.2,
+    cacheWrite: 10,
   },
 } as const;
 

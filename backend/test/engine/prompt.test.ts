@@ -106,6 +106,13 @@ describe("buildSystemPrompt", () => {
     expect(rules).toContain(
       '"qualified" as soon as every required item is confirmed and the lead fits what Constructora Test offers',
     );
+    expect(rules).toContain(
+      'when setting intent to "disqualified" or "not_interested", close politely and never offer, suggest, or promise advisor contact or ask for a contact time',
+    );
+    expect(rules).toContain("in which case set callNow to true instead");
+    expect(rules).toContain(
+      "when the lead fits what Constructora Test offers, add that an advisor can confirm it",
+    );
     expect(rules).not.toContain("Optional items");
     expect(rules).not.toMatch(/real-estate|real estate/i);
   });

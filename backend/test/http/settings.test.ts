@@ -595,7 +595,7 @@ describe("company settings", () => {
     expect(prompt.body.turnContext).toContain("First message to this lead");
     expect(prompt.body.tool.name).toBe("submit_turn");
     expect(prompt.body).toMatchObject({
-      model: "claude-haiku-4-5",
+      model: "claude-haiku-5-5",
       knowledge: { files: 1, chars: 27 },
     });
 

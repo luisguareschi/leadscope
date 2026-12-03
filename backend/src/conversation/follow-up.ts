@@ -90,7 +90,7 @@ export async function runFollowUpTurn(
         return "skipped";
       }
 
-      const [{ system, documents }, recent] = await Promise.all([
+      const [{ system, documents, sendableFiles }, recent] = await Promise.all([
         loadSystemPrompt(ctx, company),
         ctx.db.message.findMany({
           where: { threadId },
@@ -122,11 +122,14 @@ export async function runFollowUpTurn(
         },
       ];
 
+      // Pass `sendableFiles` so `submit_turn` keeps the exact same tool schema as regular turns
+      // and hits Anthropic's cached `tools + system` prefix; follow-ups never send files anyway.
       const { input, usage } = await callModel(ctx, llm, company, {
         thread,
         threadId,
         system,
         documents,
+        sendableFiles,
         messages,
         followUpHours: Math.max(1, Math.round(elapsedMs / HOUR_MS)),
       });

@@ -1,9 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 import { parseCompanyConfig } from "../../src/companies/company-config.js";
-import { createAnthropicClient } from "../../src/llm/anthropic.js";
+import {
+  InvalidModelOutputError,
+  createAnthropicClient,
+} from "../../src/llm/anthropic.js";
 import {
   FALLBACK_CLAUDE_MODELS,
+  defaultEffortForModel,
   listClaudeModels,
+  modelSupportsEffort,
   modelSupportsForcedToolChoice,
 } from "../../src/llm/claude-models.js";
 import type { CompleteInput } from "../../src/llm/types.js";
@@ -477,7 +482,7 @@ describe("Anthropic client", () => {
     ]);
   });
 
-  it("uses tool_choice auto for Sonnet 5.5, Opus 5.5, Fable 5.1, and future models, and forced tool for Haiku 5.5 and Claude 3.x/4.x", async () => {
+  it("uses tool_choice auto for Claude 5.5+ (including Haiku 5.5 for adaptive thinking) and future models, and forced tool for Claude 3.x/4.x", async () => {
     const fetchImpl = vi.fn(async (..._args: Parameters<typeof fetch>) =>
       messageResponse({
         replies: ["Hola."],
@@ -496,10 +501,14 @@ describe("Anthropic client", () => {
     });
 
     for (const model of [
+      "claude-haiku-5-5",
+      "claude-haiku-5-5-20261101",
+      " CLAUDE-HAIKU-5-5 ",
       "claude-sonnet-5-5",
       "claude-sonnet-5-5-20261101",
       "claude-opus-5-5",
       "claude-fable-5-1",
+      "claude-fable-5-2",
       "claude-sonnet-6-0",
       "claude-future-model",
     ]) {
@@ -513,8 +522,6 @@ describe("Anthropic client", () => {
     }
 
     for (const model of [
-      "claude-haiku-5-5",
-      "claude-haiku-5-5-20261101",
       "claude-sonnet-4-6",
       "claude-haiku-4-5-20251001",
       "claude-opus-4-8",
@@ -522,7 +529,6 @@ describe("Anthropic client", () => {
       "claude-sonnet-4-0",
       "claude-sonnet-4",
       "claude-3-5-haiku-20241022",
-      " CLAUDE-HAIKU-5-5 ",
     ]) {
       expect(modelSupportsForcedToolChoice(model)).toBe(true);
       await client.complete({ ...input, model });
@@ -588,5 +594,240 @@ describe("Anthropic client", () => {
       "model returned no tool call (stop_reason: end_turn)",
     );
     expect(alwaysTextOnly).toHaveBeenCalledTimes(2);
+  });
+
+  it("uses max_tokens 4096 and sends output_config.effort only for supported models", async () => {
+    const fetchImpl = vi.fn(async (..._args: Parameters<typeof fetch>) =>
+      messageResponse({
+        replies: ["Hola."],
+        collected: { interest: null, budget: null, knowsProjects: null },
+        callTime: null,
+        intent: "continue",
+        needsHuman: false,
+        callNow: false,
+        forbiddenTopic: null,
+        summary: ["Saludo inicial."],
+      }),
+    );
+    const client = createAnthropicClient("sk-test", {
+      fetch: fetchImpl as unknown as typeof fetch,
+      maxRetries: 0,
+    });
+
+    // Legacy models never receive output_config even with an explicit effort override.
+    for (const model of [
+      "claude-haiku-4-5",
+      "claude-haiku-4-5-20251001",
+      "claude-sonnet-4-5",
+      "claude-3-5-haiku-20241022",
+      "claude-unknown-future",
+    ]) {
+      expect(modelSupportsEffort(model)).toBe(false);
+      expect(defaultEffortForModel(model)).toBeUndefined();
+      await client.complete({ ...input, model, effort: "low" });
+      const body = JSON.parse(String(fetchImpl.mock.calls.at(-1)![1]?.body));
+      expect(body.max_tokens).toBe(4096);
+      expect(body).not.toHaveProperty("output_config");
+    }
+
+    // High-default models (Sonnet 5.5, Sonnet 4.6) default to medium and accept overrides.
+    expect(modelSupportsEffort("claude-sonnet-5-5")).toBe(true);
+    expect(defaultEffortForModel("claude-sonnet-5-5")).toBe("medium");
+    await client.complete({ ...input, model: "claude-sonnet-5-5" });
+    expect(
+      JSON.parse(String(fetchImpl.mock.calls.at(-1)![1]?.body)).output_config,
+    ).toEqual({ effort: "medium" });
+
+    await client.complete({
+      ...input,
+      model: "claude-sonnet-5-5",
+      effort: "low",
+    });
+    expect(
+      JSON.parse(String(fetchImpl.mock.calls.at(-1)![1]?.body)).output_config,
+    ).toEqual({ effort: "low" });
+
+    // Models whose API default is already medium (Haiku 5.5, Opus 5.5) omit output_config by default,
+    // so Haiku 5.5 is never downgraded, while still allowing explicit eval overrides.
+    expect(modelSupportsEffort("claude-haiku-5-5")).toBe(true);
+    expect(defaultEffortForModel("claude-haiku-5-5")).toBeUndefined();
+    await client.complete({ ...input, model: "claude-haiku-5-5" });
+    expect(
+      JSON.parse(String(fetchImpl.mock.calls.at(-1)![1]?.body)),
+    ).not.toHaveProperty("output_config");
+
+    await client.complete({
+      ...input,
+      model: "claude-haiku-5-5",
+      effort: "medium",
+      toolChoice: "auto",
+    });
+    const haikuOverrideBody = JSON.parse(
+      String(fetchImpl.mock.calls.at(-1)![1]?.body),
+    );
+    expect(haikuOverrideBody.output_config).toEqual({ effort: "medium" });
+    expect(haikuOverrideBody.tool_choice).toEqual({
+      type: "auto",
+      disable_parallel_tool_use: true,
+    });
+  });
+
+  it("accumulates usage across retries and exposes thinkingTokens and stop metadata", async () => {
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json({
+          id: "msg_retry_1",
+          type: "message",
+          role: "assistant",
+          model: "claude-sonnet-5-5",
+          stop_reason: "end_turn",
+          stop_details: null,
+          stop_sequence: null,
+          content: [{ type: "text", text: "Sin herramienta" }],
+          usage: {
+            input_tokens: 500,
+            output_tokens: 120,
+            cache_read_input_tokens: 2000,
+            cache_creation_input_tokens: 100,
+            output_tokens_details: { thinking_tokens: 90 },
+          },
+        }),
+      )
+      .mockResolvedValueOnce(
+        Response.json({
+          id: "msg_retry_2",
+          type: "message",
+          role: "assistant",
+          model: "claude-sonnet-5-5",
+          stop_reason: "tool_use",
+          stop_details: null,
+          stop_sequence: null,
+          content: [
+            {
+              type: "tool_use",
+              id: "toolu_2",
+              name: "submit_turn",
+              input: {
+                replies: ["Hola."],
+                collected: {
+                  interest: null,
+                  budget: null,
+                  knowsProjects: null,
+                },
+                callTime: null,
+                intent: "continue",
+                needsHuman: false,
+                callNow: false,
+                forbiddenTopic: null,
+                summary: ["Saludo."],
+              },
+            },
+          ],
+          usage: {
+            input_tokens: 600,
+            output_tokens: 200,
+            cache_read_input_tokens: 2100,
+            cache_creation_input_tokens: 0,
+            output_tokens_details: { thinking_tokens: 110 },
+          },
+        }),
+      );
+    const client = createAnthropicClient("sk-test", {
+      fetch: fetchImpl as unknown as typeof fetch,
+      maxRetries: 0,
+    });
+    const res = await client.complete({ ...input, model: "claude-sonnet-5-5" });
+    expect(res.usage).toMatchObject({
+      model: "claude-sonnet-5-5",
+      inputTokens: 1100,
+      outputTokens: 320,
+      cacheReadTokens: 4100,
+      cacheWriteTokens: 100,
+    });
+    expect(res.meta).toEqual({
+      stopReason: "tool_use",
+      stopDetails: null,
+      thinkingTokens: 200,
+      attempts: 2,
+    });
+  });
+
+  it("does not retry when stop_reason is max_tokens or refusal and attaches usage metadata to the error", async () => {
+    const truncated = vi.fn(async () =>
+      Response.json({
+        id: "msg_max",
+        type: "message",
+        role: "assistant",
+        model: "claude-sonnet-5-5",
+        stop_reason: "max_tokens",
+        stop_details: null,
+        stop_sequence: null,
+        content: [{ type: "text", text: "truncated" }],
+        usage: {
+          input_tokens: 400,
+          output_tokens: 4096,
+          cache_read_input_tokens: 1000,
+          cache_creation_input_tokens: 0,
+          output_tokens_details: { thinking_tokens: 3900 },
+        },
+      }),
+    );
+    const client = createAnthropicClient("sk-test", {
+      fetch: truncated as unknown as typeof fetch,
+      maxRetries: 0,
+    });
+
+    let caught: unknown;
+    try {
+      await client.complete({ ...input, model: "claude-sonnet-5-5" });
+    } catch (error) {
+      caught = error;
+    }
+    expect(truncated).toHaveBeenCalledTimes(1);
+    expect(caught).toBeInstanceOf(InvalidModelOutputError);
+    const err = caught as InvalidModelOutputError;
+    expect(err.stopReason).toBe("max_tokens");
+    expect(err.thinkingTokens).toBe(3900);
+    expect(err.retryable).toBe(false);
+    expect(err.usage).toMatchObject({
+      model: "claude-sonnet-5-5",
+      outputTokens: 4096,
+    });
+
+    const refused = vi.fn(async () =>
+      Response.json({
+        id: "msg_refusal",
+        type: "message",
+        role: "assistant",
+        model: "claude-sonnet-5-5",
+        stop_reason: "refusal",
+        stop_details: {
+          type: "refusal",
+          category: "policy",
+          explanation: "no",
+        },
+        stop_sequence: null,
+        content: [],
+        usage: {
+          input_tokens: 300,
+          output_tokens: 10,
+          cache_read_input_tokens: 0,
+          cache_creation_input_tokens: 0,
+        },
+      }),
+    );
+    const refusalClient = createAnthropicClient("sk-test", {
+      fetch: refused as unknown as typeof fetch,
+      maxRetries: 0,
+    });
+    await expect(
+      refusalClient.complete({ ...input, model: "claude-sonnet-5-5" }),
+    ).rejects.toMatchObject({
+      stopReason: "refusal",
+      stopDetails: { type: "refusal", category: "policy", explanation: "no" },
+      retryable: false,
+    });
+    expect(refused).toHaveBeenCalledTimes(1);
   });
 });

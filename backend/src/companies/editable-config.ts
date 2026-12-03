@@ -135,7 +135,7 @@ export const editableConfigSchema = z.strictObject({
       .trim()
       .regex(
         /^claude-[a-z0-9.-]+$/,
-        "Usa el identificador de un modelo de Anthropic, por ejemplo claude-haiku-4-5.",
+        "Usa el identificador de un modelo de Anthropic, por ejemplo claude-haiku-5-5.",
       ),
     temperature: z.number().min(0, "El mínimo es 0.").max(1, "El máximo es 1."),
     historyLimit: integer(4, 200),

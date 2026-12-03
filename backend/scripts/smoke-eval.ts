@@ -32,6 +32,7 @@ import { decideTurn } from "../src/engine/turn.js";
 import type { Collected, LeadStage, ThreadState } from "../src/engine/types.js";
 import { anthropicUsd } from "../src/features/metrics/pricing.js";
 import { createAnthropicClient } from "../src/llm/anthropic.js";
+import type { EffortLevel } from "../src/llm/types.js";
 import {
   buildPlatformScenarios,
   evaluateTurn,
@@ -174,6 +175,14 @@ async function loadFromDatabase(slug: string): Promise<LoadedSnapshot> {
   }
 }
 
+const VALID_EFFORTS = new Set<EffortLevel>([
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+]);
+
 async function main() {
   const { values } = parseArgs({
     options: {
@@ -181,6 +190,9 @@ async function main() {
       company: { type: "string" },
       suite: { type: "string" },
       models: { type: "string" },
+      effort: { type: "string" },
+      "tool-choice": { type: "string" },
+      runs: { type: "string" },
       instructions: { type: "string" },
       only: { type: "string" },
       out: { type: "string" },
@@ -189,6 +201,38 @@ async function main() {
       "no-fail-exit": { type: "boolean", default: false },
     },
   });
+
+  let effortOverride: EffortLevel | undefined;
+  if (values.effort) {
+    const normalized = values.effort.trim().toLowerCase() as EffortLevel;
+    if (!VALID_EFFORTS.has(normalized)) {
+      console.error(
+        `Invalid --effort "${values.effort}". Use one of: low, medium, high, xhigh, max.`,
+      );
+      process.exit(1);
+    }
+    effortOverride = normalized;
+  }
+
+  let toolChoiceOverride: "auto" | "tool" | undefined;
+  if (values["tool-choice"]) {
+    const normalized = values["tool-choice"].trim().toLowerCase();
+    if (normalized !== "auto" && normalized !== "tool") {
+      console.error(
+        `Invalid --tool-choice "${values["tool-choice"]}". Use auto or tool.`,
+      );
+      process.exit(1);
+    }
+    toolChoiceOverride = normalized;
+  }
+
+  const runs = values.runs ? Number.parseInt(values.runs, 10) : 1;
+  if (!Number.isInteger(runs) || runs < 1 || runs > 10) {
+    console.error(
+      `Invalid --runs "${values.runs}". Use an integer from 1 to 10.`,
+    );
+    process.exit(1);
+  }
 
   if (!values.snapshot && !values.company) {
     console.error(
@@ -272,7 +316,7 @@ async function main() {
   });
 
   console.error(
-    `Smoke eval: ${snapshot.company.name} | scenarios=${scenarios.length} | models=${models.join(", ")} | system=${system.length} chars | docs=${documents.length} | sendable=${sendableFiles.length}`,
+    `Smoke eval: ${snapshot.company.name} | scenarios=${scenarios.length}${runs > 1 ? ` x${runs} runs` : ""} | models=${models.join(", ")}${effortOverride ? ` | effort=${effortOverride}` : ""}${toolChoiceOverride ? ` | tool_choice=${toolChoiceOverride}` : ""} | system=${system.length} chars | docs=${documents.length} | sendable=${sendableFiles.length}`,
   );
 
   const llm = createAnthropicClient(apiKey);
@@ -310,6 +354,7 @@ async function main() {
     const scenarioResults: ScenarioResult[] = [];
     let totalInput = 0;
     let totalOutput = 0;
+    let totalThinking = 0;
     let totalCacheRead = 0;
     let totalCacheWrite = 0;
     let totalLatency = 0;
@@ -317,127 +362,137 @@ async function main() {
     let totalUsd = 0;
 
     try {
-      for (const scenario of scenarios) {
-        let thread: PromptThread = {
-          state: "greeting" as ThreadState,
-          stage: "qualifying" as LeadStage,
-          collected: {} as Collected,
-          callTime: null,
-          summary: null,
-          stageChangedByEmail: null,
-          name: scenario.leadName,
-          source: scenario.source,
-        };
-        const history: Array<{ role: "lead" | "assistant"; body: string }> = [];
-        const turnResults: TurnResult[] = [];
+      for (let run = 1; run <= runs; run += 1) {
+        for (const scenario of scenarios) {
+          const scenarioId = runs > 1 ? `${scenario.id}#r${run}` : scenario.id;
+          let thread: PromptThread = {
+            state: "greeting" as ThreadState,
+            stage: "qualifying" as LeadStage,
+            collected: {} as Collected,
+            callTime: null,
+            summary: null,
+            stageChangedByEmail: null,
+            name: scenario.leadName,
+            source: scenario.source,
+          };
+          const history: Array<{ role: "lead" | "assistant"; body: string }> =
+            [];
+          const turnResults: TurnResult[] = [];
 
-        for (let i = 0; i < scenario.turns.length; i += 1) {
-          const currentTurn = scenario.turns[i]!;
-          history.push({ role: "lead", body: currentTurn.lead });
+          for (let i = 0; i < scenario.turns.length; i += 1) {
+            const currentTurn = scenario.turns[i]!;
+            history.push({ role: "lead", body: currentTurn.lead });
 
-          const turnContext = buildTurnContext(
-            thread,
-            config,
-            snapshot.company.name,
-            new Date(),
-          );
-          const chatTurns = buildChatTurns(
-            history.map((message) => ({
-              direction: message.role === "lead" ? "inbound" : "outbound",
-              type: "text",
-              body: message.body,
-              sentByEmail: null,
-            })),
-            config.llm.historyLimit,
-            thread.source,
-          );
-
-          const res = await llm.complete({
-            model,
-            temperature: config.llm.temperature,
-            timeoutMs: config.llm.timeoutMs,
-            system,
-            turnContext,
-            messages: chatTurns,
-            scenario: {
-              config,
-              companyName: snapshot.company.name,
+            const turnContext = buildTurnContext(
               thread,
-              documents,
-              sendableFiles,
-            },
+              config,
+              snapshot.company.name,
+              new Date(),
+            );
+            const chatTurns = buildChatTurns(
+              history.map((message) => ({
+                direction: message.role === "lead" ? "inbound" : "outbound",
+                type: "text",
+                body: message.body,
+                sentByEmail: null,
+              })),
+              config.llm.historyLimit,
+              thread.source,
+            );
+
+            const res = await llm.complete({
+              model,
+              temperature: config.llm.temperature,
+              timeoutMs: config.llm.timeoutMs,
+              ...(effortOverride ? { effort: effortOverride } : {}),
+              ...(toolChoiceOverride ? { toolChoice: toolChoiceOverride } : {}),
+              system,
+              turnContext,
+              messages: chatTurns,
+              scenario: {
+                config,
+                companyName: snapshot.company.name,
+                thread,
+                documents,
+                sendableFiles,
+              },
+            });
+
+            const decision = decideTurn(
+              thread,
+              { kind: "model", output: res.output },
+              rules,
+            );
+
+            const usd = anthropicUsd(res.usage.model, res.usage) ?? 0;
+            const thinkingTokens = res.meta?.thinkingTokens ?? 0;
+            totalInput += res.usage.inputTokens;
+            totalOutput += res.usage.outputTokens;
+            totalThinking += thinkingTokens;
+            totalCacheRead += res.usage.cacheReadTokens;
+            totalCacheWrite += res.usage.cacheWriteTokens;
+            totalLatency += res.usage.latencyMs;
+            totalCalls += 1;
+            totalUsd += usd;
+
+            const sentFiles = decision.sendFileIds.map(
+              (id) => sendableById.get(id)?.path ?? id,
+            );
+            const baseResult: Omit<TurnResult, "status" | "failures"> = {
+              turn: i + 1,
+              lead: currentTurn.lead,
+              replies: decision.replies,
+              reply: decision.reply,
+              intent: res.output.intent,
+              stage: decision.stage,
+              state: decision.state,
+              collected: decision.fields.collected,
+              callTime: decision.fields.callTime,
+              callNow: res.output.callNow,
+              needsHuman: res.output.needsHuman,
+              stoppedReason: decision.needsHuman?.reason ?? null,
+              forbiddenTopic: res.output.forbiddenTopic,
+              sentFiles,
+              usage: res.usage,
+              thinkingTokens,
+              stopReason: res.meta?.stopReason ?? null,
+              usd,
+            };
+            const graded = evaluateTurn(baseResult, currentTurn.expect);
+            const turnResult: TurnResult = { ...baseResult, ...graded };
+            turnResults.push(turnResult);
+
+            const badge = turnResult.status === "pass" ? "PASS" : "FAIL";
+            console.error(
+              `[${model}] ${badge} ${scenarioId} T${i + 1}: stage=${decision.stage} intent=${res.output.intent} out=${res.usage.outputTokens}(think=${thinkingTokens}) ms=${res.usage.latencyMs}${turnResult.failures.length ? ` | ${turnResult.failures.join("; ")}` : ""}`,
+            );
+
+            history.push({ role: "assistant", body: decision.reply });
+            thread = {
+              ...thread,
+              state: decision.state,
+              stage: decision.stage,
+              collected: decision.fields.collected,
+              callTime: decision.fields.callTime,
+              summary: decision.summary,
+            };
+          }
+
+          const failures = turnResults.flatMap((turn) =>
+            turn.failures.map((failure) => `T${turn.turn}: ${failure}`),
+          );
+          const status = failures.length === 0 ? "pass" : "fail";
+          if (status === "fail") anyFailure = true;
+          scenarioResults.push({
+            id: scenarioId,
+            title: runs > 1 ? `${scenario.title} (run ${run})` : scenario.title,
+            rule: scenario.rule,
+            origin: scenario.origin,
+            status,
+            failures,
+            turns: turnResults,
           });
-
-          const decision = decideTurn(
-            thread,
-            { kind: "model", output: res.output },
-            rules,
-          );
-
-          const usd = anthropicUsd(res.usage.model, res.usage) ?? 0;
-          totalInput += res.usage.inputTokens;
-          totalOutput += res.usage.outputTokens;
-          totalCacheRead += res.usage.cacheReadTokens;
-          totalCacheWrite += res.usage.cacheWriteTokens;
-          totalLatency += res.usage.latencyMs;
-          totalCalls += 1;
-          totalUsd += usd;
-
-          const sentFiles = decision.sendFileIds.map(
-            (id) => sendableById.get(id)?.path ?? id,
-          );
-          const baseResult: Omit<TurnResult, "status" | "failures"> = {
-            turn: i + 1,
-            lead: currentTurn.lead,
-            replies: decision.replies,
-            reply: decision.reply,
-            intent: res.output.intent,
-            stage: decision.stage,
-            state: decision.state,
-            collected: decision.fields.collected,
-            callTime: decision.fields.callTime,
-            callNow: res.output.callNow,
-            needsHuman: res.output.needsHuman,
-            stoppedReason: decision.needsHuman?.reason ?? null,
-            forbiddenTopic: res.output.forbiddenTopic,
-            sentFiles,
-            usage: res.usage,
-            usd,
-          };
-          const graded = evaluateTurn(baseResult, currentTurn.expect);
-          const turnResult: TurnResult = { ...baseResult, ...graded };
-          turnResults.push(turnResult);
-
-          const badge = turnResult.status === "pass" ? "PASS" : "FAIL";
-          console.error(
-            `[${model}] ${badge} ${scenario.id} T${i + 1}: stage=${decision.stage} intent=${res.output.intent} ms=${res.usage.latencyMs}${turnResult.failures.length ? ` | ${turnResult.failures.join("; ")}` : ""}`,
-          );
-
-          history.push({ role: "assistant", body: decision.reply });
-          thread = {
-            ...thread,
-            state: decision.state,
-            stage: decision.stage,
-            collected: decision.fields.collected,
-            callTime: decision.fields.callTime,
-            summary: decision.summary,
-          };
         }
-
-        const failures = turnResults.flatMap((turn) =>
-          turn.failures.map((failure) => `T${turn.turn}: ${failure}`),
-        );
-        const status = failures.length === 0 ? "pass" : "fail";
-        if (status === "fail") anyFailure = true;
-        scenarioResults.push({
-          id: scenario.id,
-          title: scenario.title,
-          rule: scenario.rule,
-          origin: scenario.origin,
-          status,
-          failures,
-          turns: turnResults,
-        });
       }
 
       const passed = scenarioResults.filter((s) => s.status === "pass").length;
@@ -451,6 +506,7 @@ async function main() {
           avgLatencyMs: Math.round(totalLatency / Math.max(1, totalCalls)),
           totalInput,
           totalOutput,
+          totalThinking,
           totalCacheRead,
           totalCacheWrite,
           runUsd: Number(totalUsd.toFixed(5)),
@@ -486,8 +542,12 @@ async function main() {
       console.log(`- ${model}: ERROR (${result.error})`);
     } else {
       const s = result.summary;
+      const avgOut = Math.round(s.totalOutput / Math.max(1, s.calls));
+      const avgThink = Math.round(
+        (s.totalThinking ?? 0) / Math.max(1, s.calls),
+      );
       console.log(
-        `- ${model}: ${s.passed}/${s.total} pass | avg ${(s.avgLatencyMs / 1000).toFixed(1)}s | run $${s.runUsd.toFixed(4)} | 1.2k/mo ~$${s.estUsdPer1200Calls.toFixed(2)} | 3k/mo ~$${s.estUsdPer3000Calls.toFixed(2)}`,
+        `- ${model}: ${s.passed}/${s.total} pass | avg ${(s.avgLatencyMs / 1000).toFixed(1)}s | out ${avgOut}t (think ${avgThink}t) | run $${s.runUsd.toFixed(4)} | 1.2k/mo ~$${s.estUsdPer1200Calls.toFixed(2)} | 3k/mo ~$${s.estUsdPer3000Calls.toFixed(2)}`,
       );
     }
   }

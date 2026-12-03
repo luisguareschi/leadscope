@@ -27,6 +27,7 @@ import {
 } from "../integrations/whatsapp/channel.js";
 import { normalizeVisionMimeType } from "../integrations/whatsapp/kapso/kapso-channel.js";
 import { reportError } from "../lib/monitoring.js";
+import { InvalidModelOutputError } from "../llm/anthropic.js";
 import type { LlmClient, LlmUsageRecord } from "../llm/types.js";
 import { crmRequest } from "./crm-sync.js";
 import { messagePreview } from "./inbound.js";
@@ -78,15 +79,33 @@ function modelFailure(
   log: { threadId: string | null; companyId: string },
 ): ModelCall {
   const reason = error instanceof Error ? error.message : String(error);
-  ctx.logger.error({ err: error, ...log }, "model call failed");
+  const outputMeta =
+    error instanceof InvalidModelOutputError
+      ? {
+          stopReason: error.stopReason,
+          stopDetails: error.stopDetails,
+          thinkingTokens: error.thinkingTokens,
+        }
+      : undefined;
+  ctx.logger.error({ err: error, ...log, ...outputMeta }, "model call failed");
   reportError(error, {
     job: "model_call",
     companyId: log.companyId,
     threadId: log.threadId,
+    ...(outputMeta
+      ? {
+          stopReason: outputMeta.stopReason,
+          stopDetails: outputMeta.stopDetails
+            ? JSON.stringify(outputMeta.stopDetails).slice(0, 500)
+            : null,
+          thinkingTokens: outputMeta.thinkingTokens,
+        }
+      : {}),
   });
   return {
     input: { kind: "model_failure", reason: reason.slice(0, 200) },
-    usage: null,
+    usage:
+      error instanceof InvalidModelOutputError ? (error.usage ?? null) : null,
   };
 }
 
@@ -138,6 +157,27 @@ export async function callModel(
         followUp: turn.followUpHours !== undefined,
       },
     });
+    if (result.meta) {
+      const logFields = {
+        companyId: company.id,
+        threadId: turn.threadId,
+        model: result.usage.model,
+        outputTokens: result.usage.outputTokens,
+        thinkingTokens: result.meta.thinkingTokens,
+        stopReason: result.meta.stopReason,
+        stopDetails: result.meta.stopDetails,
+        attempts: result.meta.attempts,
+      };
+      if (
+        result.meta.attempts > 1 ||
+        (result.meta.stopReason !== null &&
+          result.meta.stopReason !== "tool_use")
+      ) {
+        ctx.logger.warn(logFields, "model call completed with unusual status");
+      } else {
+        ctx.logger.debug(logFields, "model call completed");
+      }
+    }
     return {
       input: { kind: "model", output: result.output },
       usage: result.usage,
