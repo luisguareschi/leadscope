@@ -57,7 +57,10 @@ export function buildKnowledgeTree(
     const result: FolderStats = {
       files: own.length,
       folders: 0,
-      chars: own.reduce((sum, file) => sum + file.charCount, 0),
+      chars: own.reduce(
+        (sum, file) => sum + (file.includeInPrompt ? file.charCount : 0),
+        0,
+      ),
     };
     for (const child of folderChildren.get(folderId) ?? []) {
       if (seen.has(child.id)) continue;

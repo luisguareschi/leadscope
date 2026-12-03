@@ -15,6 +15,7 @@ import {
   folderPath,
   isSameOrInside,
   knowledgeDocuments,
+  sendableKnowledgeFiles,
 } from "../../src/engine/knowledge-tree.js";
 import { baseConfig } from "../support/harness.js";
 
@@ -265,6 +266,68 @@ describe("file descriptions and document priority", () => {
       "Precios oficiales",
       null,
       null,
+    ]);
+  });
+
+  it("excludes files with includeInPrompt=false from knowledgeDocuments while keeping them in sendableKnowledgeFiles", () => {
+    const folders = [{ id: "f1", parentId: null, name: "Proyectos" }];
+    const files = [
+      {
+        id: "doc-in-prompt",
+        folderId: "f1",
+        name: "Precios.xlsx",
+        format: "xlsx",
+        visibility: "internal" as const,
+        includeInPrompt: true,
+        storagePath: "c/precios.xlsx",
+        updatedAt: day,
+        text: "Apto 101: USD 150.000",
+      },
+      {
+        id: "brochure-attach-only",
+        folderId: "f1",
+        name: "Brochure.pdf",
+        format: "pdf",
+        visibility: "public" as const,
+        includeInPrompt: false,
+        storagePath: "c/brochure.pdf",
+        description: "Brochure comercial del proyecto",
+        updatedAt: day,
+        text: "Texto largo de brochure que no debe entrar al prompt",
+      },
+      {
+        id: "brochure-in-prompt",
+        folderId: null,
+        name: "Resumen.pdf",
+        format: "pdf",
+        visibility: "public" as const,
+        includeInPrompt: true,
+        storagePath: "c/resumen.pdf",
+        updatedAt: day,
+        text: "Resumen comercial",
+      },
+    ];
+
+    const docs = knowledgeDocuments(folders, files);
+    expect(docs.map(documentPath)).toEqual([
+      "Resumen.pdf",
+      "Proyectos / Precios.xlsx",
+    ]);
+
+    const sendable = sendableKnowledgeFiles(folders, files);
+    expect(sendable).toEqual([
+      {
+        id: "brochure-in-prompt",
+        path: "Resumen.pdf",
+        format: "pdf",
+        description: null,
+      },
+      {
+        id: "brochure-attach-only",
+        path: "Proyectos / Brochure.pdf",
+        format: "pdf",
+        description: "Brochure comercial del proyecto",
+      },
     ]);
   });
 

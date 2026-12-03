@@ -10,6 +10,7 @@ const bodySchema = z.strictObject({
   name: z.string().max(400).optional(),
   folderId: folderRefSchema.optional(),
   visibility: z.enum(["internal", "public"]).optional(),
+  includeInPrompt: z.boolean().optional(),
   description: z.string().max(300).nullable().optional(),
 });
 

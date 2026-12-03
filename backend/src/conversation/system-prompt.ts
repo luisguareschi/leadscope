@@ -32,6 +32,7 @@ export async function loadSystemPrompt(
         name: true,
         format: true,
         visibility: true,
+        includeInPrompt: true,
         storagePath: true,
         description: true,
         updatedAt: true,

@@ -69,7 +69,7 @@ function companyValueOf(change: SettingsChange) {
   return valueOf(change);
 }
 
-/** Lower knowledge limits must still fit the files already uploaded. */
+/** Lower knowledge limits must still fit the files included in the prompt. */
 export async function assertKnowledgeLimitsFit(
   ctx: AppContext,
   companyId: string,
@@ -77,7 +77,7 @@ export async function assertKnowledgeLimitsFit(
   status = 400,
 ): Promise<void> {
   const usage = await ctx.db.knowledgeFile.aggregate({
-    where: { companyId },
+    where: { companyId, includeInPrompt: true },
     _sum: { charCount: true },
     _max: { charCount: true },
   });

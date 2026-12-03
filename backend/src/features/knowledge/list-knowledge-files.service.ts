@@ -21,7 +21,10 @@ export async function listKnowledgeFiles(ctx: AppContext, companyId: string) {
     folders: folders.map(toKnowledgeFolderDto),
     files: files.map(toKnowledgeFileDto),
     usage: {
-      usedChars: files.reduce((sum, file) => sum + file.charCount, 0),
+      usedChars: files.reduce(
+        (sum, file) => sum + (file.includeInPrompt ? file.charCount : 0),
+        0,
+      ),
       ...company.config.knowledge,
     },
     acceptedExtensions: ACCEPTED_EXTENSIONS,

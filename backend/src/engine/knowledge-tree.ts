@@ -10,6 +10,7 @@ export type FileNode = {
   text: string;
   format?: string;
   visibility?: "internal" | "public";
+  includeInPrompt?: boolean;
   storagePath?: string | null;
   description?: string | null;
 };
@@ -104,7 +105,10 @@ export function knowledgeDocuments(
   files: FileNode[],
 ): KnowledgeDocument[] {
   return walkFiles(folders, files)
-    .filter(({ file }) => file.text.trim().length > 0)
+    .filter(
+      ({ file }) =>
+        file.includeInPrompt !== false && file.text.trim().length > 0,
+    )
     .map(({ file, path }) => ({
       name: file.name,
       folders: path,

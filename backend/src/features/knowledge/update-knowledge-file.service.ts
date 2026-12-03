@@ -1,3 +1,4 @@
+import { loadCompanyById } from "../../companies/load-company.js";
 import type { AppContext } from "../../context.js";
 import { isMediaOnlyFormat } from "../../integrations/knowledge/formats.js";
 import { badRequest, notFound } from "../../lib/http-error.js";
@@ -9,11 +10,16 @@ import {
   renamedFileName,
   withKnowledgeLock,
 } from "./knowledge-folders.js";
-import type { KnowledgeVisibility } from "./prepare-upload.js";
+import {
+  assertFitsCompanyTotal,
+  assertFitsFileCharLimit,
+  type KnowledgeVisibility,
+} from "./prepare-upload.js";
 
 /**
  * Renames a file (keeps its extension), moves it to another folder, or changes its visibility
- * (`internal` vs `public`) and description. Its date stays the one of its content.
+ * (`internal` vs `public`), prompt inclusion (`includeInPrompt`), and description.
+ * Its date stays the one of its content.
  */
 export async function updateKnowledgeFile(
   ctx: AppContext,
@@ -23,9 +29,11 @@ export async function updateKnowledgeFile(
     name?: string;
     folderId?: string | null;
     visibility?: KnowledgeVisibility;
+    includeInPrompt?: boolean;
     description?: string | null;
   },
 ) {
+  const company = await loadCompanyById(ctx.db, companyId, ctx.encryptionKey);
   return withKnowledgeLock(ctx, companyId, async (tx) => {
     const current = await tx.knowledgeFile.findFirst({
       where: { id: fileId, companyId },
@@ -48,6 +56,7 @@ export async function updateKnowledgeFile(
         exceptId: current.id,
       });
     }
+    const mediaOnly = isMediaOnlyFormat(current.format);
     const visibility = change.visibility ?? current.visibility;
     if (visibility === "public" && !current.storagePath) {
       throw badRequest(
@@ -55,7 +64,7 @@ export async function updateKnowledgeFile(
         "missing_file_binary",
       );
     }
-    if (visibility === "internal" && isMediaOnlyFormat(current.format)) {
+    if (visibility === "internal" && mediaOnly) {
       throw badRequest(
         "Las imágenes no tienen texto para el conocimiento interno; deben permanecer como públicas.",
         "media_requires_public",
@@ -66,6 +75,28 @@ export async function updateKnowledgeFile(
         "Este archivo no tiene texto extraído y solo puede usarse como archivo público.",
         "empty_text_requires_public",
       );
+    }
+    if (visibility === "internal" && change.includeInPrompt === false) {
+      throw badRequest(
+        "Solo los archivos públicos pueden excluirse del conocimiento (solo adjuntable).",
+        "include_in_prompt_requires_public",
+      );
+    }
+    if (mediaOnly && change.includeInPrompt === true) {
+      throw badRequest(
+        "Las imágenes no tienen texto para incluir en el conocimiento.",
+        "media_no_text",
+      );
+    }
+    const includeInPrompt =
+      visibility === "internal"
+        ? true
+        : mediaOnly
+          ? false
+          : (change.includeInPrompt ?? current.includeInPrompt);
+    if (!current.includeInPrompt && includeInPrompt) {
+      assertFitsFileCharLimit(company, current.charCount);
+      await assertFitsCompanyTotal(tx, company, current.charCount, current.id);
     }
     const description =
       change.description === undefined
@@ -79,6 +110,7 @@ export async function updateKnowledgeFile(
         nameKey,
         folderId,
         visibility,
+        includeInPrompt,
         description,
         updatedAt: current.updatedAt,
       },

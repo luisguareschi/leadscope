@@ -29,6 +29,7 @@ export type UploadTarget = {
   folderId: string | null;
   place: string | null;
   visibility?: KnowledgeVisibility;
+  includeInPrompt?: boolean;
 };
 
 const ROOT: UploadTarget = { folderId: null, place: null };
@@ -41,6 +42,7 @@ export type UploadQueue = ReturnType<typeof useUploadQueue>;
 export function useUploadQueue(
   accept: string[],
   defaultVisibility: KnowledgeVisibility = "internal",
+  defaultIncludeInPrompt?: boolean,
   onUploaded?: (target: UploadTarget) => void,
 ) {
   const input = useRef<HTMLInputElement>(null);
@@ -70,11 +72,17 @@ export function useUploadQueue(
       const visibility: KnowledgeVisibility = isImage
         ? "public"
         : (target.visibility ?? defaultVisibility);
+      const includeInPrompt = isImage
+        ? undefined
+        : visibility === "public"
+          ? (target.includeInPrompt ?? defaultIncludeInPrompt)
+          : undefined;
       try {
         const result = await upload.mutateAsync({
           file,
           folderId: target.folderId,
           visibility,
+          includeInPrompt,
         });
         update(id, {
           state: "done",

@@ -127,7 +127,9 @@ model KnowledgeFile {
   text         String              @db.Text
   charCount    Int
   /// Internal: only used in the assistant's knowledge prompt. Public: can also be sent to leads.
-  visibility   KnowledgeVisibility @default(internal)
+  visibility      KnowledgeVisibility @default(internal)
+  /// When false (only valid for public files), the file stays sendable via WhatsApp but its extracted text is excluded from <knowledge> and prompt character quotas.
+  includeInPrompt Boolean             @default(true)
   /// Path of the original binary in Supabase Storage (null for legacy text-only rows).
   storagePath  String?
   /// Short note describing when the assistant should send this public file (optional).
