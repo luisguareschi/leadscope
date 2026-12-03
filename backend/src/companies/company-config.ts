@@ -145,13 +145,13 @@ const configShape = z.object({
   maxReplyChars: z.number().int().min(80).max(4096).default(600),
   llm: z
     .object({
-      model: z.string().default("claude-haiku-4-5"),
+      model: z.string().default("claude-haiku-5-5"),
       temperature: z.number().min(0).max(1).default(0.4),
       historyLimit: z.number().int().min(4).max(200).default(40),
       timeoutMs: z.number().int().min(1000).default(25_000),
     })
     .default({
-      model: "claude-haiku-4-5",
+      model: "claude-haiku-5-5",
       temperature: 0.4,
       historyLimit: 40,
       timeoutMs: 25_000,

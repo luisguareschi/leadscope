@@ -360,8 +360,8 @@ function anthropicApi(models: Record<string, string>) {
       return Response.json({
         type: "model",
         id: models[id],
-        display_name: "Claude Haiku 4.5",
-        created_at: "2025-10-01T00:00:00Z",
+        display_name: "Claude Haiku 5.5",
+        created_at: "2026-10-07T00:00:00Z",
       });
     return Response.json(
       {
@@ -374,7 +374,7 @@ function anthropicApi(models: Record<string, string>) {
 }
 
 describe("Anthropic check", () => {
-  const models = { "claude-haiku-4-5": "claude-haiku-4-5-20251001" };
+  const models = { "claude-haiku-5-5": "claude-haiku-5-5-20261007" };
 
   it("checks the key and the saved model with the Models API only", async () => {
     const anthropicFetch = anthropicApi(models);
@@ -391,10 +391,10 @@ describe("Anthropic check", () => {
       ["apiKey", "ok"],
       ["model", "ok"],
     ]);
-    expect(response.body.checks[1].detail).toContain("Claude Haiku 4.5");
+    expect(response.body.checks[1].detail).toContain("Claude Haiku 5.5");
     expect(anthropicFetch).toHaveBeenCalledTimes(1);
     expect(String(anthropicFetch.mock.calls[0]![0])).toContain(
-      "/v1/models/claude-haiku-4-5",
+      "/v1/models/claude-haiku-5-5",
     );
   });
 

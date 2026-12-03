@@ -1,4 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
+import type { EffortLevel } from "./types.js";
 
 export type ModelOption = {
   value: string;
@@ -27,6 +28,41 @@ const FORCED_TOOL_CHOICE_MODELS = new Set([
   "claude-haiku-5-5",
 ]);
 
+const EFFORT_SUPPORTED_MODELS = new Set([
+  "claude-sonnet-4-6",
+  "claude-opus-4-6",
+  "claude-opus-4-7",
+  "claude-opus-4-8",
+  "claude-sonnet-5",
+  "claude-opus-5",
+  "claude-fable-5",
+  "claude-mythos-5",
+  "claude-haiku-5-5",
+  "claude-sonnet-5-5",
+  "claude-opus-5-5",
+  "claude-fable-5-1",
+  "claude-fable-5-2",
+  "claude-mythos-5-1",
+]);
+
+/**
+ * Models whose Anthropic API default reasoning effort is `high`. Capping them to `medium` in
+ * real-time WhatsApp chat avoids excessive internal thinking tokens and latency while keeping
+ * strong multi-table reasoning. Models that already default to `medium` (such as Haiku 5.5,
+ * Opus 5.5, and Fable 5.2) are left untouched.
+ */
+const HIGH_DEFAULT_EFFORT_MODELS = new Set([
+  "claude-sonnet-4-6",
+  "claude-opus-4-6",
+  "claude-opus-4-7",
+  "claude-opus-4-8",
+  "claude-sonnet-5",
+  "claude-opus-5",
+  "claude-fable-5",
+  "claude-sonnet-5-5",
+  "claude-fable-5-1",
+]);
+
 function normalizeModelId(model: string): string {
   return model
     .trim()
@@ -45,7 +81,7 @@ export function modelSupportsTemperature(model: string): boolean {
 }
 
 /**
- * Newer Claude models (Sonnet 5.5, Opus 5.5, Fable 5.1, and future 5.5+ generations) reject
+ * Newer Claude models (Sonnet 5.5, Opus 5.5, Fable 5.1+, and future 5.5+ generations) reject
  * forced `tool_choice` (`"tool"` or `"any"`) with HTTP 400 and require `"auto"`. Allowlisting
  * older generations and Haiku 5.5 keeps future models safe by default.
  */
@@ -54,11 +90,33 @@ export function modelSupportsForcedToolChoice(model: string): boolean {
   return base.startsWith("claude-3-") || FORCED_TOOL_CHOICE_MODELS.has(base);
 }
 
+/**
+ * Legacy models (`claude-haiku-4-5`, `claude-sonnet-4-5`, `claude-3-*`, etc.) reject
+ * `output_config.effort` with HTTP 400. Allowlisting verified generations ensures we never break
+ * legacy or unrecognized models.
+ */
+export function modelSupportsEffort(model: string): boolean {
+  const base = normalizeModelId(model);
+  return EFFORT_SUPPORTED_MODELS.has(base);
+}
+
+/**
+ * Default reasoning effort sent via `output_config.effort` when no explicit override is given.
+ * Only models whose API default is `high` are capped; `claude-haiku-5-5` (default `medium`) and
+ * unsupported legacy models return `undefined` so `output_config` is omitted.
+ */
+export function defaultEffortForModel(model: string): EffortLevel | undefined {
+  const base = normalizeModelId(model);
+  if (!EFFORT_SUPPORTED_MODELS.has(base)) return undefined;
+  return HIGH_DEFAULT_EFFORT_MODELS.has(base) ? "medium" : undefined;
+}
+
 const FALLBACK_MODEL_SPECS: Array<Omit<ModelOption, "supportsTemperature">> = [
   { value: "claude-haiku-5-5", label: "Claude Haiku 5.5", legacy: false },
   { value: "claude-sonnet-5-5", label: "Claude Sonnet 5.5", legacy: false },
   { value: "claude-opus-5-5", label: "Claude Opus 5.5", legacy: false },
-  { value: "claude-fable-5-1", label: "Claude Fable 5.1", legacy: false },
+  { value: "claude-fable-5-2", label: "Claude Fable 5.2", legacy: false },
+  { value: "claude-fable-5-1", label: "Claude Fable 5.1", legacy: true },
   { value: "claude-haiku-4-5", label: "Claude Haiku 4.5", legacy: true },
   { value: "claude-sonnet-5", label: "Claude Sonnet 5", legacy: true },
   { value: "claude-sonnet-4-6", label: "Claude Sonnet 4.6", legacy: true },
@@ -69,7 +127,7 @@ const FALLBACK_MODEL_SPECS: Array<Omit<ModelOption, "supportsTemperature">> = [
 
 /**
  * Shown when the company has no Anthropic key or the Models API does not answer. Current lineup
- * first, then the older models still served. `claude-haiku-4-5` is the v1 default.
+ * first, then the older models still served. `claude-haiku-5-5` is the default for new companies.
  */
 export const FALLBACK_CLAUDE_MODELS: ModelOption[] = FALLBACK_MODEL_SPECS.map(
   (model) => ({

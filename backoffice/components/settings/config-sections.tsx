@@ -560,8 +560,8 @@ export function ModelRow() {
       label="Modelo"
       hint={
         choices.modelSource === "anthropic"
-          ? "Modelos disponibles en tu cuenta de Anthropic. Por defecto: claude-haiku-4-5."
-          : "Configura tu clave de Anthropic para listar los modelos de tu cuenta. Por defecto: claude-haiku-4-5."
+          ? "Modelos disponibles en tu cuenta de Anthropic. Por defecto: claude-haiku-5-5."
+          : "Configura tu clave de Anthropic para listar los modelos de tu cuenta. Por defecto: claude-haiku-5-5."
       }
       options={choices.models}
     />

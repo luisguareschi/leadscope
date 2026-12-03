@@ -273,6 +273,24 @@ describe("media sending from bot and panel (LUI-21)", () => {
 
 describe("automatic 24h follow-ups, no_response sweep, and CRM consistency (LUI-17, LUI-18, LUI-20)", () => {
   it("sends a contextual follow-up after delayHours within 24h, then marks no_response after noResponseHours", async () => {
+    const pubPath = `${companyId}/folleto-followup.pdf`;
+    await ctx.storage.upload(pubPath, makePdf("Folleto"), "application/pdf");
+    const pubFile = await db.knowledgeFile.create({
+      data: {
+        companyId,
+        name: "Folleto.pdf",
+        nameKey: "folleto.pdf",
+        format: "pdf",
+        mimeType: "application/pdf",
+        sizeBytes: 100,
+        sha256: "fu-pub-1",
+        text: "Folleto",
+        charCount: 7,
+        visibility: "public",
+        storagePath: pubPath,
+      },
+    });
+
     ctx.llm.push({ reply: "¡Hola! ¿Qué buscás?" });
     const recorded = await recordInboundMessage(
       ctx,
@@ -298,6 +316,10 @@ describe("automatic 24h follow-ups, no_response sweep, and CRM consistency (LUI-
     );
     // Critical #1: follow-up turn must end with a `user` message for Anthropic forced tool_choice.
     expect(ctx.llm.calls[1]!.messages.at(-1)?.role).toBe("user");
+    // Follow-up must forward sendableFiles so submit_turn keeps the same cached tool schema.
+    expect(ctx.llm.calls[1]!.scenario.sendableFiles?.map((f) => f.id)).toEqual([
+      pubFile.id,
+    ]);
 
     // 2 hours later: maxCount=1 already reached, no second follow-up.
     now = new Date(now.getTime() + 2 * 3_600_000);

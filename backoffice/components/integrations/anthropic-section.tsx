@@ -82,7 +82,7 @@ export function AnthropicSection({ companyName }: { companyName?: string }) {
             </Step>
             <Step n={3} title="Selecciona el modelo y prueba">
               <p>
-                Por defecto se usa <InlineCode>claude-haiku-4-5</InlineCode>.
+                Por defecto se usa <InlineCode>claude-haiku-5-5</InlineCode>.
                 Guarda los cambios y haz clic en Probar conexión (no consume
                 tokens).
               </p>

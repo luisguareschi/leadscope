@@ -97,6 +97,8 @@ export type TurnResult = {
     cacheWriteTokens: number;
     latencyMs: number;
   };
+  thinkingTokens?: number;
+  stopReason?: string | null;
   usd: number;
   status: "pass" | "fail";
   failures: string[];
@@ -119,6 +121,7 @@ export type ModelSummary = {
   avgLatencyMs: number;
   totalInput: number;
   totalOutput: number;
+  totalThinking?: number;
   totalCacheRead: number;
   totalCacheWrite: number;
   runUsd: number;

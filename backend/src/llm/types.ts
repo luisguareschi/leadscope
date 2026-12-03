@@ -7,10 +7,16 @@ import type {
 } from "../engine/prompt.js";
 import type { ModelTurn } from "../engine/types.js";
 
+export type EffortLevel = "low" | "medium" | "high" | "xhigh" | "max";
+
 export type CompleteInput = {
   model: string;
   temperature: number;
   timeoutMs: number;
+  /** Optional reasoning effort override for models that support `output_config.effort`. */
+  effort?: EffortLevel;
+  /** Optional tool_choice override (used by eval scripts; production uses model capabilities). */
+  toolChoice?: "auto" | "tool";
   /** Static system prompt, cached between turns. */
   system: string;
   /** Per-turn context appended after the cached block. */
@@ -40,9 +46,17 @@ export type LlmUsageRecord = {
   latencyMs: number;
 };
 
+export type LlmResponseMeta = {
+  stopReason: string | null;
+  stopDetails: unknown;
+  thinkingTokens: number;
+  attempts: number;
+};
+
 export type CompleteResult = {
   output: ModelTurn;
   usage: LlmUsageRecord;
+  meta?: LlmResponseMeta;
 };
 
 export type LlmClient = {

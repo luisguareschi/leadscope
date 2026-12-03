@@ -21,6 +21,25 @@ describe("anthropic pricing", () => {
     expect(anthropicUsd("claude-haiku-4-5", million)).toBe(1);
   });
 
+  it("prices Sonnet 5.5 cache reads at $0.10/MTok and supports Fable 5.2", () => {
+    expect(
+      anthropicUsd("claude-sonnet-5-5", {
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheReadTokens: 1_000_000,
+        cacheWriteTokens: 0,
+      }),
+    ).toBeCloseTo(0.1, 6);
+    expect(
+      anthropicUsd("claude-fable-5-2", {
+        inputTokens: 1_000_000,
+        outputTokens: 1_000_000,
+        cacheReadTokens: 1_000_000,
+        cacheWriteTokens: 1_000_000,
+      }),
+    ).toBeCloseTo(58.2, 6);
+  });
+
   it("leaves unknown models unpriced", () => {
     const spend = anthropicSpend([
       { model: "claude-unknown-9", calls: 1, ...million },

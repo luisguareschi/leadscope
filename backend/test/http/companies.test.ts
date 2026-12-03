@@ -114,7 +114,7 @@ describe("platform admin companies", () => {
       describe: expect.any(Array),
     });
     expect(config.knowledge.maxCharsPerFile).toBe(60_000);
-    expect(config.llm.model).toBe("claude-haiku-4-5");
+    expect(config.llm.model).toBe("claude-haiku-5-5");
     expect(config.whatsapp.welcomeTemplate).toBeNull();
 
     const listed = await request(app)
