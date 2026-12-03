@@ -143,8 +143,6 @@ function visibleRows(tree: KnowledgeTree, collapsed: Set<string>): Row[] {
   return rows;
 }
 
-const IMAGE_FORMATS = new Set(["jpg", "png", "webp"]);
-
 function AttachOnlyBadge({ className }: { className?: string }) {
   return (
     <span
@@ -733,7 +731,7 @@ export function KnowledgeBrowser({
                 const attachOnly =
                   file.visibility === "public" &&
                   !file.includeInPrompt &&
-                  !IMAGE_FORMATS.has(file.format);
+                  file.charCount > 0;
                 const item: MoveRequest = {
                   kind: "file",
                   id: file.id,
@@ -906,7 +904,7 @@ export function KnowledgeBrowser({
                           ) : (
                             <span className="text-xs text-muted-foreground">
                               {file.charCount > 0
-                                ? "No entra al prompt"
+                                ? "No entra al conocimiento"
                                 : "Solo archivo"}
                             </span>
                           )}

@@ -65,7 +65,7 @@ export async function uploadKnowledgeFile(
       ? options.visibility !== "public" && options.includeInPrompt === false
         ? false
         : true
-      : (options.includeInPrompt ?? preExisting.includeInPrompt)
+      : preExisting.includeInPrompt
     : options.includeInPrompt;
   const prepared = await prepareKnowledgeFile(
     company,
@@ -108,12 +108,15 @@ export async function uploadKnowledgeFile(
           "include_in_prompt_requires_public",
         );
       }
+      // Preserve an existing file's `includeInPrompt` when replacing by name so dropping a new
+      // version while another upload tab (Público vs Solo adjuntable) is active never silently
+      // mutates whether the file enters <knowledge> or fails with a char-limit error.
       const includeInPrompt = mediaOnly
         ? false
         : visibility === "internal"
           ? true
           : existing
-            ? (options.includeInPrompt ?? existing.includeInPrompt)
+            ? existing.includeInPrompt
             : metadata.includeInPrompt;
       if (visibility === "internal" && metadata.charCount === 0) {
         throw new HttpError(

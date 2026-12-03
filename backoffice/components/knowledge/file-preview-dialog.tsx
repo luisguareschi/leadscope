@@ -434,7 +434,7 @@ function FilePreviewBody({
         <DialogDescription>
           {file.formatLabel} · {formatBytes(file.sizeBytes)}
           {file.charCount > 0
-            ? ` · ${formatNumber(file.charCount)} caracteres extraídos${file.includeInPrompt ? "" : " (solo adjuntable, no entra al prompt)"}`
+            ? ` · ${formatNumber(file.charCount)} caracteres extraídos${file.includeInPrompt ? "" : " (solo adjuntable, no entra al conocimiento)"}`
             : ""}
           {isLegacyPdf
             ? ". Este PDF se subió antes de guardar el archivo original; reemplázalo para ver la vista previa visual."

@@ -297,10 +297,13 @@ describe("knowledge files", () => {
       `<file id="${brochure.body.file.id}" path="Brochure.docx" format="docx" description="Brochure comercial" />`,
     );
 
-    // Replacing by same name without includeInPrompt preserves includeInPrompt=false (still bypasses limits).
+    // Replacing by same name preserves includeInPrompt=false even when the UI sends the
+    // active tab's visibility=public + includeInPrompt=true (still bypasses limits).
     const replacedByName = await request(app)
       .post("/internal/knowledge/files")
       .set(auth)
+      .field("visibility", "public")
+      .field("includeInPrompt", "true")
       .attach("file", await makeDocx(["C".repeat(520)]), "brochure.docx")
       .expect(200);
     expect(replacedByName.body).toMatchObject({
@@ -312,6 +315,36 @@ describe("knowledge files", () => {
         charCount: 520,
       },
     });
+
+    // Conversely, replacing a public prompt-included file while the attach-only tab sends
+    // visibility=public + includeInPrompt=false preserves includeInPrompt=true.
+    const catalog = await request(app)
+      .post("/internal/knowledge/files")
+      .set(auth)
+      .field("visibility", "public")
+      .field("includeInPrompt", "true")
+      .attach("file", Buffer.from("C".repeat(100)), "Catalogo.txt")
+      .expect(201);
+    const replacedCatalog = await request(app)
+      .post("/internal/knowledge/files")
+      .set(auth)
+      .field("visibility", "public")
+      .field("includeInPrompt", "false")
+      .attach("file", Buffer.from("C".repeat(120)), "catalogo.txt")
+      .expect(200);
+    expect(replacedCatalog.body).toMatchObject({
+      replaced: true,
+      file: {
+        id: catalog.body.file.id,
+        visibility: "public",
+        includeInPrompt: true,
+        charCount: 120,
+      },
+    });
+    await request(app)
+      .delete(`/internal/knowledge/files/${catalog.body.file.id}`)
+      .set(auth)
+      .expect(204);
 
     // Replacing via PUT /:id preserves includeInPrompt=false (still bypasses limits).
     const replacedById = await request(app)

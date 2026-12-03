@@ -43,7 +43,7 @@ Choose whichever read-only source is available in the current environment:
   Run three read-only SQL queries for the target company slug:
   1. `SELECT id, slug, name, instructions, config FROM "Company" WHERE slug = '<slug>';`
   2. `SELECT id, name, "parentId" FROM "KnowledgeFolder" WHERE "companyId" = '<id>' ORDER BY name;`
-  3. `SELECT id, "folderId", name, format, visibility, "storagePath", description, text, "updatedAt" FROM "KnowledgeFile" WHERE "companyId" = '<id>' ORDER BY name;`
+  3. `SELECT id, "folderId", name, format, visibility, "includeInPrompt", "storagePath", description, text, "updatedAt" FROM "KnowledgeFile" WHERE "companyId" = '<id>' ORDER BY name;`
   Write `{ "company": ..., "folders": [...], "files": [...] }` to a temporary/scratch JSON file (never commit live customer snapshots to the repo) and pass `--snapshot <snapshot.json>`.
 - **Option B: Read directly from Postgres.**
   If `backend/.env` or `DATABASE_URL` points to the target database, pass `--company <slug>` instead of `--snapshot`.
