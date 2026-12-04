@@ -8,35 +8,52 @@ import { Button } from "@/components/ui/button";
 import {
   Field,
   FieldDescription,
+  FieldError,
   FieldGroup,
   FieldLabel,
 } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
+import { PasswordInput } from "@/components/ui/password-input";
 import { Spinner } from "@/components/ui/spinner";
 import { useAuth } from "@/lib/auth";
+
+function validatePassword(password: string, confirmPassword: string) {
+  return {
+    password: password.length < 8 ? "Debe tener al menos 8 caracteres." : null,
+    confirm:
+      password !== confirmPassword ? "Las contraseñas no coinciden." : null,
+  };
+}
 
 /** Where Supabase invitation and password-reset emails land. The link itself signs the operator in. */
 export default function SetPasswordPage() {
   const { status, updatePassword } = useAuth();
   const router = useRouter();
   const [password, setPassword] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [confirmTouched, setConfirmTouched] = useState(false);
+  const [submitted, setSubmitted] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+
+  const errors = validatePassword(password, confirmPassword);
+  const passwordError = submitted ? errors.password : null;
+  const confirmError =
+    submitted || (confirmTouched && confirmPassword.length > 0)
+      ? errors.confirm
+      : null;
 
   async function onSubmit(event: React.FormEvent) {
     event.preventDefault();
-    if (password.length < 8) {
-      setError("Debe tener al menos 8 caracteres.");
-      return;
-    }
+    setSubmitted(true);
+    if (errors.password || errors.confirm) return;
     setPending(true);
-    setError(null);
+    setSubmitError(null);
     try {
       await updatePassword(password);
       toast.success("Contraseña guardada.");
       router.replace("/threads");
     } catch (cause) {
-      setError(
+      setSubmitError(
         cause instanceof Error
           ? cause.message
           : "No se pudo guardar la contraseña.",
@@ -78,19 +95,46 @@ export default function SetPasswordPage() {
     >
       <form onSubmit={onSubmit}>
         <FieldGroup>
-          <Field>
+          <Field data-invalid={passwordError ? "true" : undefined}>
             <FieldLabel htmlFor="password">Nueva contraseña</FieldLabel>
-            <Input
+            <PasswordInput
               id="password"
-              type="password"
               autoComplete="new-password"
               required
+              aria-invalid={passwordError ? true : undefined}
               value={password}
-              onChange={(event) => setPassword(event.target.value)}
+              onChange={(event) => {
+                setPassword(event.target.value);
+                setSubmitError(null);
+              }}
             />
-            <FieldDescription>Mínimo 8 caracteres.</FieldDescription>
+            {passwordError ? (
+              <FieldError>{passwordError}</FieldError>
+            ) : (
+              <FieldDescription>Mínimo 8 caracteres.</FieldDescription>
+            )}
           </Field>
-          {error ? <p className="text-sm text-destructive">{error}</p> : null}
+          <Field data-invalid={confirmError ? "true" : undefined}>
+            <FieldLabel htmlFor="confirm-password">
+              Confirmar contraseña
+            </FieldLabel>
+            <PasswordInput
+              id="confirm-password"
+              autoComplete="new-password"
+              required
+              aria-invalid={confirmError ? true : undefined}
+              value={confirmPassword}
+              onChange={(event) => {
+                setConfirmPassword(event.target.value);
+                setSubmitError(null);
+              }}
+              onBlur={() => setConfirmTouched(true)}
+            />
+            {confirmError ? <FieldError>{confirmError}</FieldError> : null}
+          </Field>
+          {submitError ? (
+            <p className="text-sm text-destructive">{submitError}</p>
+          ) : null}
           <Button
             type="submit"
             size="lg"

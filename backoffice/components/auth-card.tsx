@@ -28,7 +28,7 @@ export function AuthCard({
             </p>
           </div>
           {/* 16px text below md, or iOS Safari zooms in when a field gets focus. */}
-          <div className="**:data-[slot=input]:h-12 **:data-[slot=input]:rounded-xl **:data-[slot=input]:px-4 **:data-[slot=input]:text-base md:**:data-[slot=input]:text-[15px]">
+          <div className="**:data-[slot=input]:h-12 **:data-[slot=input]:rounded-xl **:data-[slot=input]:px-4 **:data-[slot=input]:text-base md:**:data-[slot=input]:text-[15px] **:data-[slot=input-group]:h-12 **:data-[slot=input-group]:rounded-xl **:data-[slot=input-group-control]:h-full **:data-[slot=input-group-control]:pl-4 **:data-[slot=input-group-control]:text-base md:**:data-[slot=input-group-control]:text-[15px]">
             {children}
           </div>
         </div>
