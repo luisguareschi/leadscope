@@ -17,14 +17,6 @@ export type LeadEdit = {
   collected?: Record<string, string | null>;
 };
 
-function sameCollected(a: Collected, b: Collected): boolean {
-  const keys = Object.keys(a);
-  return (
-    keys.length === Object.keys(b).length &&
-    keys.every((key) => a[key] === b[key])
-  );
-}
-
 /**
  * A person corrects the lead's contact details or what the assistant collected. The stage, the
  * conversation step, the bot activity, and the assignee never change here: the next turn simply
@@ -46,7 +38,9 @@ export async function updateThreadLead(
 
   const config = parseCompanyConfig(thread.company.config, thread.company.name);
   const current = collectedOf(thread.collected);
-  const collected: Collected = { ...current };
+  /** Keys to set and keys to clear, applied to the row as it is at write time. */
+  const setKeys: Collected = {};
+  const clearKeys: string[] = [];
   if (input.collected) {
     const known = new Set(config.collect.map((item) => item.key));
     for (const [key, value] of Object.entries(input.collected)) {
@@ -57,10 +51,15 @@ export async function updateThreadLead(
           "invalid_collect_key",
         );
       }
-      if (value) collected[key] = value;
-      else delete collected[key];
+      if (value) {
+        if (current[key] !== value) setKeys[key] = value;
+      } else {
+        if (Object.hasOwn(current, key)) clearKeys.push(key);
+      }
     }
   }
+  const collectedChanged =
+    Object.keys(setKeys).length > 0 || clearKeys.length > 0;
 
   const data: Prisma.ThreadUpdateInput = {};
   if (input.name !== undefined && input.name !== thread.name)
@@ -69,22 +68,34 @@ export async function updateThreadLead(
     data.email = input.email;
   if (input.callTime !== undefined && input.callTime !== thread.callTime)
     data.callTime = input.callTime;
-  if (!sameCollected(current, collected)) data.collected = collected;
 
-  if (Object.keys(data).length > 0) {
+  if (collectedChanged || Object.keys(data).length > 0) {
     const hubspot = thread.company.hubspotEnabled === true;
-    await ctx.db.thread.update({
-      where: { id: threadId },
-      data: {
-        ...data,
-        ...(hubspot ? crmRequest(thread.crmPendingAction ?? "update") : {}),
-      },
-    });
+    await ctx.db.$transaction([
+      ctx.db.thread.update({
+        where: { id: threadId },
+        data: {
+          ...data,
+          ...(hubspot ? crmRequest(thread.crmPendingAction ?? "update") : {}),
+        },
+      }),
+      // Merged in SQL, so a key a bot turn stored meanwhile is not lost.
+      ...(collectedChanged
+        ? [
+            ctx.db
+              .$executeRaw`UPDATE "Thread" SET "collected" = ("collected" - ${clearKeys}::text[]) || ${JSON.stringify(setKeys)}::jsonb WHERE "id" = ${threadId}`,
+          ]
+        : []),
+    ]);
     if (hubspot) ctx.crm.schedule(threadId);
   }
 
+  const saved = await ctx.db.thread.findUniqueOrThrow({
+    where: { id: threadId },
+    select: { collected: true },
+  });
   return {
     thread: await findThreadDto(ctx.db, threadId),
-    fields: collectedRows(collected, config),
+    fields: collectedRows(collectedOf(saved.collected), config),
   };
 }

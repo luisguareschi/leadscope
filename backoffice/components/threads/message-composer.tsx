@@ -544,8 +544,14 @@ function NoteComposer({ thread, hidden }: { thread: Thread; hidden: boolean }) {
   const create = useCreateThreadNote(thread.id);
   const touch = useTouchInput();
   const [draft, setDraft] = useState("");
+  const input = useRef<HTMLTextAreaElement>(null);
   const text = draft.trim();
   const tooLong = text.length > NOTE_MAX_CHARS;
+
+  // Choosing the Nota interna tab puts the cursor in the note.
+  useEffect(() => {
+    if (!hidden) input.current?.focus();
+  }, [hidden]);
   const canSave = text.length > 0 && !tooLong && !create.isPending;
 
   const submit = () => {
@@ -571,6 +577,7 @@ function NoteComposer({ thread, hidden }: { thread: Thread; hidden: boolean }) {
     <div hidden={hidden} className="flex flex-col gap-2 max-lg:gap-1.5">
       <div className="flex items-end gap-2 rounded-2xl border border-amber-300/80 bg-amber-50/80 p-1.5 pl-0 transition-[box-shadow,border-color] focus-within:border-amber-400 focus-within:ring-3 focus-within:ring-amber-400/25 dark:border-amber-500/35 dark:bg-amber-950/30 dark:focus-within:border-amber-400/60">
         <Textarea
+          ref={input}
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={onKeyDown}
@@ -578,7 +585,7 @@ function NoteComposer({ thread, hidden }: { thread: Thread; hidden: boolean }) {
           enterKeyHint={touch ? "enter" : "done"}
           aria-label="Nota interna"
           aria-invalid={tooLong ? true : undefined}
-          placeholder="Escribe una nota interna (solo visible para tu equipo)…"
+          placeholder="Escribe una nota interna…"
           className="max-h-40 min-h-9 resize-none border-0 bg-transparent py-1.5 shadow-none focus-visible:ring-0 max-lg:max-h-28 max-lg:min-h-10 max-lg:py-2"
         />
         <Button

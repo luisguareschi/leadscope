@@ -185,6 +185,10 @@ export function ThreadNoteCard({
                 )}
               >
                 {text.length} / {NOTE_MAX_CHARS}
+                <span className="max-lg:hidden">
+                  {" "}
+                  · Ctrl/Cmd+Enter para guardar · Esc cancela
+                </span>
               </span>
               <Button
                 type="button"

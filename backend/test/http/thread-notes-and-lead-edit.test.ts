@@ -472,6 +472,35 @@ describe("editing the lead", () => {
     expect(protoKey.body.error.code).toBe("invalid_collect_key");
   });
 
+  it("keeps a person's edit made while a bot turn is answering, and the turn's own values", async () => {
+    const threadId = await receive("Busco un 2 dormitorios");
+    await db.thread.update({
+      where: { id: threadId },
+      data: { collected: { budget: "USD 100k" }, callTime: "De mañana" },
+    });
+    ctx.llm.push(async () => {
+      // The advisor fixes the budget and clears the call time while the model is answering.
+      await editLead(threadId, {
+        collected: { budget: "USD 150k" },
+        callTime: null,
+      }).expect(200);
+      return {
+        reply: "¡Perfecto!",
+        collected: { interest: "2 dormitorios" },
+      };
+    });
+    await expect(processThread(ctx, threadId)).resolves.toBe("replied");
+
+    const saved = await db.thread.findUniqueOrThrow({
+      where: { id: threadId },
+    });
+    expect(saved.collected).toEqual({
+      budget: "USD 150k",
+      interest: "2 dormitorios",
+    });
+    expect(saved.callTime).toBeNull();
+  });
+
   it("rejects invalid input", async () => {
     const thread = await makeThread();
     for (const body of [
