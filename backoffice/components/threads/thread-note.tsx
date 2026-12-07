@@ -46,8 +46,7 @@ function useTouchInput(): boolean {
   );
 }
 
-const iconButton =
-  "text-amber-800/80 hover:bg-amber-200/60 hover:text-amber-950 dark:text-amber-200/70 dark:hover:bg-amber-500/15 dark:hover:text-amber-100";
+const iconButton = "text-muted-foreground hover:text-foreground";
 
 export function noteAuthor(author: ThreadNote["author"]): string {
   return author.support
@@ -100,7 +99,7 @@ export function NoteMarker({
     </>
   );
   const className =
-    "inline-flex max-w-full items-center gap-1.5 rounded-full bg-amber-50 px-3 py-1 text-xs text-amber-900 ring-1 ring-amber-300/70 dark:bg-amber-950/40 dark:text-amber-200 dark:ring-amber-500/30";
+    "inline-flex max-w-full items-center gap-1.5 rounded-full bg-card px-3 py-1 text-xs text-muted-foreground ring-1 ring-border/60 dark:bg-secondary dark:ring-0";
   return (
     <div className="mt-4 flex justify-center">
       {onOpen ? (
@@ -108,7 +107,7 @@ export function NoteMarker({
           type="button"
           className={cn(
             className,
-            "transition-colors hover:bg-amber-100 focus-visible:ring-2 focus-visible:ring-amber-400 focus-visible:outline-none dark:hover:bg-amber-900/50",
+            "transition-colors hover:text-foreground hover:ring-border focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none dark:hover:bg-secondary/70",
           )}
           title="Ver la nota en el panel del lead"
           onClick={() => onOpen(note.id)}
@@ -179,11 +178,11 @@ function NoteCard({ threadId, note }: { threadId: string; note: ThreadNote }) {
     <li
       id={noteElementId(note.id)}
       aria-label="Nota interna"
-      className="flex scroll-m-4 flex-col gap-1 rounded-xl bg-amber-50/90 px-3 py-2.5 text-amber-950 ring-1 ring-amber-300/70 transition-shadow duration-500 data-highlight:ring-2 data-highlight:ring-amber-500 dark:bg-amber-950/35 dark:text-amber-100 dark:ring-amber-500/30 dark:data-highlight:ring-amber-400"
+      className="flex scroll-m-4 flex-col gap-1 rounded-xl bg-muted/60 px-3 py-2.5 ring-1 ring-border/60 transition-shadow duration-500 data-highlight:ring-2 data-highlight:ring-primary dark:bg-secondary/60 dark:ring-0"
     >
-      <header className="flex min-h-6 items-center gap-1.5 text-xs text-amber-800/80 dark:text-amber-200/70">
+      <header className="flex min-h-6 items-center gap-1.5 text-xs text-muted-foreground">
         <span
-          className="truncate font-semibold text-amber-950 dark:text-amber-100"
+          className="truncate font-semibold text-foreground"
           title={note.author.email}
         >
           {noteAuthor(note.author)}
@@ -247,13 +246,13 @@ function NoteCard({ threadId, note }: { threadId: string; note: ThreadNote }) {
             disabled={update.isPending}
             aria-label="Texto de la nota"
             aria-invalid={tooLong ? true : undefined}
-            className="max-h-60 min-h-20 resize-none border-amber-300/80 bg-white/80 text-foreground dark:border-amber-500/30 dark:bg-black/25"
+            className="max-h-60 min-h-20 resize-none bg-card"
           />
           <div className="flex items-center justify-end gap-2">
             <span
               className={cn(
-                "mr-auto text-[11px] text-amber-800/80 tabular-nums dark:text-amber-200/70",
-                tooLong && "text-destructive dark:text-destructive",
+                "mr-auto text-[11px] text-muted-foreground tabular-nums",
+                tooLong && "text-destructive",
               )}
             >
               {text.length} / {NOTE_MAX_CHARS}
@@ -365,7 +364,7 @@ function NoteInput({ threadId }: { threadId: string }) {
       />
       <div className="flex items-center justify-between gap-3">
         <p className="inline-flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-          <LockIcon className="size-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+          <LockIcon className="size-3.5 shrink-0" />
           {tooLong ? (
             <span className="text-destructive tabular-nums">
               {text.length} / {NOTE_MAX_CHARS} caracteres
