@@ -14,6 +14,8 @@ import { reportError } from "../lib/monitoring.js";
 import { e164ToWaId, waIdToE164 } from "../lib/phone.js";
 import { isUniqueViolation } from "../lib/prisma.js";
 import { crmRequest } from "./crm-sync.js";
+import { leadLabelOf } from "./push-notify.js";
+import type { PushEvent } from "./push-queue.js";
 
 const PREVIEW_LABELS: Record<string, string> = {
   audio: "Audio",
@@ -196,7 +198,9 @@ const contactThreadSelect = {
   phone: true,
   waId: true,
   bsuid: true,
+  username: true,
   name: true,
+  assignedToId: true,
   paused: true,
   pausedAt: true,
   needsHuman: true,
@@ -347,6 +351,25 @@ async function recordOnce(
         handledAt: botSilent ? ctx.now() : null,
       },
     });
+    const pushEvent: PushEvent | null = !match
+      ? {
+          kind: "new_lead",
+          companyId: company.id,
+          threadId: thread.id,
+          leadLabel: leadLabelOf(thread),
+          preview,
+          source: "whatsapp",
+        }
+      : botSilent
+        ? {
+            kind: "paused_reply",
+            companyId: company.id,
+            threadId: thread.id,
+            assignedToId: thread.assignedToId,
+            leadLabel: leadLabelOf(thread),
+            preview,
+          }
+        : null;
     return {
       result: {
         status: "recorded" as const,
@@ -354,10 +377,12 @@ async function recordOnce(
         needsReply: !botSilent,
       },
       crmRequested,
+      pushEvent,
     };
   });
-  // In the background, after the message is stored: the webhook's 200 never waits for HubSpot.
+  // In the background, after the message is stored: the webhook's 200 never waits for HubSpot or push.
   if (recorded.crmRequested) ctx.crm.schedule(recorded.result.threadId);
+  if (recorded.pushEvent) ctx.push.enqueue(recorded.pushEvent);
   return recorded.result;
 }
 

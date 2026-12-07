@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  keepPreviousData,
   type QueryClient,
   useInfiniteQuery,
   useMutation,
@@ -57,6 +58,10 @@ import type {
   WhatsappHistorySyncResult,
   CompaniesMetrics,
   CompanyMetrics,
+  PushPreferences,
+  PushStatus,
+  PushSubscriptionInput,
+  PushTestResult,
   TestTurnRequest,
   TestTurnResponse,
   UpdateThreadLeadInput,
@@ -1023,5 +1028,73 @@ export function useCompaniesMetrics(
       api<CompaniesMetrics>(
         withQuery("/internal/metrics/companies", { from, to, status }),
       ),
+  });
+}
+
+export function usePushStatus(endpoint: string | null, enabled = true) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["push", "status", endpoint ?? "none"],
+    enabled,
+    placeholderData: keepPreviousData,
+    queryFn: () =>
+      api<PushStatus>(
+        withQuery("/internal/push/status", { endpoint: endpoint ?? undefined }),
+      ),
+  });
+}
+
+export function useRegisterPushSubscription() {
+  const api = useApi();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: PushSubscriptionInput) =>
+      api<{ ok: true; subscriptionCount: number }>(
+        "/internal/push/subscriptions",
+        {
+          method: "POST",
+          body: JSON.stringify(input),
+        },
+      ),
+    onSuccess: () => client.invalidateQueries({ queryKey: ["push"] }),
+  });
+}
+
+export function useDeletePushSubscription() {
+  const api = useApi();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (endpoint: string) =>
+      api<{ ok: true; removed: number }>("/internal/push/subscriptions", {
+        method: "DELETE",
+        body: JSON.stringify({ endpoint }),
+      }),
+    onSuccess: () => client.invalidateQueries({ queryKey: ["push"] }),
+  });
+}
+
+export function useUpdatePushPreferences() {
+  const api = useApi();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (patch: Partial<PushPreferences>) =>
+      api<{ preferences: PushPreferences }>("/internal/push/preferences", {
+        method: "PATCH",
+        body: JSON.stringify(patch),
+      }),
+    onSuccess: () => client.invalidateQueries({ queryKey: ["push"] }),
+  });
+}
+
+export function useSendTestPush() {
+  const api = useApi();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (endpoint?: string) =>
+      api<PushTestResult>("/internal/push/test", {
+        method: "POST",
+        body: JSON.stringify(endpoint ? { endpoint } : {}),
+      }),
+    onSuccess: () => client.invalidateQueries({ queryKey: ["push"] }),
   });
 }

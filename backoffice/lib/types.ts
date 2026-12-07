@@ -695,3 +695,35 @@ export type TestTurnResponse = {
     latencyMs: number;
   } | null;
 };
+
+export type PushPreferences = {
+  needsHuman: boolean;
+  handedOff: boolean;
+  pausedReply: boolean;
+  newLead: boolean;
+};
+
+export type PushStatus = {
+  configured: boolean;
+  canSubscribe: boolean;
+  vapidPublicKey: string | null;
+  subscriptionCount: number;
+  subscribedOnThisDevice: boolean;
+  preferences: PushPreferences | null;
+  companyName: string | null;
+};
+
+export type PushSubscriptionInput = {
+  endpoint: string;
+  keys: {
+    p256dh: string;
+    auth: string;
+  };
+  userAgent?: string;
+};
+
+export type PushTestResult = {
+  sent: number;
+  failed: number;
+  removed: number;
+};

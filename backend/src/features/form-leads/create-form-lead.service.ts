@@ -6,6 +6,7 @@ import {
 import type { AppContext } from "../../context.js";
 import { crmRequest } from "../../conversation/crm-sync.js";
 import { messagePreview } from "../../conversation/inbound.js";
+import { leadLabelOf } from "../../conversation/push-notify.js";
 import { withThreadLease } from "../../conversation/thread-lease.js";
 import { whatsappRecipientFor } from "../../integrations/whatsapp/channel.js";
 import { safeEqual } from "../../lib/crypto.js";
@@ -64,10 +65,11 @@ async function upsertFormThread(
     crmContactId: string | null;
   },
 ) {
-  const upsert = () =>
-    ctx.db.thread.upsert({
-      where: { companyId_phone: { companyId, phone: lead.phone } },
-      create: {
+  let isNew = false;
+  let thread;
+  try {
+    thread = await ctx.db.thread.create({
+      data: {
         companyId,
         phone: lead.phone,
         waId: e164ToWaId(lead.phone),
@@ -76,17 +78,17 @@ async function upsertFormThread(
         email: lead.email,
         crmContactId: lead.crmContactId,
       },
-      update: {
+    });
+    isNew = true;
+  } catch (error) {
+    if (!isUniqueViolation(error)) throw error;
+    thread = await ctx.db.thread.update({
+      where: { companyId_phone: { companyId, phone: lead.phone } },
+      data: {
         ...(lead.email ? { email: lead.email } : {}),
         ...(lead.crmContactId ? { crmContactId: lead.crmContactId } : {}),
       },
     });
-  let thread;
-  try {
-    thread = await upsert();
-  } catch (error) {
-    if (!isUniqueViolation(error)) throw error;
-    thread = await upsert();
   }
   // The company had only written from the WhatsApp Business App: the form is how this lead arrived.
   if (thread.source === "whatsapp" && thread.lastInboundAt === null) {
@@ -95,7 +97,7 @@ async function upsertFormThread(
       data: { source: "form" },
     });
   }
-  return thread;
+  return { thread, isNew };
 }
 
 /** A lead filled a form: send the approved welcome template once, then the normal flow takes over. */
@@ -119,7 +121,7 @@ export async function createFormLead(
   if (!phone)
     throw badRequest("A valid phone number is required", "invalid_phone");
 
-  const thread = await upsertFormThread(ctx, company.id, {
+  const { thread, isNew } = await upsertFormThread(ctx, company.id, {
     ...parsed.data,
     phone,
   });
@@ -134,6 +136,16 @@ export async function createFormLead(
     return await sendWelcome(ctx, company, thread);
   } finally {
     if (crm.count > 0) ctx.crm.schedule(thread.id);
+    if (isNew) {
+      ctx.push.enqueue({
+        kind: "new_lead",
+        companyId: company.id,
+        threadId: thread.id,
+        leadLabel: leadLabelOf(thread),
+        preview: "",
+        source: "form",
+      });
+    }
   }
 }
 

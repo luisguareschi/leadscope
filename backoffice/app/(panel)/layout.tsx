@@ -5,6 +5,7 @@ import { useEffect } from "react";
 import { AppSidebar } from "@/components/app-sidebar";
 import { AssistantTestProvider } from "@/components/assistant-test/assistant-test-provider";
 import { MobileTabBar } from "@/components/mobile-tab-bar";
+import { PushLifecycleSync } from "@/components/push/push-lifecycle-sync";
 import { SiteHeader } from "@/components/site-header";
 import { Button } from "@/components/ui/button";
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
@@ -14,7 +15,12 @@ import { ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { isThreadDetailPath } from "@/lib/nav-items";
 import { useMe } from "@/lib/queries";
-import { clearActiveCompany, companySelectionFor } from "@/lib/support";
+import {
+  clearActiveCompany,
+  companySelectionFor,
+  rememberLastOperatorCompany,
+  requestedCompanyFromLocation,
+} from "@/lib/support";
 
 /** The tab's stored company is no longer open to this login: archived, removed, or deleted. */
 const STALE_COMPANY_CODES = new Set([
@@ -80,6 +86,17 @@ export default function PanelLayout({
     );
   }, [staleCompany, email, pathname]);
 
+  useEffect(() => {
+    if (!me.isSuccess || !requestedCompanyFromLocation()) return;
+    if (email && me.data.company && !me.data.supportAccess) {
+      rememberLastOperatorCompany(me.data.company.id, email);
+    }
+    const url = new URL(window.location.href);
+    url.searchParams.delete("company");
+    const next = `${url.pathname}${url.search}${url.hash}`;
+    window.history.replaceState(null, "", next);
+  }, [me.isSuccess, me.data?.company, me.data?.supportAccess, email, pathname]);
+
   if (status !== "signed_in" || me.isPending || staleCompany) {
     return (
       <div className="flex min-h-svh items-center justify-center">
@@ -127,6 +144,7 @@ export default function PanelLayout({
       }
     >
       <AppSidebar variant="inset" />
+      <PushLifecycleSync />
       <AssistantTestProvider>
         {/* Below md the shell is exactly one screen: header, the page's own scroll, tab bar. */}
         <SidebarInset className="max-md:min-h-0 max-md:overflow-hidden">
