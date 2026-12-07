@@ -114,7 +114,7 @@ describe("an operator writes to the lead from the thread view", () => {
       body: "Hola Ana, soy *Ana* de _Altamira_.",
       status: "sent",
       error: null,
-      sentBy: { email: "ana@altamira.uy", support: false },
+      sentBy: { kind: "panel", email: "ana@altamira.uy", support: false },
     });
     expect(response.body.thread).toMatchObject({
       paused: true,
@@ -134,6 +134,7 @@ describe("an operator writes to the lead from the thread view", () => {
       .set(asAna)
       .expect(200);
     expect(detail.body.messages.at(-1).sentBy).toEqual({
+      kind: "panel",
       email: "ana@altamira.uy",
       support: false,
     });
@@ -277,6 +278,7 @@ describe("company scoping and who may send", () => {
       .send({ body: "Hola, soporte." })
       .expect(201);
     expect(response.body.message.sentBy).toEqual({
+      kind: "panel",
       email: "admin@example.com",
       support: true,
     });
@@ -442,7 +444,7 @@ describe("the HubSpot transcript", () => {
     expect(text).toContain("ID de WhatsApp (BSUID): CO.1602439504987482");
   });
 
-  it("labels an operator's message with their name, and an admin's with their email", () => {
+  it("labels an operator's message with their name, an admin's with their email, and the Business App's as an advisor's", () => {
     const at = new Date("2026-10-22T15:00:00Z");
     const text = buildCrmSummary({
       thread: {
@@ -476,6 +478,13 @@ describe("the HubSpot transcript", () => {
           sentByEmail: "admin@example.com",
           sentBySupport: true,
         },
+        {
+          direction: "outbound",
+          type: "text",
+          body: "Te escribo desde el celular.",
+          sentAt: at,
+          sentFromWhatsappApp: true,
+        },
       ],
       config: parseCompanyConfig(baseConfig),
       now: at,
@@ -484,6 +493,9 @@ describe("the HubSpot transcript", () => {
     expect(text).toContain("Asistente: ¡Hola!");
     expect(text).toContain("Asesor ana: Te llamo mañana.");
     expect(text).toContain("Asesor admin@example.com: Soporte.");
+    expect(text).toContain(
+      "Asesor (WhatsApp Business): Te escribo desde el celular.",
+    );
   });
 
   it("labels an outbound message imported from Kapso history as the company's", () => {

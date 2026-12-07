@@ -123,8 +123,11 @@ export type ChatMessage = {
   /** Why WhatsApp refused it when it was sent. */
   error: string | null;
   sentAt: string;
-  /** Who wrote it in the panel; null for the assistant, templates, and the lead. */
-  sentBy: { email: string; support: boolean } | null;
+  /** Which person wrote it, and where; null for the assistant, templates, and the lead. */
+  sentBy:
+    | { kind: "panel"; email: string; support: boolean }
+    | { kind: "whatsapp_app" }
+    | null;
   /** Imported from Kapso history; an outbound one was written outside the panel. */
   imported?: boolean;
 };

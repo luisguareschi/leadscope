@@ -3,6 +3,7 @@ import type { AppContext } from "../../context.js";
 import {
   applyStatusUpdate,
   recordInboundMessage,
+  recordOutboundEcho,
 } from "../../conversation/inbound.js";
 import { isValidKapsoSignature } from "../../integrations/whatsapp/kapso/kapso-signature.js";
 import { parseKapsoWebhook } from "../../integrations/whatsapp/kapso/kapso-webhook.js";
@@ -64,14 +65,23 @@ export async function receiveKapsoWebhook(
     return { threadIds: [] };
   }
 
-  const { messages, statuses, withoutSender } = parseKapsoWebhook(
-    input.event,
-    payload,
-  );
+  const {
+    messages,
+    outboundEchoes,
+    statuses,
+    withoutSender,
+    withoutRecipient,
+  } = parseKapsoWebhook(input.event, payload);
   if (withoutSender > 0) {
     ctx.logger.warn(
       { companyId: company.id, count: withoutSender },
       "kapso inbound message with no phone number or BSUID; not stored",
+    );
+  }
+  if (withoutRecipient > 0) {
+    ctx.logger.warn(
+      { companyId: company.id, count: withoutRecipient },
+      "kapso WhatsApp Business App message with no recipient phone number or BSUID; not stored",
     );
   }
   const ownNumber = (phoneNumberId: string) => {
@@ -94,6 +104,13 @@ export async function receiveKapsoWebhook(
     if (result.status === "recorded" && result.needsReply)
       threadIds.add(result.threadId);
   }
+  // A person answered from the Business App: the assistant leaves those threads alone.
+  for (const echo of outboundEchoes) {
+    if (!ownNumber(echo.phoneNumberId)) continue;
+    const result = await recordOutboundEcho(ctx, echo);
+    if (result.status === "recorded") threadIds.delete(result.threadId);
+  }
+  // After the echoes, so receipts in the same batch find them.
   for (const status of statuses) {
     if (!ownNumber(status.phoneNumberId)) continue;
     await applyStatusUpdate(ctx, company.id, status);

@@ -59,8 +59,10 @@ describe("parseKapsoWebhook", () => {
           sentAt: new Date(1730092800 * 1000),
         },
       ],
+      outboundEchoes: [],
       statuses: [],
       withoutSender: 0,
+      withoutRecipient: 0,
     });
   });
 
@@ -130,13 +132,10 @@ describe("parseKapsoWebhook", () => {
     ]);
   });
 
-  it("skips history sync, outbound echoes, passive messages, and senders with no phone or BSUID", () => {
+  it("skips history sync, passive messages, and senders with no phone or BSUID", () => {
     const skipped = [
       receivedEvent({
         kapso: { direction: "inbound", origin: "history_sync" },
-      }),
-      receivedEvent({
-        kapso: { direction: "outbound", origin: "business_app" },
       }),
       receivedEvent({ kapso: { direction: "inbound", passive: true } }),
     ];
@@ -184,8 +183,10 @@ describe("parseKapsoWebhook", () => {
           sentAt: new Date(1795772351 * 1000),
         },
       ],
+      outboundEchoes: [],
       statuses: [],
       withoutSender: 0,
+      withoutRecipient: 0,
     });
 
     const metaBsuid = receivedEvent({
@@ -254,19 +255,20 @@ describe("parseKapsoWebhook", () => {
     expect(
       parseKapsoWebhook("whatsapp.message.failed", outbound).statuses,
     ).toMatchObject([{ status: "failed" }]);
+    const nothing = {
+      messages: [],
+      outboundEchoes: [],
+      statuses: [],
+      withoutSender: 0,
+      withoutRecipient: 0,
+    };
     expect(
       parseKapsoWebhook("whatsapp.conversation.created", outbound),
-    ).toEqual({ messages: [], statuses: [], withoutSender: 0 });
-    expect(parseKapsoWebhook(RECEIVED, "nonsense")).toEqual({
-      messages: [],
-      statuses: [],
-      withoutSender: 0,
-    });
-    expect(parseKapsoWebhook(RECEIVED, { message: { nope: 1 } })).toEqual({
-      messages: [],
-      statuses: [],
-      withoutSender: 0,
-    });
+    ).toEqual(nothing);
+    expect(parseKapsoWebhook(RECEIVED, "nonsense")).toEqual(nothing);
+    expect(parseKapsoWebhook(RECEIVED, { message: { nope: 1 } })).toEqual(
+      nothing,
+    );
   });
 
   it("reads Kapso audio transcripts and inbound image media metadata", () => {
@@ -322,6 +324,213 @@ describe("parseKapsoWebhook", () => {
       mediaMimeType: "image/jpeg",
       mediaFileName: "plano.jpg",
     });
+  });
+});
+
+describe("parseKapsoWebhook: WhatsApp Business App echoes", () => {
+  const SENT = "whatsapp.message.sent";
+  const BUSINESS_NUMBER = "59829001234";
+
+  /** What Kapso sends when someone writes to a lead from the Business App on the same number. */
+  const appEvent = (
+    message: Record<string, unknown> = {},
+    conversation: Record<string, unknown> = {},
+  ) => ({
+    message: {
+      id: "wamid.app.1",
+      timestamp: "1730092900",
+      type: "text",
+      from: BUSINESS_NUMBER,
+      to: "16315551181",
+      text: { body: " Hola, soy Vicky " },
+      kapso: {
+        direction: "outbound",
+        status: "sent",
+        origin: "business_app",
+        has_media: false,
+        content: "Hola, soy Vicky",
+      },
+      ...message,
+    },
+    conversation: {
+      id: "conv_123",
+      contact_name: "John Doe",
+      phone_number: "16315551181",
+      phone_number_id: "123456789012345",
+      ...conversation,
+    },
+    phone_number_id: "123456789012345",
+  });
+
+  it("reads a message.sent from the Business App as the company's message to the lead, not a receipt", () => {
+    expect(parseKapsoWebhook(SENT, appEvent())).toEqual({
+      messages: [],
+      outboundEchoes: [
+        {
+          phoneNumberId: "123456789012345",
+          waMessageId: "wamid.app.1",
+          to: "16315551181",
+          profileName: "John Doe",
+          type: "text",
+          body: "Hola, soy Vicky",
+          sentAt: new Date(1730092900 * 1000),
+        },
+      ],
+      statuses: [],
+      withoutSender: 0,
+      withoutRecipient: 0,
+    });
+  });
+
+  it("reads the same echo when Kapso delivers it as an outbound message.received", () => {
+    expect(parseKapsoWebhook(RECEIVED, appEvent())).toMatchObject({
+      messages: [],
+      outboundEchoes: [{ waMessageId: "wamid.app.1", to: "16315551181" }],
+      statuses: [],
+    });
+  });
+
+  it("finds the lead from the recipient fields, never from `from` (the business number)", () => {
+    const onlyConversationPhone = appEvent({ to: undefined });
+    expect(
+      parseKapsoWebhook(SENT, onlyConversationPhone).outboundEchoes[0]?.to,
+    ).toBe("16315551181");
+
+    const onlyStatusRecipient = appEvent(
+      {
+        to: undefined,
+        kapso: {
+          direction: "outbound",
+          origin: "business_app",
+          statuses: [{ recipient_id: "+1 631 555 1181" }],
+        },
+      },
+      { phone_number: undefined },
+    );
+    expect(
+      parseKapsoWebhook(SENT, onlyStatusRecipient).outboundEchoes[0]?.to,
+    ).toBe("16315551181");
+
+    const bsuidOnly = appEvent(
+      { to: undefined, to_user_id: "CO.1602439504987482" },
+      { phone_number: undefined, username: "@n.c__17" },
+    );
+    expect(parseKapsoWebhook(SENT, bsuidOnly).outboundEchoes).toMatchObject([
+      { to: null, bsuid: "CO.1602439504987482", username: "n.c__17" },
+    ]);
+
+    const conversationBsuid = appEvent(
+      { to: undefined },
+      {
+        phone_number: undefined,
+        business_scoped_user_id: "US.13491208655302741918",
+      },
+    );
+    expect(
+      parseKapsoWebhook(SENT, conversationBsuid).outboundEchoes[0],
+    ).toMatchObject({ to: null, bsuid: "US.13491208655302741918" });
+
+    const noRecipient = appEvent(
+      { to: undefined },
+      { phone_number: undefined },
+    );
+    expect(parseKapsoWebhook(SENT, noRecipient)).toMatchObject({
+      outboundEchoes: [],
+      statuses: [],
+      withoutRecipient: 1,
+    });
+  });
+
+  it("falls back to Kapso's content for text and keeps media metadata", () => {
+    const contentOnly = appEvent({ text: undefined });
+    expect(parseKapsoWebhook(SENT, contentOnly).outboundEchoes[0]?.body).toBe(
+      "Hola, soy Vicky",
+    );
+
+    const image = appEvent({
+      type: "image",
+      text: undefined,
+      image: { id: "img-9", mime_type: "image/jpeg", caption: "El plano" },
+      kapso: {
+        direction: "outbound",
+        origin: "business_app",
+        media_url: "https://cdn.kapso.ai/img-9.jpg",
+      },
+    });
+    expect(parseKapsoWebhook(SENT, image).outboundEchoes[0]).toMatchObject({
+      type: "image",
+      body: "El plano",
+      mediaId: "img-9",
+      mediaUrl: "https://cdn.kapso.ai/img-9.jpg",
+      mediaMimeType: "image/jpeg",
+    });
+
+    const document = appEvent({
+      type: "document",
+      text: undefined,
+      document: {
+        id: "doc-9",
+        mime_type: "application/pdf",
+        filename: "Precios.pdf",
+      },
+      kapso: { direction: "outbound", origin: "business_app" },
+    });
+    expect(parseKapsoWebhook(SENT, document).outboundEchoes[0]).toMatchObject({
+      type: "document",
+      body: "",
+      mediaId: "doc-9",
+      mediaMimeType: "application/pdf",
+      mediaFileName: "Precios.pdf",
+    });
+  });
+
+  it("keeps every other message.sent a receipt, and ignores other apps' outbound messages", () => {
+    for (const origin of ["cloud_api", undefined]) {
+      expect(
+        parseKapsoWebhook(
+          SENT,
+          appEvent({ kapso: { direction: "outbound", origin } }),
+        ),
+      ).toMatchObject({
+        outboundEchoes: [],
+        statuses: [
+          {
+            phoneNumberId: "123456789012345",
+            waMessageId: "wamid.app.1",
+            status: "sent",
+          },
+        ],
+      });
+    }
+    // Delivery receipts for Business App messages stay receipts.
+    expect(
+      parseKapsoWebhook("whatsapp.message.read", appEvent()),
+    ).toMatchObject({ outboundEchoes: [], statuses: [{ status: "read" }] });
+
+    for (const origin of ["cloud_api", "other_app", "history_sync"]) {
+      expect(
+        parseKapsoWebhook(
+          RECEIVED,
+          appEvent({ kapso: { direction: "outbound", origin } }),
+        ),
+      ).toMatchObject({ messages: [], outboundEchoes: [], statuses: [] });
+    }
+  });
+
+  it("skips passive echoes and types that are not conversation messages", () => {
+    const skipped = [
+      appEvent({
+        kapso: { direction: "outbound", origin: "business_app", passive: true },
+      }),
+      appEvent({ type: "reaction", reaction: { emoji: "👍" } }),
+      appEvent({ type: "system", text: undefined }),
+    ];
+    for (const event of skipped)
+      expect(parseKapsoWebhook(SENT, event)).toMatchObject({
+        outboundEchoes: [],
+        statuses: [],
+        withoutRecipient: 0,
+      });
   });
 });
 

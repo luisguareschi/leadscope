@@ -318,7 +318,12 @@ export async function computeCompanyMetrics(
     testUsageRows,
   ] = await Promise.all([
     ctx.db.thread.findMany({
-      where: createdInRange,
+      where: {
+        ...createdInRange,
+        // A WhatsApp thread the company opened from the Business App is not a lead until the
+        // person writes back.
+        NOT: { source: "whatsapp", lastInboundAt: null },
+      },
       select: {
         id: true,
         createdAt: true,
@@ -381,6 +386,8 @@ export async function computeCompanyMetrics(
           sentInRange,
           { direction: "outbound", imported: false },
           { NOT: { type: "template" } },
+          // Written in the Business App, so not a Cloud API message Meta bills.
+          { sentFromWhatsappApp: false },
           notFailed,
         ],
       },
@@ -396,6 +403,7 @@ export async function computeCompanyMetrics(
                 direction: "outbound",
                 imported: false,
                 NOT: { type: "template" },
+                sentFromWhatsappApp: false,
               },
               notFailed,
             ],
@@ -476,7 +484,7 @@ export async function computeCompanyMetrics(
             companyId: company.id,
             threadId: { in: cohortThreadIds },
             direction: "outbound",
-            sentByEmail: { not: null },
+            OR: [{ sentByEmail: { not: null } }, { sentFromWhatsappApp: true }],
           },
         })
       : Promise.resolve([]),

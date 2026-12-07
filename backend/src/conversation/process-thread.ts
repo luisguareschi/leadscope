@@ -252,6 +252,7 @@ async function askModel(
               body: true,
               sentByEmail: true,
               imported: true,
+              sentFromWhatsappApp: true,
               mediaFileName: true,
             },
           })
@@ -264,6 +265,7 @@ async function askModel(
       body: msg.body,
       sentByEmail: msg.sentByEmail,
       imported: msg.imported,
+      sentFromWhatsappApp: msg.sentFromWhatsappApp,
       mediaFileName: msg.mediaFileName,
       image: null,
     }));

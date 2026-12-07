@@ -169,6 +169,7 @@ function messageRows(
     status: message.status,
     error: null,
     imported: true,
+    sentFromWhatsappApp: message.fromWhatsappApp,
     // Already answered, or never the bot's to answer: the engine must not pick these up.
     handledAt: message.direction === "inbound" ? message.sentAt : null,
     sentByEmail: null,

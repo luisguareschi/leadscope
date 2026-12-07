@@ -14,6 +14,8 @@ export type HistoryMessage = {
   sentByEmail?: string | null;
   /** Imported from Kapso history: an outbound one was written by a person outside the panel. */
   imported?: boolean;
+  /** A person wrote it from the company's WhatsApp Business App. */
+  sentFromWhatsappApp?: boolean;
   /** Original filename for document/image messages. */
   mediaFileName?: string | null;
   /** Attached image bytes to pass directly to Claude Vision on this turn. */
@@ -27,8 +29,9 @@ export type ChatTurn = {
 };
 
 /**
- * Starts every message an advisor wrote from the panel. The platform rules name it, so the model
- * treats those lines as the company's word and never writes the label itself.
+ * Starts every message an advisor wrote, from the panel or the WhatsApp Business App. The platform
+ * rules name it, so the model treats those lines as the company's word and never writes the label
+ * itself.
  */
 export const ADVISOR_LABEL = "[Sent by a human advisor, not by you]";
 
@@ -42,17 +45,33 @@ const NON_TEXT_LABELS: Record<string, string> = {
   contacts: "a contact card",
 };
 
+/**
+ * What the company sent. A file keeps its name. Media with no file name (a voice note, photo, or
+ * video an advisor sent from the WhatsApp Business App) gets a note, so it is never blank.
+ */
+function outboundText(message: HistoryMessage, body: string): string {
+  const withNote = (note: string) => (body ? `${note} ${body}` : note);
+  if (
+    (message.type === "document" || message.type === "image") &&
+    message.mediaFileName
+  ) {
+    return withNote(`[Sent file: ${message.mediaFileName}]`);
+  }
+  if (message.type === "text" || message.type === "template") return body;
+  if (message.type === "audio" && body) {
+    return `[Sent a voice note. Transcript: "${body}"]`;
+  }
+  return withNote(`[Sent ${NON_TEXT_LABELS[message.type] ?? "a message"}]`);
+}
+
 function contentOf(message: HistoryMessage): string | null {
   const body = message.body.trim();
   if (message.direction === "outbound") {
-    const fileNote =
-      (message.type === "document" || message.type === "image") &&
-      message.mediaFileName
-        ? `[Sent file: ${message.mediaFileName}]`
-        : null;
-    const text = [fileNote, body].filter(Boolean).join(" ").trim();
+    const text = outboundText(message, body);
     if (!text) return null;
-    return message.sentByEmail || message.imported
+    return message.sentByEmail ||
+      message.sentFromWhatsappApp ||
+      message.imported
       ? `${ADVISOR_LABEL} ${text}`
       : text;
   }
@@ -76,8 +95,8 @@ function contentOf(message: HistoryMessage): string | null {
  * advisor's messages carry `ADVISOR_LABEL`.
  *
  * When the first turn left is the company's side, a note opens the list: a form lead got the
- * welcome before writing, so it says so; a WhatsApp lead always writes first, so earlier messages
- * are missing (cut by `limit`, or a blank lead message that has no turn).
+ * welcome before writing, so it says so; otherwise earlier messages are missing (cut by `limit`, a
+ * blank lead message that has no turn, or history from the WhatsApp Business App before LeadScope).
  */
 export function buildChatTurns(
   messages: HistoryMessage[],
