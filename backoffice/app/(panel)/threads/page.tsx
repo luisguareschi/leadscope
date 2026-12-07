@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { cn } from "cn";
 import { Notice, Panel } from "@/components/panel";
+import { PushOptInBanner } from "@/components/push/push-opt-in-banner";
 import { ThreadsSearch } from "@/components/threads/threads-search";
 import { ThreadsTable } from "@/components/threads/threads-table";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -128,6 +129,8 @@ function ThreadsView() {
   return (
     <div className="@container/content flex flex-col gap-4 px-4 lg:px-6">
       <ThreadsSearch search={search} onSearch={(q) => setParams({ q })} />
+
+      <PushOptInBanner />
 
       {waiting > 0 && bot !== "needs_human" ? (
         <Notice

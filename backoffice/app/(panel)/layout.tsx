@@ -14,7 +14,11 @@ import { ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { isThreadDetailPath } from "@/lib/nav-items";
 import { useMe } from "@/lib/queries";
-import { clearActiveCompany, companySelectionFor } from "@/lib/support";
+import {
+  clearActiveCompany,
+  companySelectionFor,
+  requestedCompanyFromLocation,
+} from "@/lib/support";
 
 /** The tab's stored company is no longer open to this login: archived, removed, or deleted. */
 const STALE_COMPANY_CODES = new Set([
@@ -79,6 +83,14 @@ export default function PanelLayout({
         : "/threads",
     );
   }, [staleCompany, email, pathname]);
+
+  useEffect(() => {
+    if (!me.isSuccess || !requestedCompanyFromLocation()) return;
+    const url = new URL(window.location.href);
+    url.searchParams.delete("company");
+    const next = `${url.pathname}${url.search}${url.hash}`;
+    window.history.replaceState(null, "", next);
+  }, [me.isSuccess, pathname]);
 
   if (status !== "signed_in" || me.isPending || staleCompany) {
     return (

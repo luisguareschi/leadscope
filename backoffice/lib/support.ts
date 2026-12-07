@@ -86,14 +86,27 @@ function readLast(): LastCompany | null {
     : null;
 }
 
+const COMPANY_PARAM_RE = /^[a-zA-Z0-9_-]{1,64}$/;
+
+/** Company requested via a deep link (e.g. a push notification URL `/threads/<id>?company=<id>`). */
+export function requestedCompanyFromLocation(): string | null {
+  if (typeof window === "undefined") return null;
+  const raw = new URLSearchParams(window.location.search)
+    .get("company")
+    ?.trim();
+  return raw && COMPANY_PARAM_RE.test(raw) ? raw : null;
+}
+
 /**
- * Pure read of this tab's company for that login: its own pick, else the login's last pick, else
- * null. Another login never inherits it. Safe to call during render.
+ * Pure read of this tab's company for that login: deep-link query param, else its own pick, else
+ * the login's last pick, else null. Another login never inherits it. Safe to call during render.
  */
 export function companySelectionFor(
   email: string | null,
 ): Pick<Selection, "companyId" | "kind"> | null {
   if (!email) return null;
+  const fromUrl = requestedCompanyFromLocation();
+  if (fromUrl) return { companyId: fromUrl, kind: "operator" };
   const owner = email.toLowerCase();
   const selection = readSelection();
   if (selection?.email === owner)
@@ -104,12 +117,29 @@ export function companySelectionFor(
 }
 
 /**
- * Reads the active company for an API request and pins any seeded `localStorage` pick (or legacy
- * support key) into this tab's `sessionStorage`, so another tab cannot move this one mid-session.
+ * Reads the active company for an API request and pins any deep-link or seeded `localStorage` pick
+ * (or legacy support key) into this tab's `sessionStorage`, so another tab cannot move this one
+ * mid-session.
  */
 export function activeCompanyIdFor(email: string | null): string | null {
   if (!email) return null;
   const owner = email.toLowerCase();
+  const fromUrl = requestedCompanyFromLocation();
+  if (fromUrl) {
+    const current = readSelection();
+    if (current?.email !== owner || current.companyId !== fromUrl) {
+      write("sessionStorage", SELECTION_KEY, {
+        companyId: fromUrl,
+        email: owner,
+        kind: "operator",
+      } satisfies Selection);
+      write("localStorage", LAST_KEY, {
+        companyId: fromUrl,
+        email: owner,
+      } satisfies LastCompany);
+    }
+    return fromUrl;
+  }
   const selection = readSelection(true);
   if (selection?.email === owner) return selection.companyId;
   const last = readLast();

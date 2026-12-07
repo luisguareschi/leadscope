@@ -10,6 +10,8 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { apiFetch } from "./api";
+import { unsubscribeBrowserPush } from "./push";
 import { clearActiveCompany } from "./support";
 
 const DEV_TOKEN_KEY = "leadscope.devToken";
@@ -131,13 +133,32 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const signOut = useCallback(async () => {
+    try {
+      const token = await getToken();
+      const endpoint = await unsubscribeBrowserPush();
+      if (token && endpoint) {
+        const controller = new AbortController();
+        const timer = window.setTimeout(() => controller.abort(), 2_000);
+        try {
+          await apiFetch("/internal/push/subscriptions", token, {
+            method: "DELETE",
+            body: JSON.stringify({ endpoint }),
+            signal: controller.signal,
+          });
+        } finally {
+          window.clearTimeout(timer);
+        }
+      }
+    } catch {
+      // Never block sign-out if the network or service worker is unavailable.
+    }
     clearActiveCompany({ includeLast: true });
     if (AUTH_MODE === "dev") {
       writeDevToken(null);
       return;
     }
     await supabaseClient().auth.signOut();
-  }, []);
+  }, [getToken]);
 
   const requestPasswordReset = useCallback(async (address: string) => {
     const { error } = await supabaseClient().auth.resetPasswordForEmail(
