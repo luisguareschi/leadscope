@@ -13,6 +13,7 @@ export const messageSelect = {
   sentAt: true,
   sentByEmail: true,
   sentBySupport: true,
+  imported: true,
 } satisfies Prisma.MessageSelect;
 
 type MessageRow = Prisma.MessageGetPayload<{ select: typeof messageSelect }>;

@@ -251,6 +251,7 @@ async function askModel(
               type: true,
               body: true,
               sentByEmail: true,
+              imported: true,
               mediaFileName: true,
             },
           })
@@ -262,6 +263,7 @@ async function askModel(
       type: msg.type,
       body: msg.body,
       sentByEmail: msg.sentByEmail,
+      imported: msg.imported,
       mediaFileName: msg.mediaFileName,
       image: null,
     }));

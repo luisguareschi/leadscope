@@ -100,6 +100,7 @@ export async function syncThreadToCrm(
         sentAt: true,
         sentByEmail: true,
         sentBySupport: true,
+        imported: true,
         mediaFileName: true,
       },
     });

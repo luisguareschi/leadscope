@@ -269,6 +269,7 @@ export async function computeCompanyMetrics(
   };
   const dayAgo = new Date(now.getTime() - 24 * 60 * 60 * 1000);
   // Status is null until Meta reports one; `NOT { status: "failed" }` would drop those rows in SQL.
+  // Messages imported from Kapso history were sent before LeadScope: never counted as spend.
   const notFailed = {
     OR: [{ status: null }, { status: { not: "failed" } }],
   } satisfies Prisma.MessageWhereInput;
@@ -367,17 +368,18 @@ export async function computeCompanyMetrics(
     ctx.db.thread.count({
       where: { companyId: company.id, paused: true, needsHuman: false },
     }),
-    countMessages({ direction: "outbound", status: "failed" }),
+    countMessages({ direction: "outbound", status: "failed", imported: false }),
     countMessages({
       direction: "outbound",
       type: "template",
+      imported: false,
       ...notFailed,
     }),
     ctx.db.message.findMany({
       where: {
         AND: [
           sentInRange,
-          { direction: "outbound" },
+          { direction: "outbound", imported: false },
           { NOT: { type: "template" } },
           notFailed,
         ],
@@ -392,6 +394,7 @@ export async function computeCompanyMetrics(
                 companyId: company.id,
                 sentAt: { gte: firstMonthStart, lt: range.start },
                 direction: "outbound",
+                imported: false,
                 NOT: { type: "template" },
               },
               notFailed,
@@ -405,6 +408,7 @@ export async function computeCompanyMetrics(
           {
             companyId: company.id,
             sentAt: { gte: currentMonthStart, lt: nextMonthStart },
+            imported: false,
           },
           notFailed,
         ],

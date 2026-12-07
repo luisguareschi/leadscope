@@ -485,4 +485,44 @@ describe("the HubSpot transcript", () => {
     expect(text).toContain("Asesor ana: Te llamo mañana.");
     expect(text).toContain("Asesor admin@example.com: Soporte.");
   });
+
+  it("labels an outbound message imported from Kapso history as the company's", () => {
+    const at = new Date("2026-10-22T15:00:00Z");
+    const text = buildCrmSummary({
+      thread: {
+        phone: "+59899111222",
+        name: "Ana Lead",
+        email: null,
+        state: "answer",
+        stage: "contacted",
+        collected: {},
+        summary: null,
+        callTime: null,
+        needsHuman: false,
+        needsHumanReason: null,
+      },
+      messages: [
+        {
+          direction: "inbound",
+          type: "text",
+          body: "Hola",
+          sentAt: at,
+          imported: true,
+        },
+        {
+          direction: "outbound",
+          type: "text",
+          body: "Te paso los precios.",
+          sentAt: at,
+          imported: true,
+        },
+        { direction: "outbound", type: "text", body: "¡Hola!", sentAt: at },
+      ],
+      config: parseCompanyConfig(baseConfig),
+      now: at,
+    });
+    expect(text).toContain("Lead: Hola");
+    expect(text).toContain("Empresa (historial): Te paso los precios.");
+    expect(text).toContain("Asistente: ¡Hola!");
+  });
 });
