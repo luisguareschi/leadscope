@@ -335,7 +335,12 @@ export type CompanyConfig = {
   businessHours: string;
   collect: CollectItem[];
   forbiddenTopics: { describe: string[] };
-  messages: { fallback: string; needsHuman: string; nonText: string };
+  messages: {
+    fallback: string;
+    needsHuman: string;
+    nonText: string;
+    unavailable: string;
+  };
   maxReplyChars: number;
   llm: {
     model: string;

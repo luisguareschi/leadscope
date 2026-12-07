@@ -10,6 +10,7 @@ import type {
   OutboundEcho,
   StatusUpdate,
 } from "../integrations/whatsapp/messages.js";
+import { reportError } from "../lib/monitoring.js";
 import { e164ToWaId, waIdToE164 } from "../lib/phone.js";
 import { isUniqueViolation } from "../lib/prisma.js";
 import { crmRequest } from "./crm-sync.js";
@@ -23,6 +24,8 @@ const PREVIEW_LABELS: Record<string, string> = {
   location: "Ubicación",
   contacts: "Contacto",
   template: "Plantilla",
+  unavailable: "Mensaje no disponible",
+  unsupported: "Mensaje no compatible",
 };
 
 export function messagePreview(type: string, body: string): string {
@@ -87,9 +90,16 @@ async function storeInboundImage(
   mediaFileName: string;
 } | null> {
   if (message.type !== "image") return null;
+  if (!message.mediaUrl && !message.mediaId) return null;
   try {
     const downloaded = await downloadMessageMedia(ctx, company, message);
-    if (!downloaded) return null;
+    if (!downloaded) {
+      ctx.logger.warn(
+        { companyId: company.id, waMessageId: message.waMessageId },
+        "inbound image could not be downloaded or validated; continuing without vision",
+      );
+      return null;
+    }
     const mimeType =
       normalizeVisionMimeType(downloaded.mimeType) ??
       normalizeVisionMimeType(message.mediaMimeType);
@@ -104,6 +114,11 @@ async function storeInboundImage(
       { err: error, companyId: company.id, waMessageId: message.waMessageId },
       "failed to download or store inbound image; continuing without vision",
     );
+    reportError(error, {
+      job: "inbound_image_download",
+      companyId: company.id,
+      waMessageId: message.waMessageId,
+    });
     return null;
   }
 }

@@ -41,7 +41,26 @@ const TYPE_META: Record<string, { label: string; icon: React.ReactNode }> = {
   location: { label: "Ubicación", icon: <MapPinIcon /> },
   contacts: { label: "Contacto", icon: <ContactIcon /> },
   template: { label: "Plantilla de bienvenida", icon: <LayoutTemplateIcon /> },
+  unavailable: { label: "Mensaje no disponible", icon: <CircleAlertIcon /> },
+  unsupported: { label: "Mensaje no compatible", icon: <CircleAlertIcon /> },
 };
+
+function emptyPlaceholder(
+  message: ChatMessage,
+  hasMeta: boolean,
+): string | null {
+  if (message.body || message.media) return null;
+  if (message.type === "unavailable") {
+    return "WhatsApp no pudo entregar el contenido.";
+  }
+  if (message.type === "unsupported") {
+    return "Formato no compatible con la API de WhatsApp.";
+  }
+  if (message.type === "image") {
+    return message.imported ? null : "No se pudo cargar la imagen.";
+  }
+  return hasMeta ? null : "(sin texto)";
+}
 
 function MessageMedia({
   threadId,
@@ -211,6 +230,7 @@ function Bubble({
       : message.type === "audio" && message.body
         ? { label: "Nota de voz (transcripción)", icon: <MicIcon /> }
         : TYPE_META[message.type];
+  const placeholder = emptyPlaceholder(message, Boolean(meta));
   return (
     <div
       className={cn(
@@ -254,14 +274,14 @@ function Bubble({
             {renderWhatsapp(message.body)}
           </p>
         ) : null}
-        {!message.body && !meta && !message.media ? (
+        {placeholder ? (
           <p
             className={cn(
               "italic",
               right ? "opacity-80" : "text-muted-foreground",
             )}
           >
-            (sin texto)
+            {placeholder}
           </p>
         ) : null}
       </div>

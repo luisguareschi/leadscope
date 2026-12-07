@@ -11,6 +11,7 @@ import { HttpError } from "../lib/http-error.js";
 import {
   DEFAULT_FOLLOW_UP,
   DEFAULT_INACTIVITY,
+  DEFAULT_UNAVAILABLE_MESSAGE,
   MAX_COLLECT_ITEMS,
   MAX_UPLOAD_BYTES,
   type CompanyConfig,
@@ -127,6 +128,8 @@ export const editableConfigSchema = z.strictObject({
     fallback: required(1_000),
     needsHuman: required(1_000),
     nonText: required(1_000),
+    /** Optional so versions saved before it still restore. */
+    unavailable: required(1_000).default(DEFAULT_UNAVAILABLE_MESSAGE),
   }),
   maxReplyChars: integer(80, 4_096),
   llm: z.strictObject({

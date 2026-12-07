@@ -83,6 +83,9 @@ function contentOf(message: HistoryMessage): string | null {
     const caption = body ? ` with the caption "${body}"` : "";
     return `[The lead sent an image${caption}.]`;
   }
+  if (message.type === "unavailable") {
+    return "[WhatsApp could not deliver this message to the API (unavailable).]";
+  }
   const label = NON_TEXT_LABELS[message.type] ?? "a message you cannot read";
   const caption = body ? ` with the caption "${body}"` : "";
   return `[The lead sent ${label}${caption}. You cannot see or hear attachments.]`;

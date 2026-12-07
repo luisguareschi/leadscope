@@ -47,6 +47,22 @@ export const kapsoExtensionSchema = z
   })
   .loose();
 
+const META_MESSAGE_UNAVAILABLE_CODE = 131060;
+
+/**
+ * Meta's per-message `errors`. Only `code` is read. Anything malformed parses as no
+ * errors, so a shape we did not expect never drops the whole inbound message.
+ */
+const messageErrorsSchema = z
+  .array(
+    z
+      .object({ code: z.union([z.number(), z.string()]).nullish() })
+      .loose()
+      .nullable(),
+  )
+  .nullish()
+  .catch(null);
+
 /** A message in Meta's Cloud API shape plus Kapso's `kapso` extension. */
 export const kapsoMessageSchema = z
   .object({
@@ -59,6 +75,7 @@ export const kapsoMessageSchema = z
     to: z.string().nullish(),
     to_user_id: z.string().nullish(),
     to_parent_user_id: z.string().nullish(),
+    errors: messageErrorsSchema,
     text: z.object({ body: z.string() }).optional(),
     button: z.object({ text: z.string() }).optional(),
     interactive: z
@@ -111,6 +128,7 @@ export type KapsoMessageContentInput = Pick<
   KapsoMessage,
   "type" | "text" | "button" | "interactive" | "audio" | "image" | "video"
 > & {
+  errors?: KapsoMessage["errors"];
   document?: KapsoMessage["document"];
   kapso?: Pick<
     NonNullable<KapsoMessage["kapso"]>,
@@ -221,6 +239,23 @@ export function kapsoMessageContent(
           null,
         mediaFileName,
       };
+    case "unsupported": {
+      const isUnavailable = Boolean(
+        message.errors?.some(
+          (err) => Number(err?.code) === META_MESSAGE_UNAVAILABLE_CODE,
+        ) ||
+        (message.kapso?.content &&
+          /\bError\s+131060\b/i.test(message.kapso.content)),
+      );
+      return {
+        type: isUnavailable ? "unavailable" : "unsupported",
+        body: "",
+        mediaUrl: null,
+        mediaId: null,
+        mediaMimeType: null,
+        mediaFileName: null,
+      };
+    }
     default:
       return {
         type: message.type,

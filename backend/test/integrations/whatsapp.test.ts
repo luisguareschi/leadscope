@@ -339,6 +339,94 @@ describe("parseKapsoWebhook", () => {
       mediaFileName: "plano.jpg",
     });
   });
+
+  it("classifies Meta error 131060 unsupported messages as unavailable and keeps other unsupported errors as unsupported", () => {
+    const unavailable = receivedEvent({
+      id: "wamid.unavail",
+      type: "unsupported",
+      text: undefined,
+      errors: [
+        {
+          code: 131060,
+          title: "This message is unavailable.",
+          message: "This message is unavailable.",
+        },
+      ],
+    });
+    const unavailableViaKapsoContent = receivedEvent({
+      id: "wamid.unavail-kapso",
+      type: "unsupported",
+      text: undefined,
+      kapso: {
+        direction: "inbound",
+        origin: "cloud_api",
+        content:
+          "[Unsupported message - Error 131060]: This message is unavailable.",
+      },
+    });
+    const unsupported = receivedEvent({
+      id: "wamid.unsupp",
+      type: "unsupported",
+      text: undefined,
+      errors: [
+        {
+          code: 131051,
+          title: "Unsupported message type",
+        },
+      ],
+    });
+
+    expect(parseKapsoWebhook(RECEIVED, unavailable).messages[0]).toMatchObject({
+      waMessageId: "wamid.unavail",
+      type: "unavailable",
+      body: "",
+    });
+    expect(
+      parseKapsoWebhook(RECEIVED, unavailableViaKapsoContent).messages[0],
+    ).toMatchObject({
+      waMessageId: "wamid.unavail-kapso",
+      type: "unavailable",
+      body: "",
+    });
+    expect(parseKapsoWebhook(RECEIVED, unsupported).messages[0]).toMatchObject({
+      waMessageId: "wamid.unsupp",
+      type: "unsupported",
+      body: "",
+    });
+  });
+
+  it("never drops a message because its errors field is null or malformed", () => {
+    const textWithNullErrors = receivedEvent({ errors: null });
+    const unavailableWithNullFields = receivedEvent({
+      id: "wamid.unavail-nulls",
+      type: "unsupported",
+      text: undefined,
+      errors: [{ code: 131060, title: null, message: null }, null],
+    });
+    const unsupportedWithNullCode = receivedEvent({
+      id: "wamid.unsupp-null",
+      type: "unsupported",
+      text: undefined,
+      errors: [{ code: null }],
+    });
+    const textWithGarbageErrors = receivedEvent({ errors: "oops" });
+
+    expect(
+      parseKapsoWebhook(RECEIVED, textWithNullErrors).messages[0],
+    ).toMatchObject({ type: "text" });
+    expect(
+      parseKapsoWebhook(RECEIVED, unavailableWithNullFields).messages[0],
+    ).toMatchObject({
+      waMessageId: "wamid.unavail-nulls",
+      type: "unavailable",
+    });
+    expect(
+      parseKapsoWebhook(RECEIVED, unsupportedWithNullCode).messages[0],
+    ).toMatchObject({ waMessageId: "wamid.unsupp-null", type: "unsupported" });
+    expect(
+      parseKapsoWebhook(RECEIVED, textWithGarbageErrors).messages[0],
+    ).toMatchObject({ type: "text" });
+  });
 });
 
 describe("parseKapsoWebhook: WhatsApp Business App echoes", () => {
@@ -851,7 +939,107 @@ describe("Kapso channel", () => {
     });
     expect(tooBig).toBeNull();
     expect(cdnFetch.mock.calls[0]![1]?.headers).toBeUndefined();
-    expect(cdnFetch.mock.calls[0]![1]?.redirect).toBe("error");
+    expect(cdnFetch.mock.calls[0]![1]?.redirect).toBe("manual");
+  });
+
+  it("follows validated redirects for Kapso ActiveStorage media while stripping X-API-Key and blocking SSRF hops", async () => {
+    const jpegBytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0]);
+    const redirectFetch = mockFetch((url) => {
+      if (
+        url.startsWith(
+          "https://app.kapso.ai/rails/active_storage/blobs/redirect/",
+        )
+      ) {
+        return new Response(null, {
+          status: 302,
+          headers: {
+            location:
+              "https://kapso-ai-prod.acct.r2.cloudflarestorage.com/blob-123?X-Amz-Signature=abc",
+          },
+        });
+      }
+      if (
+        url.startsWith(
+          "https://kapso-ai-prod.acct.r2.cloudflarestorage.com/blob-123",
+        )
+      ) {
+        return new Response(jpegBytes, {
+          status: 200,
+          headers: { "content-type": "image/jpeg" },
+        });
+      }
+      return new Response("not found", { status: 404 });
+    });
+
+    const downloaded = await downloadKapsoMedia({
+      apiKey: "secret-key",
+      mediaUrl:
+        "https://app.kapso.ai/rails/active_storage/blobs/redirect/signed-id/photo.jpeg",
+      fetchImpl: redirectFetch,
+    });
+    expect(downloaded).toEqual({ data: jpegBytes, mimeType: "image/jpeg" });
+    expect(redirectFetch).toHaveBeenCalledTimes(2);
+    expect(redirectFetch.mock.calls[0]![1]?.headers).toBeUndefined();
+    expect(redirectFetch.mock.calls[1]![1]?.headers).toBeUndefined();
+
+    const apiToCdnFetch = mockFetch((url) => {
+      if (url === "https://api.kapso.ai/meta/v24.0/media/1") {
+        return new Response(null, {
+          status: 302,
+          headers: { location: "https://cdn.kapso.ai/blob.png" },
+        });
+      }
+      return new Response(jpegBytes, {
+        status: 200,
+        headers: { "content-type": "image/jpeg" },
+      });
+    });
+    const fromApi = await downloadKapsoMedia({
+      apiKey: "secret-key",
+      mediaUrl: "https://api.kapso.ai/meta/v24.0/media/1",
+      fetchImpl: apiToCdnFetch,
+    });
+    expect(fromApi).toEqual({ data: jpegBytes, mimeType: "image/jpeg" });
+    expect(apiToCdnFetch.mock.calls[0]![1]?.headers).toEqual({
+      "X-API-Key": "secret-key",
+    });
+    expect(apiToCdnFetch.mock.calls[1]![1]?.headers).toBeUndefined();
+
+    const ssrfRedirectFetch = mockFetch(
+      () =>
+        new Response(null, {
+          status: 302,
+          headers: { location: "http://169.254.169.254/latest/meta-data" },
+        }),
+    );
+    await expect(
+      downloadKapsoMedia({
+        apiKey: "secret-key",
+        mediaUrl: "https://app.kapso.ai/rails/active_storage/blobs/redirect/x",
+        fetchImpl: ssrfRedirectFetch,
+      }),
+    ).resolves.toBeNull();
+    expect(ssrfRedirectFetch).toHaveBeenCalledTimes(1);
+
+    const loopFetch = mockFetch(
+      () =>
+        new Response(null, {
+          status: 302,
+          headers: {
+            location:
+              "https://app.kapso.ai/rails/active_storage/blobs/redirect/loop",
+          },
+        }),
+    );
+    await expect(
+      downloadKapsoMedia({
+        apiKey: "secret-key",
+        mediaUrl:
+          "https://app.kapso.ai/rails/active_storage/blobs/redirect/loop",
+        fetchImpl: loopFetch,
+      }),
+    ).resolves.toBeNull();
+    expect(loopFetch).toHaveBeenCalledTimes(4);
   });
 });
 

@@ -54,6 +54,8 @@ export const altamiraConfig: CompanyConfigInput = {
     needsHuman:
       "Esa consulta la tiene que ver un asesor. Ya le pasé tu mensaje y te va a contactar a la brevedad.",
     nonText: "Por ahora solo puedo leer mensajes de texto. ¿Me lo escribís?",
+    unavailable:
+      "No pude recibir bien tu mensaje anterior. ¿Me lo podés volver a mandar?",
   },
   maxReplyChars: 600,
   llm: {

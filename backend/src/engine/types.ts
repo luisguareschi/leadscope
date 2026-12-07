@@ -61,14 +61,20 @@ export type ModelTurn = {
 export type TurnInput =
   | { kind: "model"; output: ModelTurn }
   | { kind: "model_failure"; reason: string }
-  | { kind: "non_text" };
+  | { kind: "non_text" }
+  | { kind: "unavailable" };
 
 export type CrmActionKind = "handoff" | "close" | "needs_human" | "update";
 
 export type TurnRules = {
   maxReplyChars: number;
   collect: CollectRule[];
-  messages: { fallback: string; needsHuman: string; nonText: string };
+  messages: {
+    fallback: string;
+    needsHuman: string;
+    nonText: string;
+    unavailable: string;
+  };
 };
 
 export type TurnDecision = {

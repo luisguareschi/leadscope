@@ -1,5 +1,6 @@
 import {
   DEFAULT_KNOWLEDGE_LIMITS,
+  DEFAULT_UNAVAILABLE_MESSAGE,
   type CollectItem,
   type CompanyConfigInput,
 } from "./company-config.js";
@@ -56,6 +57,7 @@ export function starterCompanyConfig(companyName: string): CompanyConfigInput {
       needsHuman:
         "Esta consulta debe atenderla un asesor. Ya le envié tu mensaje y te contactará pronto.",
       nonText: "Por ahora solo puedo leer mensajes de texto. ¿Me lo escribes?",
+      unavailable: DEFAULT_UNAVAILABLE_MESSAGE,
     },
     maxReplyChars: 600,
     knowledge: DEFAULT_KNOWLEDGE_LIMITS,
