@@ -40,6 +40,8 @@ export type KapsoHistoryResult = {
   skipped: number;
   /** Stopped at `maxPages` while Kapso still had older pages. */
   truncated: boolean;
+  /** Kapso kept answering 429 after every retry: `messages` holds the pages read before that. */
+  rateLimited: boolean;
 };
 
 /** Spanish `message`, for the panel. `status` is Kapso's HTTP status, 0 when it never answered. */
@@ -55,6 +57,14 @@ export class KapsoHistoryError extends Error {
 }
 
 export const MAX_HISTORY_PAGES = 200;
+/** Pause between pages, so a long history stays under Kapso's rate limit. */
+export const PAGE_DELAY_MS = 500;
+/** Waits after a 429 when Kapso sends no `Retry-After`; one retry per entry. */
+export const RATE_LIMIT_BACKOFF_MS = [5_000, 10_000, 20_000, 30_000];
+/** Never wait longer than this on one `Retry-After`. */
+const MAX_RETRY_AFTER_MS = 60_000;
+/** Total time one run may spend waiting out 429s before it keeps what it has. */
+export const MAX_RATE_LIMIT_WAIT_MS = 120_000;
 /** Kapso's maximum page size for List messages. */
 const PAGE_SIZE = 100;
 const OUTBOUND_STATUSES = new Set(["sent", "delivered", "read", "failed"]);
@@ -220,22 +230,36 @@ function parseItem(item: unknown, phoneNumberId: string): ParsedItem {
 }
 
 /**
- * Reads the number's message history from Kapso's List messages (newest first), page by page.
- * Only reads: nothing is sent and no media is downloaded.
+ * Reads the number's message history from Kapso's List messages (newest first), page by page,
+ * leaving out messages older than `since` (Kapso has no date filter). It stops after a page
+ * where every dated message is older: one old message is not enough, because chats Kapso
+ * copied in when the number was connected keep their original WhatsApp times and are not
+ * strictly in order. Pauses between pages and waits out a 429 before asking for the same page
+ * again; when Kapso still refuses, or the waits add up past `MAX_RATE_LIMIT_WAIT_MS`, returns
+ * what it read so far. Only reads: nothing is sent and no media is downloaded.
  */
 export async function fetchKapsoMessageHistory(
   options: KapsoClientOptions,
-  input: { phoneNumberId: string; maxPages?: number },
+  input: {
+    phoneNumberId: string;
+    maxPages?: number;
+    /** Leave out, and stop paging at, messages older than this. */
+    since?: Date;
+    sleep: (ms: number) => Promise<void>;
+  },
 ): Promise<KapsoHistoryResult> {
   const maxPages = input.maxPages ?? MAX_HISTORY_PAGES;
+  const since = input.since?.getTime() ?? null;
   const result: KapsoHistoryResult = {
     messages: [],
     pagesFetched: 0,
     skipped: 0,
     truncated: false,
+    rateLimited: false,
   };
   const seenCursors = new Set<string>();
   let cursor: string | null = null;
+  let waitedMs = 0;
   for (;;) {
     const query = new URLSearchParams({
       phone_number_id: input.phoneNumberId,
@@ -243,18 +267,33 @@ export async function fetchKapsoMessageHistory(
     });
     if (cursor) query.set("after", cursor);
     let response: KapsoResponse;
-    try {
-      response = await kapsoRequest(
-        options,
-        `/platform/v1/whatsapp/messages?${query}`,
-        { timeoutMs: 20_000 },
+    for (let retry = 0; ; retry += 1) {
+      try {
+        response = await kapsoRequest(
+          options,
+          `/platform/v1/whatsapp/messages?${query}`,
+          { timeoutMs: 20_000 },
+        );
+      } catch {
+        throw new KapsoHistoryError(
+          0,
+          "kapso_unreachable",
+          "No se pudo conectar con Kapso.",
+        );
+      }
+      if (response.status !== 429 || retry >= RATE_LIMIT_BACKOFF_MS.length)
+        break;
+      const wait = Math.min(
+        response.retryAfterMs ?? RATE_LIMIT_BACKOFF_MS[retry]!,
+        MAX_RETRY_AFTER_MS,
       );
-    } catch {
-      throw new KapsoHistoryError(
-        0,
-        "kapso_unreachable",
-        "No se pudo conectar con Kapso.",
-      );
+      if (waitedMs + wait > MAX_RATE_LIMIT_WAIT_MS) break;
+      waitedMs += wait;
+      await input.sleep(wait);
+    }
+    if (response.status === 429 && result.pagesFetched > 0) {
+      result.rateLimited = true;
+      break;
     }
     if (!response.ok) throw historyErrorOf(response);
     const page = pageSchema.safeParse(response.json);
@@ -266,20 +305,35 @@ export async function fetchKapsoMessageHistory(
       );
     result.pagesFetched += 1;
 
+    let older = 0;
+    let inWindow = 0;
     for (const item of page.data.data) {
       const parsed = parseItem(item, input.phoneNumberId);
-      if (parsed.kind === "message") result.messages.push(parsed.message);
-      else if (parsed.kind === "skipped") result.skipped += 1;
+      if (parsed.kind === "message") {
+        if (since !== null && parsed.message.sentAt.getTime() < since) {
+          older += 1;
+          continue;
+        }
+        inWindow += 1;
+        result.messages.push(parsed.message);
+      } else if (parsed.kind === "skipped") result.skipped += 1;
     }
 
     const next = nextCursorOf(page.data.paging);
-    if (!next || page.data.data.length === 0 || seenCursors.has(next)) break;
+    if (
+      (older > 0 && inWindow === 0) ||
+      !next ||
+      page.data.data.length === 0 ||
+      seenCursors.has(next)
+    )
+      break;
     if (result.pagesFetched >= maxPages) {
       result.truncated = true;
       break;
     }
     seenCursors.add(next);
     cursor = next;
+    await input.sleep(PAGE_DELAY_MS);
   }
   return result;
 }

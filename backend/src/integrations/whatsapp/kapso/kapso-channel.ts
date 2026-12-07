@@ -214,7 +214,6 @@ export function createKapsoChannel(options: KapsoChannelOptions): Channel {
     if (!response.ok) {
       const { message, code } = kapsoErrorOf({
         status: response.status,
-        ok: false,
         json,
       });
       throw new ChannelError(message, code, response.status);

@@ -20,6 +20,8 @@ export type WhatsappHistorySyncResult = {
   messagesSkipped: number;
   pagesFetched: number;
   truncated: boolean;
+  /** Kapso kept answering 429: only the newest part of the window was imported. */
+  rateLimited: boolean;
 };
 
 /** One person's messages, oldest first, with their latest known identifiers. */
@@ -34,6 +36,9 @@ export type HistoryContact = {
 };
 
 type Normalized = KapsoHistoryMessage & { e164: string | null };
+
+/** How far back a sync reads. Older chats rarely matter to an advisor, and each page costs a request. */
+export const HISTORY_DAYS = 14;
 
 /**
  * Messages this recent are left to the live webhook. Imported first, an inbound one would be
@@ -309,7 +314,7 @@ function httpErrorOf(error: KapsoHistoryError): HttpError {
 
 /**
  * Configuración → Integraciones → WhatsApp (Kapso) → Sincronizar historial. Imports the number's
- * past conversations from Kapso. New threads start paused; nothing is answered, followed up, or
+ * conversations of the last `HISTORY_DAYS` days from Kapso. New threads start paused; nothing is answered, followed up, or
  * written to HubSpot. Safe to run again: messages already stored are skipped.
  */
 export async function syncWhatsappHistory(
@@ -329,7 +334,11 @@ export async function syncWhatsappHistory(
   try {
     history = await fetchKapsoMessageHistory(
       { apiKey, fetchImpl: ctx.integrations.kapsoFetch },
-      { phoneNumberId },
+      {
+        phoneNumberId,
+        since: new Date(ctx.now().getTime() - HISTORY_DAYS * 86_400_000),
+        sleep: ctx.sleep,
+      },
     );
   } catch (error) {
     if (error instanceof KapsoHistoryError) throw httpErrorOf(error);
@@ -350,6 +359,7 @@ export async function syncWhatsappHistory(
     messagesSkipped: history.skipped + skipped,
     pagesFetched: history.pagesFetched,
     truncated: history.truncated,
+    rateLimited: history.rateLimited,
   };
   for (const contact of contacts) {
     let persisted: Awaited<ReturnType<typeof persistContact>>;

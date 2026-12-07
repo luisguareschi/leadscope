@@ -2,7 +2,10 @@ import { describe, expect, it, vi } from "vitest";
 import {
   fetchKapsoMessageHistory,
   KapsoHistoryError,
+  MAX_RATE_LIMIT_WAIT_MS,
+  PAGE_DELAY_MS,
   parseKapsoTime,
+  RATE_LIMIT_BACKOFF_MS,
 } from "../../src/integrations/whatsapp/kapso/kapso-history.js";
 
 const PNID = "647015955153740";
@@ -54,11 +57,43 @@ const item = (overrides: Record<string, unknown> = {}) => {
   };
 };
 
-const fetchHistory = (fetchImpl: typeof fetch, maxPages?: number) =>
+const sleep = vi.fn(async (_ms: number) => undefined);
+
+const fetchHistory = (
+  fetchImpl: typeof fetch,
+  maxPages?: number,
+  since?: Date,
+) =>
   fetchKapsoMessageHistory(
     { apiKey: "kapso-key", baseUrl: "https://kapso.test", fetchImpl },
-    { phoneNumberId: PNID, maxPages },
+    { phoneNumberId: PNID, maxPages, since, sleep },
   );
+
+/** Answers 429 for the calls in `limited` (0-based), else serves pages c1, c2, … forever. */
+function rateLimitedKapso(
+  limited: Set<number>,
+  retryAfter?: string,
+): { fetchImpl: typeof fetch; urls: string[] } {
+  const urls: string[] = [];
+  let page = 0;
+  const fetchImpl = vi.fn(async (url: string | URL | Request) => {
+    urls.push(String(url));
+    if (limited.has(urls.length - 1))
+      return Response.json(
+        { error: "Too many requests" },
+        {
+          status: 429,
+          headers: retryAfter ? { "Retry-After": retryAfter } : {},
+        },
+      );
+    page += 1;
+    return Response.json({
+      data: [item({ id: `wamid.p${page}` })],
+      paging: { next: `c${page + 1}` },
+    });
+  }) as unknown as typeof fetch;
+  return { fetchImpl, urls };
+}
 
 describe("fetchKapsoMessageHistory", () => {
   it("follows paging.next as the after cursor until Kapso has no more pages", async () => {
@@ -137,6 +172,142 @@ describe("fetchKapsoMessageHistory", () => {
     ]);
     const result = await fetchHistory(kapso.fetchImpl, 2);
     expect(result).toMatchObject({ pagesFetched: 2, truncated: false });
+  });
+
+  it("leaves out messages older than since and stops after a page with nothing newer", async () => {
+    const at = (seconds: number) => String(seconds);
+    const kapso = kapsoPages([
+      {
+        data: [
+          item({ id: "wamid.new", timestamp: at(1_764_000_300) }),
+          item({ id: "wamid.edge", timestamp: at(1_764_000_000) }),
+        ],
+        next: "c2",
+      },
+      {
+        // A chat Kapso copied in at connection time, older than the window, among recent ones.
+        data: [
+          item({ id: "wamid.in", timestamp: at(1_764_000_100) }),
+          item({ id: "wamid.backfill", timestamp: at(1_700_000_000) }),
+          item({ id: "wamid.in.2", timestamp: at(1_764_000_050) }),
+        ],
+        next: "c3",
+      },
+      {
+        data: [
+          item({ id: "wamid.old", timestamp: at(1_763_999_999) }),
+          item({ id: "wamid.older", timestamp: at(1_763_000_000) }),
+        ],
+        next: "c4",
+      },
+    ]);
+    const result = await fetchHistory(
+      kapso.fetchImpl,
+      undefined,
+      new Date(1_764_000_000_000),
+    );
+    expect(result.messages.map((m) => m.waMessageId)).toEqual([
+      "wamid.new",
+      "wamid.edge",
+      "wamid.in",
+      "wamid.in.2",
+    ]);
+    expect(kapso.urls).toHaveLength(3);
+    expect(result).toMatchObject({ pagesFetched: 3, truncated: false });
+  });
+
+  it("pauses between pages", async () => {
+    sleep.mockClear();
+    const kapso = kapsoPages([
+      { data: [item()], next: "c2" },
+      { data: [item()], next: "c3" },
+      { data: [item()], next: null },
+    ]);
+    await fetchHistory(kapso.fetchImpl);
+    expect(sleep.mock.calls).toEqual([[PAGE_DELAY_MS], [PAGE_DELAY_MS]]);
+  });
+
+  it("waits out a 429 and asks for the same page again", async () => {
+    sleep.mockClear();
+    const kapso = rateLimitedKapso(new Set([1, 2]));
+    const result = await fetchHistory(kapso.fetchImpl, 3);
+    expect(result).toMatchObject({
+      pagesFetched: 3,
+      truncated: true,
+      rateLimited: false,
+    });
+    expect(result.messages.map((m) => m.waMessageId)).toEqual([
+      "wamid.p1",
+      "wamid.p2",
+      "wamid.p3",
+    ]);
+    const afters = kapso.urls.map((url) =>
+      new URL(url).searchParams.get("after"),
+    );
+    expect(afters).toEqual([null, "c2", "c2", "c2", "c3"]);
+    expect(sleep.mock.calls).toEqual([
+      [PAGE_DELAY_MS],
+      [RATE_LIMIT_BACKOFF_MS[0]],
+      [RATE_LIMIT_BACKOFF_MS[1]],
+      [PAGE_DELAY_MS],
+    ]);
+  });
+
+  it("retries a page as many times as there are backoff steps", async () => {
+    const steps = RATE_LIMIT_BACKOFF_MS.length;
+    const limited = new Set(Array.from({ length: steps }, (_, i) => i + 1));
+    const result = await fetchHistory(rateLimitedKapso(limited).fetchImpl, 2);
+    expect(result).toMatchObject({ pagesFetched: 2, rateLimited: false });
+  });
+
+  it("keeps what it read once the waits add up past the run's budget", async () => {
+    sleep.mockClear();
+    // Every other request is refused with a 60 s Retry-After: each page needs one wait.
+    const limited = new Set(Array.from({ length: 50 }, (_, i) => i * 2 + 1));
+    const result = await fetchHistory(
+      rateLimitedKapso(limited, "60").fetchImpl,
+    );
+    const waited = sleep.mock.calls
+      .map(([ms]) => ms)
+      .filter((ms) => ms !== PAGE_DELAY_MS)
+      .reduce((sum, ms) => sum + ms, 0);
+    expect(waited).toBeLessThanOrEqual(MAX_RATE_LIMIT_WAIT_MS);
+    expect(result).toMatchObject({ pagesFetched: 3, rateLimited: true });
+  });
+
+  it("follows Kapso's Retry-After, capped at a minute", async () => {
+    sleep.mockClear();
+    await fetchHistory(rateLimitedKapso(new Set([1]), "3").fetchImpl, 2);
+    expect(sleep.mock.calls).toContainEqual([3_000]);
+    sleep.mockClear();
+    await fetchHistory(rateLimitedKapso(new Set([1]), "600").fetchImpl, 2);
+    expect(sleep.mock.calls).toContainEqual([60_000]);
+  });
+
+  it("keeps the pages it read when Kapso still answers 429 after every retry", async () => {
+    const retries = RATE_LIMIT_BACKOFF_MS.length;
+    const limited = new Set(
+      Array.from({ length: retries + 1 }, (_, i) => i + 2),
+    );
+    const result = await fetchHistory(rateLimitedKapso(limited).fetchImpl);
+    expect(result).toMatchObject({
+      pagesFetched: 2,
+      truncated: false,
+      rateLimited: true,
+    });
+    expect(result.messages.map((m) => m.waMessageId)).toEqual([
+      "wamid.p1",
+      "wamid.p2",
+    ]);
+  });
+
+  it("fails as rate limited when Kapso refuses even the first page", async () => {
+    const limited = new Set(
+      Array.from({ length: RATE_LIMIT_BACKOFF_MS.length + 1 }, (_, i) => i),
+    );
+    await expect(
+      fetchHistory(rateLimitedKapso(limited).fetchImpl),
+    ).rejects.toMatchObject({ status: 429, code: "kapso_rate_limited" });
   });
 
   it("reads inbound and outbound messages with the contact on the right side", async () => {
