@@ -35,6 +35,14 @@ export type HistoryContact = {
 
 type Normalized = KapsoHistoryMessage & { e164: string | null };
 
+/**
+ * Messages this recent are left to the live webhook. Imported first, an inbound one would be
+ * stored as handled and the webhook would drop it as a duplicate, so the lead would get no reply;
+ * an assistant reply sent but not yet stored would clash on its WhatsApp id. The next run picks
+ * them up if the webhook never did.
+ */
+export const LIVE_MESSAGE_MARGIN_MS = 10 * 60 * 1000;
+
 const byTime = (a: KapsoHistoryMessage, b: KapsoHistoryMessage) =>
   a.sentAt.getTime() - b.sentAt.getTime() ||
   (a.waMessageId < b.waMessageId ? -1 : a.waMessageId > b.waMessageId ? 1 : 0);
@@ -328,7 +336,12 @@ export async function syncWhatsappHistory(
     throw error;
   }
 
-  const { contacts, skipped } = groupHistoryByContact(history.messages);
+  const settledBefore = ctx.now().getTime() - LIVE_MESSAGE_MARGIN_MS;
+  const { contacts, skipped } = groupHistoryByContact(
+    history.messages.filter(
+      (message) => message.sentAt.getTime() <= settledBefore,
+    ),
+  );
   const result: WhatsappHistorySyncResult = {
     conversationsFound: contacts.length,
     threadsCreated: 0,

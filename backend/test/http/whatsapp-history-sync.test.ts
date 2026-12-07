@@ -568,6 +568,50 @@ describe("POST /internal/whatsapp/sync-history", () => {
     ]);
   });
 
+  it("leaves messages from the last minutes to the live webhook, so they still get a reply", async () => {
+    const recent = inboundItem({
+      id: "wamid.live.3",
+      minutes: 2,
+      phone: ELENA,
+      name: "Elena",
+      body: "¿Y el precio?",
+    });
+    const newLead = inboundItem({
+      id: "wamid.new.1",
+      minutes: 1,
+      phone: "59899555444",
+      name: "Fede",
+    });
+    kapsoResponder = () =>
+      Response.json({
+        data: [newLead, recent, ...HISTORY],
+        paging: { next: null },
+      });
+    const response = await sync().expect(200);
+    expect(response.body).toMatchObject({
+      conversationsFound: 5,
+      threadsCreated: 4,
+      messagesImported: 13,
+    });
+    expect(
+      await db.message.count({
+        where: { waMessageId: { in: ["wamid.live.3", "wamid.new.1"] } },
+      }),
+    ).toBe(0);
+    expect(await db.thread.count({ where: { phone: "+59899555444" } })).toBe(0);
+
+    const recorded = await recordInboundMessage(
+      ctx,
+      inbound(PNID, {
+        waMessageId: "wamid.live.3",
+        from: ELENA,
+        body: "¿Y el precio?",
+        sentAt: minutesAgo(2),
+      }),
+    );
+    expect(recorded).toMatchObject({ status: "recorded", needsReply: true });
+  });
+
   it("keeps imported threads quiet when the lead writes again", async () => {
     await sync().expect(200);
     const recorded = await recordInboundMessage(
