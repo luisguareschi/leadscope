@@ -57,7 +57,7 @@ export function noteAuthor(author: ThreadNote["author"]): string {
 const noteElementId = (noteId: string) => `thread-note-${noteId}`;
 
 /**
- * Scrolls the Lead panel to a note and flashes it. The caller first makes the panel visible
+ * Scrolls the Lead panel to a note and briefly tints it. The caller first makes the panel visible
  * (below lg it sits on its own tab).
  */
 export function revealNote(noteId: string) {
@@ -72,8 +72,9 @@ export function revealNote(noteId: string) {
         block: "center",
         behavior: smooth ? "smooth" : "auto",
       });
+      // A brief tint that fades out (the card's transition), never a border that reads as editing.
       element.dataset.highlight = "true";
-      window.setTimeout(() => delete element.dataset.highlight, 1600);
+      window.setTimeout(() => delete element.dataset.highlight, 1200);
     }),
   );
 }
@@ -178,7 +179,7 @@ function NoteCard({ threadId, note }: { threadId: string; note: ThreadNote }) {
     <li
       id={noteElementId(note.id)}
       aria-label="Nota interna"
-      className="flex scroll-m-4 flex-col gap-1 rounded-xl bg-muted/60 px-3 py-2.5 ring-1 ring-border/60 transition-shadow duration-500 data-highlight:ring-2 data-highlight:ring-primary dark:bg-secondary/60 dark:ring-0"
+      className="flex scroll-m-4 flex-col gap-1 rounded-xl bg-muted/60 px-3 py-2.5 ring-1 ring-border/60 transition-colors duration-700 data-highlight:bg-primary/10 dark:bg-secondary/60 dark:ring-0 dark:data-highlight:bg-primary/20"
     >
       <header className="flex min-h-6 items-center gap-1.5 text-xs text-muted-foreground">
         <span
