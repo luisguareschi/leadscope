@@ -30,6 +30,8 @@ export type KapsoHistoryMessage = {
   mediaFileName: string | null;
   /** Outbound delivery status when present: sent, delivered, read, failed. */
   status: string | null;
+  /** Outbound and written in the company's WhatsApp Business App (Kapso origin `business_app`). */
+  fromWhatsappApp: boolean;
   sentAt: Date;
 };
 
@@ -74,15 +76,11 @@ const timeSchema = z.union([z.string(), z.number()]).nullish();
 /** https://docs.kapso.ai/api/platform/v1/messages/list-messages */
 const historyMessageSchema = kapsoMessageSchema.extend({
   timestamp: timeSchema,
-  to: z.string().nullish(),
-  to_user_id: z.string().nullish(),
-  to_parent_user_id: z.string().nullish(),
   recipient: z.string().nullish(),
   username: z.string().nullish(),
   kapso: kapsoExtensionSchema
     .extend({
       contact_name: z.string().nullish(),
-      content: z.string().nullish(),
       created_at: timeSchema,
     })
     .optional(),
@@ -224,6 +222,7 @@ function parseItem(item: unknown, phoneNumberId: string): ParsedItem {
       mediaMimeType: content.mediaMimeType,
       mediaFileName: content.mediaFileName,
       status,
+      fromWhatsappApp: !inbound && kapso?.origin === "business_app",
       sentAt,
     },
   };

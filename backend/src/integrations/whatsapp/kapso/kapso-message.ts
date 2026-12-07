@@ -28,6 +28,13 @@ export const kapsoExtensionSchema = z
     parent_business_scoped_user_id: z.string().nullish(),
     username: z.string().nullish(),
     transcript: transcriptSchema,
+    /** Plain text Kapso adds to some messages, such as Business App echoes. */
+    // Optional extras: an unexpected shape here must never make Kapso's message unreadable.
+    content: z.string().nullish().catch(undefined),
+    statuses: z
+      .array(z.object({ recipient_id: z.string().nullish() }).loose())
+      .nullish()
+      .catch(undefined),
     media_url: z.string().nullish(),
     media_data: z
       .object({
@@ -49,6 +56,9 @@ export const kapsoMessageSchema = z
     from: z.string().nullish(),
     from_user_id: z.string().nullish(),
     from_parent_user_id: z.string().nullish(),
+    to: z.string().nullish(),
+    to_user_id: z.string().nullish(),
+    to_parent_user_id: z.string().nullish(),
     text: z.object({ body: z.string() }).optional(),
     button: z.object({ text: z.string() }).optional(),
     interactive: z
@@ -104,7 +114,7 @@ export type KapsoMessageContentInput = Pick<
   document?: KapsoMessage["document"];
   kapso?: Pick<
     NonNullable<KapsoMessage["kapso"]>,
-    "transcript" | "media_url" | "media_data"
+    "transcript" | "content" | "media_url" | "media_data"
   >;
 };
 
@@ -136,7 +146,7 @@ export function kapsoMessageContent(
     case "text":
       return {
         type: "text",
-        body: message.text?.body ?? "",
+        body: message.text?.body ?? message.kapso?.content ?? "",
         mediaUrl: null,
         mediaId: null,
         mediaMimeType: null,

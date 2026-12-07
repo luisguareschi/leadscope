@@ -1,5 +1,5 @@
 import request from "supertest";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../../src/app.js";
 import {
   createCompany,
@@ -9,7 +9,9 @@ import {
   type TestContext,
   settle,
 } from "../support/harness.js";
+import { ADVISOR_LABEL } from "../../src/engine/history.js";
 import {
+  kapsoBusinessAppMessage,
   kapsoMessageReceived,
   kapsoStatus,
   postKapsoWebhook,
@@ -18,10 +20,13 @@ import {
 const db = testDb();
 let ctx: TestContext;
 let app: ReturnType<typeof createApp>;
+let companyId: string;
 
 beforeEach(async () => {
   await resetDb();
-  await createCompany(db, { slug: "altamira", phoneNumberId: "PNID" });
+  companyId = (
+    await createCompany(db, { slug: "altamira", phoneNumberId: "PNID" })
+  ).id;
   ctx = createTestContext();
   app = createApp(ctx);
 });
@@ -135,7 +140,7 @@ describe("Kapso webhook", () => {
     ).toEqual(["¿Me lo escribís?"]);
   });
 
-  it("does not store history backfills, Business App echoes, or messages with no phone or BSUID", async () => {
+  it("does not store history backfills, other apps' messages, or messages with no phone or BSUID", async () => {
     await postWebhook(
       kapsoMessageReceived({
         phoneNumberId: "PNID",
@@ -147,8 +152,16 @@ describe("Kapso webhook", () => {
     await postWebhook(
       kapsoMessageReceived({
         phoneNumberId: "PNID",
-        message: { kapso: { direction: "outbound", origin: "business_app" } },
+        message: { kapso: { direction: "outbound", origin: "other_app" } },
       }),
+    ).expect(200);
+    await postWebhook(
+      kapsoBusinessAppMessage({
+        phoneNumberId: "PNID",
+        message: { to: undefined },
+        conversation: { phone_number: undefined },
+      }),
+      { event: "whatsapp.message.sent" },
     ).expect(200);
     const noSender = kapsoMessageReceived({ phoneNumberId: "PNID" });
     delete (noSender.message as { from?: string }).from;
@@ -224,6 +237,337 @@ describe("Kapso webhook", () => {
     expect(
       (await db.message.findUniqueOrThrow({ where: { id: sent.id } })).status,
     ).toBe("read");
+  });
+});
+
+describe("messages written from the WhatsApp Business App (Coexistence)", () => {
+  const SENT = "whatsapp.message.sent";
+  const fromApp = (
+    options: Omit<
+      Parameters<typeof kapsoBusinessAppMessage>[0],
+      "phoneNumberId"
+    > = {},
+  ) => kapsoBusinessAppMessage({ phoneNumberId: "PNID", ...options });
+  const asAna = { Authorization: "Bearer dev:ana@altamira.uy" };
+  // WhatsApp timestamps are whole seconds, and the assistant's reply in the same second is stored
+  // with milliseconds: an advisor's message that must come after it is a second ahead.
+  const inASecond = () => new Date(Date.now() + 1_000);
+
+  it("stores the advisor's message, pauses the assistant, and leaves the lead's messages unanswered", async () => {
+    await postWebhook(received("Hola")).expect(200);
+    await settle(ctx);
+    expect(ctx.integrations.fakes.channel.sent).toHaveLength(1);
+
+    // The lead writes again and an advisor answers from the app in the same burst.
+    await postWebhook({
+      type: "whatsapp.message.received",
+      batch: true,
+      data: [received("¿Cuánto sale?"), fromApp({ text: "Te llamo ahora." })],
+    }).expect(200);
+    await settle(ctx);
+
+    expect(
+      await db.message.findFirstOrThrow({
+        where: { sentFromWhatsappApp: true },
+      }),
+    ).toMatchObject({
+      direction: "outbound",
+      type: "text",
+      body: "Te llamo ahora.",
+      status: "sent",
+      sentByEmail: null,
+    });
+    expect(
+      await db.message.findFirstOrThrow({ where: { body: "¿Cuánto sale?" } }),
+    ).toMatchObject({ handledAt: expect.any(Date) });
+    expect(await db.thread.findFirstOrThrow()).toMatchObject({
+      paused: true,
+      pausedAt: expect.any(Date),
+      needsHuman: false,
+      lastMessagePreview: "Te llamo ahora.",
+    });
+    expect(ctx.integrations.fakes.channel.sent).toHaveLength(1);
+    expect(ctx.llm.calls).toHaveLength(1);
+
+    await postWebhook(received("Dale, gracias")).expect(200);
+    await settle(ctx);
+    expect(await db.message.count({ where: { direction: "inbound" } })).toBe(3);
+    expect(ctx.integrations.fakes.channel.sent).toHaveLength(1);
+    expect(ctx.llm.calls).toHaveLength(1);
+  });
+
+  it("takes over a thread that needed a person without changing its stage, assignee, reply window, or HubSpot queue", async () => {
+    await postWebhook(received("Hola")).expect(200);
+    await settle(ctx);
+    const vicky = await db.operator.create({
+      data: { email: "vicky@altamira.uy", companyId },
+    });
+    const before = await db.thread.update({
+      where: { id: (await db.thread.findFirstOrThrow()).id },
+      data: {
+        needsHuman: true,
+        needsHumanReason: "complaint",
+        stage: "to_contact",
+        assignedToId: vicky.id,
+      },
+    });
+
+    await postWebhook(fromApp({ sentAt: inASecond() }), { event: SENT }).expect(
+      200,
+    );
+    expect(
+      await db.thread.findUniqueOrThrow({ where: { id: before.id } }),
+    ).toMatchObject({
+      paused: true,
+      needsHuman: false,
+      needsHumanReason: null,
+      stage: "to_contact",
+      assignedToId: vicky.id,
+      lastInboundAt: before.lastInboundAt,
+      crmPendingAction: null,
+    });
+
+    // A late echo is stored but does not replace the preview of a newer message.
+    await postWebhook(
+      fromApp({ text: "viejo", sentAt: new Date(Date.now() - 3_600_000) }),
+      { event: SENT },
+    ).expect(200);
+    expect(
+      await db.thread.findUniqueOrThrow({ where: { id: before.id } }),
+    ).toMatchObject({ lastMessagePreview: "Hola, soy Vicky de Altamira." });
+    expect(
+      await db.message.count({ where: { sentFromWhatsappApp: true } }),
+    ).toBe(2);
+  });
+
+  it("stores a message once however Kapso repeats it, and applies its delivery receipts", async () => {
+    const echo = fromApp({ id: "wamid.app.same" });
+    await postWebhook(echo).expect(200);
+    await postWebhook(echo, { event: SENT }).expect(200);
+    await postWebhook(echo, { event: SENT }).expect(200);
+    expect(
+      await db.message.count({ where: { waMessageId: "wamid.app.same" } }),
+    ).toBe(1);
+
+    for (const status of ["read", "delivered"]) {
+      await postWebhook(
+        kapsoStatus({
+          phoneNumberId: "PNID",
+          waMessageId: "wamid.app.same",
+          status,
+        }),
+        { event: `whatsapp.message.${status}` },
+      ).expect(200);
+    }
+    expect(
+      await db.message.findUniqueOrThrow({
+        where: { waMessageId: "wamid.app.same" },
+      }),
+    ).toMatchObject({ status: "read", sentFromWhatsappApp: true });
+  });
+
+  it("opens a paused thread when the company writes first, and stays quiet when the lead replies", async () => {
+    await postWebhook(
+      fromApp({
+        to: "59899333444",
+        text: "Hola Juan, te escribo por el proyecto.",
+        conversation: { contact_name: "Juan" },
+      }),
+      { event: SENT },
+    ).expect(200);
+    expect(await db.thread.findFirstOrThrow()).toMatchObject({
+      phone: "+59899333444",
+      waId: "59899333444",
+      name: "Juan",
+      paused: true,
+      lastInboundAt: null,
+      lastMessagePreview: "Hola Juan, te escribo por el proyecto.",
+      crmPendingAction: null,
+    });
+
+    await postWebhook(
+      kapsoMessageReceived({
+        phoneNumberId: "PNID",
+        from: "59899333444",
+        name: "Juan",
+        text: "Hola, sí",
+      }),
+    ).expect(200);
+    await settle(ctx);
+    expect(await db.thread.count()).toBe(1);
+    expect(await db.thread.findFirstOrThrow()).toMatchObject({
+      paused: true,
+    });
+    expect(ctx.integrations.fakes.channel.sent).toEqual([]);
+    expect(ctx.llm.calls).toEqual([]);
+    expect(
+      ctx.integrations.fakes.crm.contacts.get("+59899333444")?.lead.summary,
+    ).toContain(
+      "Asesor (WhatsApp Business): Hola Juan, te escribo por el proyecto.",
+    );
+  });
+
+  it("matches a BSUID-only lead", async () => {
+    const bsuid = "CO.1602439504987482";
+    await postWebhook({
+      message: {
+        id: "wamid.bsuid.in.1",
+        text: { body: "Hola quiero info" },
+        type: "text",
+        timestamp: String(Math.floor(Date.now() / 1000)),
+      },
+      conversation: {
+        id: "conv_bsuid_1",
+        username: "n.c__17",
+        phone_number_id: "PNID",
+        business_scoped_user_id: bsuid,
+      },
+      phone_number_id: "PNID",
+    }).expect(200);
+    await settle(ctx);
+
+    await postWebhook(
+      fromApp({
+        text: "Hola, te escribe un asesor.",
+        message: { to: undefined, to_user_id: bsuid },
+        conversation: { phone_number: undefined, username: "n.c__17" },
+      }),
+      { event: SENT },
+    ).expect(200);
+    expect(await db.thread.count()).toBe(1);
+    const thread = await db.thread.findFirstOrThrow({
+      include: { messages: { where: { sentFromWhatsappApp: true } } },
+    });
+    expect(thread).toMatchObject({
+      phone: null,
+      bsuid,
+      paused: true,
+      messages: [{ body: "Hola, te escribe un asesor." }],
+    });
+  });
+
+  it("gives HubSpot the phone when an echo reveals a BSUID-only lead's number", async () => {
+    const bsuid = "CO.1602439504987483";
+    await postWebhook({
+      message: {
+        id: "wamid.bsuid.in.2",
+        text: { body: "Hola quiero info" },
+        type: "text",
+        timestamp: String(Math.floor(Date.now() / 1000)),
+      },
+      conversation: {
+        id: "conv_bsuid_2",
+        username: "n.c__18",
+        phone_number_id: "PNID",
+        business_scoped_user_id: bsuid,
+      },
+      phone_number_id: "PNID",
+    }).expect(200);
+    await settle(ctx);
+    const synced = await db.thread.findFirstOrThrow();
+    expect(synced).toMatchObject({ phone: null, crmPendingAction: null });
+    expect(synced.crmContactId).not.toBeNull();
+
+    await postWebhook(
+      fromApp({
+        text: "Hola, te escribe un asesor.",
+        message: { to: "59899555666", to_user_id: bsuid },
+        conversation: { phone_number: "59899555666", username: "n.c__18" },
+      }),
+      { event: SENT },
+    ).expect(200);
+    await settle(ctx);
+
+    expect(await db.thread.findFirstOrThrow()).toMatchObject({
+      id: synced.id,
+      phone: "+59899555666",
+      crmPendingAction: null,
+    });
+    expect(
+      [...ctx.integrations.fakes.crm.contacts.values()].map(
+        (c) => c.lead.phone,
+      ),
+    ).toEqual(["+59899555666"]);
+  });
+
+  it("shows the message as sent from the Business App, with its attachment, and the resumed assistant reads it as the advisor's", async () => {
+    await db.operator.create({ data: { email: "ana@altamira.uy", companyId } });
+    await postWebhook(received("Hola")).expect(200);
+    await settle(ctx);
+
+    const pdf = Buffer.from("%PDF-1.4 precios");
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(pdf, {
+        status: 200,
+        headers: { "content-type": "application/pdf" },
+      }),
+    );
+    try {
+      await postWebhook(
+        fromApp({
+          sentAt: inASecond(),
+          message: {
+            type: "document",
+            text: undefined,
+            document: {
+              id: "doc-1",
+              mime_type: "application/pdf",
+              filename: "Precios.pdf",
+              caption: "Te paso los precios.",
+            },
+            kapso: {
+              direction: "outbound",
+              origin: "business_app",
+              media_url: "https://cdn.kapso.ai/precios.pdf",
+            },
+          },
+        }),
+        { event: SENT },
+      ).expect(200);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+
+    const thread = await db.thread.findFirstOrThrow();
+    const detail = await request(app)
+      .get(`/internal/threads/${thread.id}`)
+      .set(asAna)
+      .expect(200);
+    const appMessage = detail.body.messages.at(-1);
+    expect(appMessage).toMatchObject({
+      direction: "outbound",
+      type: "document",
+      body: "Te paso los precios.",
+      media: { mimeType: "application/pdf", fileName: "Precios.pdf" },
+      sentBy: { kind: "whatsapp_app" },
+    });
+    expect(detail.body.messages[1].sentBy).toBeNull();
+    const media = await request(app)
+      .get(`/internal/threads/${thread.id}/messages/${appMessage.id}/media`)
+      .set(asAna)
+      .buffer(true)
+      .parse((res, done) => {
+        const chunks: Buffer[] = [];
+        res.on("data", (chunk: Buffer) => chunks.push(chunk));
+        res.on("end", () => done(null, Buffer.concat(chunks)));
+      })
+      .expect(200);
+    expect(media.body).toEqual(pdf);
+
+    await request(app)
+      .post(`/internal/threads/${thread.id}/resume`)
+      .set(asAna)
+      .expect(200);
+    await postWebhook(received("¿Y el de 2 dormitorios?")).expect(200);
+    await settle(ctx);
+    expect(ctx.llm.calls).toHaveLength(2);
+    expect(
+      ctx.llm.calls[1]!.messages.map((message) => message.content),
+    ).toContainEqual(
+      expect.stringContaining(
+        `${ADVISOR_LABEL} [Sent file: Precios.pdf] Te paso los precios.`,
+      ),
+    );
   });
 });
 
@@ -355,6 +699,27 @@ describe("form-lead hook", () => {
       .send({ phone: "+59899111222" });
     expect(again.body.welcome).toBe("already_in_conversation");
     expect(ctx.integrations.fakes.channel.sent).toHaveLength(1);
+  });
+
+  it("treats a form as how the lead arrived when the company had only written from the Business App", async () => {
+    await postWebhook(
+      kapsoBusinessAppMessage({ phoneNumberId: "PNID", to: "59899111222" }),
+      { event: "whatsapp.message.sent" },
+    ).expect(200);
+    expect(await db.thread.findFirstOrThrow()).toMatchObject({
+      source: "whatsapp",
+      lastInboundAt: null,
+    });
+
+    await request(app)
+      .post(hook)
+      .set("X-LeadScope-Secret", "form-secret")
+      .send({ phone: "099 111 222", firstname: "Ana" })
+      .expect(200);
+    expect(await db.thread.count()).toBe(1);
+    expect(await db.thread.findFirstOrThrow()).toMatchObject({
+      source: "form",
+    });
   });
 
   it("writes the form lead to the CRM when it arrives, once", async () => {

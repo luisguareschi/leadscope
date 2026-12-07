@@ -14,6 +14,7 @@ import {
   LayoutTemplateIcon,
   MapPinIcon,
   MicIcon,
+  SmartphoneIcon,
   StickerIcon,
   UserRoundIcon,
   VideoIcon,
@@ -282,7 +283,10 @@ function Bubble({
   );
 }
 
-/** Who wrote an outbound message: the assistant, or the person who sent it from the panel. */
+/**
+ * Who wrote an outbound message: the assistant, a person in the panel, someone in the company's
+ * WhatsApp Business App, or (imported from Kapso history) someone outside the panel.
+ */
 function Author({
   sentBy,
   imported,
@@ -303,6 +307,17 @@ function Author({
       <span className="inline-flex items-center gap-1">
         <BotIcon className="size-3" />
         Asistente ·
+      </span>
+    );
+  }
+  if (sentBy.kind === "whatsapp_app") {
+    return (
+      <span
+        className="inline-flex items-center gap-1 font-medium text-foreground/80"
+        title="Enviado desde la app de WhatsApp Business"
+      >
+        <SmartphoneIcon className="size-3" />
+        Enviado desde WhatsApp Business ·
       </span>
     );
   }

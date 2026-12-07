@@ -101,6 +101,7 @@ export async function syncThreadToCrm(
         sentByEmail: true,
         sentBySupport: true,
         imported: true,
+        sentFromWhatsappApp: true,
         mediaFileName: true,
       },
     });

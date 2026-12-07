@@ -694,7 +694,7 @@ describe("POST /internal/whatsapp/sync-history", () => {
     expect(response.body.assistant.failedOutboundMessages).toBe(0);
   });
 
-  it("returns imported: true on imported messages in the thread view", async () => {
+  it("returns imported: true on imported messages in the thread view, and marks Business App replies", async () => {
     await sync().expect(200);
     const response = await request(app)
       .get(`/internal/threads/${liveThreadId}`)
@@ -710,7 +710,8 @@ describe("POST /internal/whatsapp/sync-history", () => {
       ),
     ).toEqual([
       ["Consulta vieja", true, null],
-      ["Respuesta vieja", true, null],
+      // Kapso says it was written in the WhatsApp Business App.
+      ["Respuesta vieja", true, { kind: "whatsapp_app" }],
       ["Quiero visitar", false, null],
       ["¡Gracias! Un asesor te llama.", false, null],
     ]);

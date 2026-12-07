@@ -310,7 +310,7 @@ describe("fetchKapsoMessageHistory", () => {
     ).rejects.toMatchObject({ status: 429, code: "kapso_rate_limited" });
   });
 
-  it("reads inbound and outbound messages with the contact on the right side", async () => {
+  it("reads inbound and outbound messages with the contact on the right side, and which came from the Business App", async () => {
     const kapso = kapsoPages([
       {
         data: [
@@ -322,6 +322,7 @@ describe("fetchKapsoMessageHistory", () => {
             kapso: {
               direction: "outbound",
               status: "read",
+              origin: "business_app",
               phone_number: "59899111222",
             },
           }),
@@ -354,9 +355,14 @@ describe("fetchKapsoMessageHistory", () => {
         mediaMimeType: null,
         mediaFileName: null,
         status: "read",
+        fromWhatsappApp: true,
         sentAt: new Date(1764000000 * 1000),
       },
-      expect.objectContaining({ waMessageId: "wamid.pending", status: null }),
+      expect.objectContaining({
+        waMessageId: "wamid.pending",
+        status: null,
+        fromWhatsappApp: false,
+      }),
       {
         waMessageId: "wamid.in",
         direction: "inbound",
@@ -369,6 +375,7 @@ describe("fetchKapsoMessageHistory", () => {
         mediaMimeType: null,
         mediaFileName: null,
         status: null,
+        fromWhatsappApp: false,
         sentAt: new Date(1764000000 * 1000),
       },
     ]);

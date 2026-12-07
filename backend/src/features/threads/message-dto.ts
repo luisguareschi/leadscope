@@ -14,6 +14,7 @@ export const messageSelect = {
   sentByEmail: true,
   sentBySupport: true,
   imported: true,
+  sentFromWhatsappApp: true,
 } satisfies Prisma.MessageSelect;
 
 type MessageRow = Prisma.MessageGetPayload<{ select: typeof messageSelect }>;
@@ -22,6 +23,7 @@ export function toMessageDto(message: MessageRow) {
   const {
     sentByEmail,
     sentBySupport,
+    sentFromWhatsappApp,
     mediaPath,
     mediaMimeType,
     mediaFileName,
@@ -35,7 +37,11 @@ export function toMessageDto(message: MessageRow) {
           fileName: mediaFileName ?? null,
         }
       : null,
-    /** Who wrote it in the panel. Null for the assistant, templates, and the lead. */
-    sentBy: sentByEmail ? { email: sentByEmail, support: sentBySupport } : null,
+    /** Which person wrote it, and where. Null for the assistant, templates, and the lead. */
+    sentBy: sentByEmail
+      ? { kind: "panel" as const, email: sentByEmail, support: sentBySupport }
+      : sentFromWhatsappApp
+        ? { kind: "whatsapp_app" as const }
+        : null,
   };
 }
