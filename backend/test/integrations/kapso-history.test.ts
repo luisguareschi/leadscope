@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   fetchKapsoMessageHistory,
   KapsoHistoryError,
+  MAX_RATE_LIMIT_WAIT_MS,
   PAGE_DELAY_MS,
   parseKapsoTime,
   RATE_LIMIT_BACKOFF_MS,
@@ -173,22 +174,31 @@ describe("fetchKapsoMessageHistory", () => {
     expect(result).toMatchObject({ pagesFetched: 2, truncated: false });
   });
 
-  it("stops at the first message older than since and leaves it out", async () => {
+  it("leaves out messages older than since and stops after a page with nothing newer", async () => {
     const at = (seconds: number) => String(seconds);
     const kapso = kapsoPages([
       {
         data: [
           item({ id: "wamid.new", timestamp: at(1_764_000_300) }),
-          item({ id: "wamid.edge", timestamp: at(1_764_000_200) }),
+          item({ id: "wamid.edge", timestamp: at(1_764_000_000) }),
         ],
         next: "c2",
       },
       {
+        // A chat Kapso copied in at connection time, older than the window, among recent ones.
         data: [
           item({ id: "wamid.in", timestamp: at(1_764_000_100) }),
-          item({ id: "wamid.old", timestamp: at(1_763_999_999) }),
+          item({ id: "wamid.backfill", timestamp: at(1_700_000_000) }),
+          item({ id: "wamid.in.2", timestamp: at(1_764_000_050) }),
         ],
         next: "c3",
+      },
+      {
+        data: [
+          item({ id: "wamid.old", timestamp: at(1_763_999_999) }),
+          item({ id: "wamid.older", timestamp: at(1_763_000_000) }),
+        ],
+        next: "c4",
       },
     ]);
     const result = await fetchHistory(
@@ -200,9 +210,10 @@ describe("fetchKapsoMessageHistory", () => {
       "wamid.new",
       "wamid.edge",
       "wamid.in",
+      "wamid.in.2",
     ]);
-    expect(kapso.urls).toHaveLength(2);
-    expect(result).toMatchObject({ pagesFetched: 2, truncated: false });
+    expect(kapso.urls).toHaveLength(3);
+    expect(result).toMatchObject({ pagesFetched: 3, truncated: false });
   });
 
   it("pauses between pages", async () => {
@@ -240,6 +251,28 @@ describe("fetchKapsoMessageHistory", () => {
       [RATE_LIMIT_BACKOFF_MS[1]],
       [PAGE_DELAY_MS],
     ]);
+  });
+
+  it("retries a page as many times as there are backoff steps", async () => {
+    const steps = RATE_LIMIT_BACKOFF_MS.length;
+    const limited = new Set(Array.from({ length: steps }, (_, i) => i + 1));
+    const result = await fetchHistory(rateLimitedKapso(limited).fetchImpl, 2);
+    expect(result).toMatchObject({ pagesFetched: 2, rateLimited: false });
+  });
+
+  it("keeps what it read once the waits add up past the run's budget", async () => {
+    sleep.mockClear();
+    // Every other request is refused with a 60 s Retry-After: each page needs one wait.
+    const limited = new Set(Array.from({ length: 50 }, (_, i) => i * 2 + 1));
+    const result = await fetchHistory(
+      rateLimitedKapso(limited, "60").fetchImpl,
+    );
+    const waited = sleep.mock.calls
+      .map(([ms]) => ms)
+      .filter((ms) => ms !== PAGE_DELAY_MS)
+      .reduce((sum, ms) => sum + ms, 0);
+    expect(waited).toBeLessThanOrEqual(MAX_RATE_LIMIT_WAIT_MS);
+    expect(result).toMatchObject({ pagesFetched: 3, rateLimited: true });
   });
 
   it("follows Kapso's Retry-After, capped at a minute", async () => {

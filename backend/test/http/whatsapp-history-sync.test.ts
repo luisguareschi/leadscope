@@ -613,35 +613,41 @@ describe("POST /internal/whatsapp/sync-history", () => {
     expect(recorded).toMatchObject({ status: "recorded", needsReply: true });
   });
 
-  it("reads only the last 14 days and stops paging there", async () => {
-    const old = inboundItem({
-      id: "wamid.old.1",
-      minutes: 15 * 24 * 60,
-      phone: "59899555444",
-      name: "Fede",
-    });
+  it("reads only the last 14 days and stops after a page with nothing newer", async () => {
+    const old = (id: string, days: number) =>
+      inboundItem({
+        id,
+        minutes: days * 24 * 60,
+        phone: "59899555444",
+        name: "Fede",
+      });
+    const pages = [
+      { data: [...HISTORY, old("wamid.old.1", 15)], next: "p2" },
+      { data: [old("wamid.old.2", 16), old("wamid.old.3", 17)], next: "p3" },
+    ];
     let calls = 0;
     kapsoResponder = () => {
+      const page = pages[calls];
       calls += 1;
-      return calls === 1
-        ? Response.json({ data: [...HISTORY, old], paging: { next: "older" } })
+      return page
+        ? Response.json({ data: page.data, paging: { next: page.next } })
         : Response.json(
             { error: "should not page past the window" },
-            {
-              status: 500,
-            },
+            { status: 500 },
           );
     };
     const response = await sync().expect(200);
     expect(response.body).toMatchObject({
       conversationsFound: 5,
       messagesImported: 13,
-      pagesFetched: 1,
+      pagesFetched: 2,
       rateLimited: false,
     });
-    expect(calls).toBe(1);
+    expect(calls).toBe(2);
     expect(
-      await db.message.count({ where: { waMessageId: "wamid.old.1" } }),
+      await db.message.count({
+        where: { waMessageId: { startsWith: "wamid.old." } },
+      }),
     ).toBe(0);
   });
 

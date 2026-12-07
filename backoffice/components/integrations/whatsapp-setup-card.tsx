@@ -20,6 +20,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { API_URL, ApiError } from "@/lib/api";
+import { cn } from "@/lib/utils";
 import {
   useSaveConfig,
   useSettings,
@@ -157,7 +158,12 @@ function HistorySyncRow({ ready }: { ready: boolean }) {
 
   const runSync = () =>
     sync.mutate(undefined, {
-      onSuccess: (outcome) => toast.success(syncSummary(outcome)),
+      onSuccess: (outcome) =>
+        outcome.rateLimited
+          ? toast.warning(
+              `${syncSummary(outcome)} Kapso cortó la sincronización antes de terminar.`,
+            )
+          : toast.success(syncSummary(outcome)),
       onError: (error) => toast.error(error.message),
     });
 
@@ -186,14 +192,20 @@ function HistorySyncRow({ ready }: { ready: boolean }) {
       {result ? (
         <div
           role="status"
-          className="flex flex-col gap-1 rounded-xl bg-status-ok/5 px-4 py-3 text-[13px] ring-1 ring-status-ok/20"
+          className={cn(
+            "flex flex-col gap-1 rounded-xl px-4 py-3 text-[13px] ring-1",
+            result.rateLimited
+              ? "bg-status-warning/5 ring-status-warning/20"
+              : "bg-status-ok/5 ring-status-ok/20",
+          )}
         >
           <p>{syncSummary(result)}</p>
           {result.rateLimited ? (
             <p className="text-muted-foreground">
               Kapso limitó las consultas y la sincronización se cortó antes de
-              tiempo. Se importaron los mensajes más recientes; vuelve a
-              sincronizar en unos minutos para traer el resto.
+              terminar: solo se importaron los mensajes más recientes. Si faltan
+              chats, vuelve a sincronizar en unos minutos; lo ya importado no se
+              repite.
             </p>
           ) : null}
           {result.truncated ? (
