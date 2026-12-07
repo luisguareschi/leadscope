@@ -461,6 +461,8 @@ export type WhatsappHistorySyncResult = {
   pagesFetched: number;
   /** Stopped at the page limit while Kapso still had older messages. */
   truncated: boolean;
+  /** Kapso kept answering 429: only the newest part of the 14 days was imported. */
+  rateLimited: boolean;
 };
 
 export type IntegrationCheckTarget = "hubspot" | "anthropic" | "forms";

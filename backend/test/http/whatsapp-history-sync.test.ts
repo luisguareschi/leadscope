@@ -395,6 +395,7 @@ describe("POST /internal/whatsapp/sync-history", () => {
       messagesSkipped: 1,
       pagesFetched: 3,
       truncated: false,
+      rateLimited: false,
     });
     // Kapso was only read.
     expect(kapsoCalls.map((call) => call.method)).toEqual([
@@ -610,6 +611,54 @@ describe("POST /internal/whatsapp/sync-history", () => {
       }),
     );
     expect(recorded).toMatchObject({ status: "recorded", needsReply: true });
+  });
+
+  it("reads only the last 14 days and stops paging there", async () => {
+    const old = inboundItem({
+      id: "wamid.old.1",
+      minutes: 15 * 24 * 60,
+      phone: "59899555444",
+      name: "Fede",
+    });
+    let calls = 0;
+    kapsoResponder = () => {
+      calls += 1;
+      return calls === 1
+        ? Response.json({ data: [...HISTORY, old], paging: { next: "older" } })
+        : Response.json(
+            { error: "should not page past the window" },
+            {
+              status: 500,
+            },
+          );
+    };
+    const response = await sync().expect(200);
+    expect(response.body).toMatchObject({
+      conversationsFound: 5,
+      messagesImported: 13,
+      pagesFetched: 1,
+      rateLimited: false,
+    });
+    expect(calls).toBe(1);
+    expect(
+      await db.message.count({ where: { waMessageId: "wamid.old.1" } }),
+    ).toBe(0);
+  });
+
+  it("imports the pages it read when Kapso keeps answering 429", async () => {
+    let calls = 0;
+    kapsoResponder = () => {
+      calls += 1;
+      return calls === 1
+        ? Response.json({ data: HISTORY, paging: { next: "older" } })
+        : Response.json({ error: "Too many requests" }, { status: 429 });
+    };
+    const response = await sync().expect(200);
+    expect(response.body).toMatchObject({
+      messagesImported: 13,
+      pagesFetched: 1,
+      rateLimited: true,
+    });
   });
 
   it("keeps imported threads quiet when the lead writes again", async () => {

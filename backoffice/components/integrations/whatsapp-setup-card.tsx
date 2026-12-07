@@ -164,7 +164,7 @@ function HistorySyncRow({ ready }: { ready: boolean }) {
   return (
     <FieldRow
       label="Historial de WhatsApp"
-      hint="Importa las conversaciones y mensajes previos disponibles en Kapso. Los chats nuevos entran pausados y sin escribir en HubSpot."
+      hint="Importa las conversaciones de los últimos 14 días desde Kapso. Los chats nuevos entran pausados y sin escribir en HubSpot."
     >
       <div>
         <Button
@@ -189,6 +189,13 @@ function HistorySyncRow({ ready }: { ready: boolean }) {
           className="flex flex-col gap-1 rounded-xl bg-status-ok/5 px-4 py-3 text-[13px] ring-1 ring-status-ok/20"
         >
           <p>{syncSummary(result)}</p>
+          {result.rateLimited ? (
+            <p className="text-muted-foreground">
+              Kapso limitó las consultas y la sincronización se cortó antes de
+              tiempo. Se importaron los mensajes más recientes; vuelve a
+              sincronizar en unos minutos para traer el resto.
+            </p>
+          ) : null}
           {result.truncated ? (
             <p className="text-muted-foreground">
               Se alcanzó el límite máximo de páginas por sincronización.
