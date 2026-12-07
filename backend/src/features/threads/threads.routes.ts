@@ -4,6 +4,8 @@ import { singleFileUpload } from "../knowledge/upload-middleware.js";
 import { assignThreadController } from "./assign-thread.controller.js";
 import { changeStageController } from "./change-stage.controller.js";
 import { clearNeedsHumanController } from "./clear-needs-human.controller.js";
+import { createThreadNoteController } from "./create-thread-note.controller.js";
+import { deleteThreadNoteController } from "./delete-thread-note.controller.js";
 import { deleteThreadController } from "./delete-thread.controller.js";
 import { downloadMessageMediaController } from "./download-message-media.controller.js";
 import { getThreadController } from "./get-thread.controller.js";
@@ -15,6 +17,8 @@ import { resumeThreadController } from "./resume-thread.controller.js";
 import { retryCrmSyncController } from "./retry-crm-sync.controller.js";
 import { sendMessageController } from "./send-message.controller.js";
 import { takeThreadController } from "./take-thread.controller.js";
+import { updateThreadLeadController } from "./update-thread-lead.controller.js";
+import { updateThreadNoteController } from "./update-thread-note.controller.js";
 
 /** Runs multer only for multipart/form-data requests; leaves JSON requests untouched. */
 const optionalFileUpload: RequestHandler = (req, res, next) => {
@@ -43,6 +47,10 @@ export function threadsRoutes(ctx: AppContext): Router {
   router.post("/:id/assign", assignThreadController(ctx));
   router.post("/:id/stage", changeStageController(ctx));
   router.post("/:id/messages", optionalFileUpload, sendMessageController(ctx));
+  router.post("/:id/notes", createThreadNoteController(ctx));
+  router.patch("/:id/notes/:noteId", updateThreadNoteController(ctx));
+  router.delete("/:id/notes/:noteId", deleteThreadNoteController(ctx));
+  router.patch("/:id", updateThreadLeadController(ctx));
   router.delete("/:id", deleteThreadController(ctx));
   return router;
 }

@@ -9,6 +9,7 @@ import { Panel, StatusDot, StatusPill, type Tone } from "@/components/panel";
 import { ChatTranscript } from "@/components/threads/chat-transcript";
 import { LeadAvatar } from "@/components/threads/lead-avatar";
 import { LeadDetails } from "@/components/threads/lead-details";
+import { revealNote } from "@/components/threads/thread-note";
 import { MessageComposer } from "@/components/threads/message-composer";
 import {
   BotBadge,
@@ -89,6 +90,14 @@ function attentionTone(thread: Thread | undefined): Tone | null {
   if (thread.crm?.status === "failed") return "error";
   if (thread.needsHuman) return "warning";
   return null;
+}
+
+function conversationDescription(messages: number, notes: number): string {
+  const messageCount =
+    messages === 1 ? "1 mensaje" : `${formatNumber(messages)} mensajes`;
+  if (notes === 0) return messageCount;
+  const noteCount = notes === 1 ? "1 nota" : `${formatNumber(notes)} notas`;
+  return `${messageCount} · ${noteCount}`;
 }
 
 export default function ThreadPage() {
@@ -222,9 +231,7 @@ export default function ThreadPage() {
           title="Conversación"
           description={
             data
-              ? data.messages.length === 1
-                ? "1 mensaje"
-                : `${formatNumber(data.messages.length)} mensajes`
+              ? conversationDescription(data.messages.length, data.notes.length)
               : undefined
           }
           actions={
@@ -241,6 +248,11 @@ export default function ThreadPage() {
               <ChatTranscript
                 threadId={data.thread.id}
                 messages={data.messages}
+                notes={data.notes}
+                onNoteOpen={(noteId) => {
+                  setView("lead");
+                  revealNote(noteId);
+                }}
               />
             ) : (
               <div className="flex flex-col gap-3 p-5">
@@ -256,6 +268,7 @@ export default function ThreadPage() {
           <LeadDetails
             thread={thread}
             fields={data.fields}
+            notes={data.notes}
             className={cn(
               "max-lg:mx-3 max-lg:mb-[max(1rem,var(--safe-bottom))]",
               view !== "lead" && "max-lg:hidden",

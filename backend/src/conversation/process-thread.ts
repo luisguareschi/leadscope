@@ -642,6 +642,15 @@ async function runTurn(
   const handedOff =
     decision.stage === "to_contact" && thread.stage !== "to_contact";
   const qualifiedAt = pending.at(-1)?.sentAt ?? sentAt;
+  // Only what this turn changed is written, merged into the row as it is now, so a person who
+  // edited the lead's data while the model was answering keeps their edit.
+  const collectedBefore = collectedOf(thread.collected);
+  const collectedChanges = Object.fromEntries(
+    Object.entries(decision.fields.collected).filter(
+      ([key, value]) => collectedBefore[key] !== value,
+    ),
+  );
+  const callTimeChanged = decision.fields.callTime !== thread.callTime;
 
   await ctx.db.$transaction([
     ...attempted.map((bubble) =>
@@ -666,13 +675,18 @@ async function runTurn(
     ctx.db.thread.update({
       where: { id: threadId },
       data: {
-        collected: decision.fields.collected,
-        callTime: decision.fields.callTime,
+        ...(callTimeChanged ? { callTime: decision.fields.callTime } : {}),
         summary: decision.summary,
         ...(needsHumanReason ? { needsHuman: true, needsHumanReason } : {}),
         ...(crmAction ? crmRequest(crmAction) : {}),
       },
     }),
+    ...(Object.keys(collectedChanges).length > 0
+      ? [
+          ctx.db
+            .$executeRaw`UPDATE "Thread" SET "collected" = "collected" || ${JSON.stringify(collectedChanges)}::jsonb WHERE "id" = ${threadId}`,
+        ]
+      : []),
     // Conditional so an earlier bubble never clobbers a newer advisor takeover or inbound message.
     ctx.db.thread.updateMany({
       where: {
