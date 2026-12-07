@@ -91,6 +91,14 @@ function attentionTone(thread: Thread | undefined): Tone | null {
   return null;
 }
 
+function conversationDescription(messages: number, notes: number): string {
+  const messageCount =
+    messages === 1 ? "1 mensaje" : `${formatNumber(messages)} mensajes`;
+  if (notes === 0) return messageCount;
+  const noteCount = notes === 1 ? "1 nota" : `${formatNumber(notes)} notas`;
+  return `${messageCount} · ${noteCount}`;
+}
+
 export default function ThreadPage() {
   const { id } = useParams<{ id: string }>();
   const query = useThread(id);
@@ -222,9 +230,7 @@ export default function ThreadPage() {
           title="Conversación"
           description={
             data
-              ? data.messages.length === 1
-                ? "1 mensaje"
-                : `${formatNumber(data.messages.length)} mensajes`
+              ? conversationDescription(data.messages.length, data.notes.length)
               : undefined
           }
           actions={
@@ -241,6 +247,7 @@ export default function ThreadPage() {
               <ChatTranscript
                 threadId={data.thread.id}
                 messages={data.messages}
+                notes={data.notes}
               />
             ) : (
               <div className="flex flex-col gap-3 p-5">

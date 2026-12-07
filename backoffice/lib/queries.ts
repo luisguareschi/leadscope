@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  type QueryClient,
   useInfiniteQuery,
   useMutation,
   useQuery,
@@ -23,6 +24,7 @@ import type {
   KnowledgeFolder,
   KnowledgeList,
   KnowledgeVisibility,
+  LeadField,
   LeadStage,
   CompaniesList,
   CompanyConfig,
@@ -45,6 +47,7 @@ import type {
   Thread,
   ThreadDetail,
   ThreadFilters,
+  ThreadNote,
   ThreadsPage,
   ThreadsSummary,
   HubspotSettings,
@@ -55,6 +58,7 @@ import type {
   CompanyMetrics,
   TestTurnRequest,
   TestTurnResponse,
+  UpdateThreadLeadInput,
 } from "./types";
 
 /** Lists refresh every 10 s and an open conversation every 5 s; at this volume polling is enough. */
@@ -295,6 +299,91 @@ export function useFetchBlob() {
     },
     [getToken, email],
   );
+}
+
+/** Applies a write to the open thread right away; the next poll confirms it. */
+function patchThreadDetail(
+  client: QueryClient,
+  id: string,
+  apply: (detail: ThreadDetail) => ThreadDetail,
+) {
+  client.setQueryData<ThreadDetail>(["threads", "detail", id], (detail) =>
+    detail ? apply(detail) : detail,
+  );
+  return client.invalidateQueries({ queryKey: ["threads", "detail", id] });
+}
+
+/** An internal note: the team sees it, the lead and the assistant never do. */
+export function useCreateThreadNote(threadId: string) {
+  const api = useApi();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (body: string) =>
+      api<{ note: ThreadNote }>(`/internal/threads/${threadId}/notes`, {
+        method: "POST",
+        body: JSON.stringify({ body }),
+      }),
+    onSuccess: ({ note }) =>
+      patchThreadDetail(client, threadId, (detail) => ({
+        ...detail,
+        notes: detail.notes.some((item) => item.id === note.id)
+          ? detail.notes.map((item) => (item.id === note.id ? note : item))
+          : [...detail.notes, note],
+      })),
+  });
+}
+
+export function useUpdateThreadNote(threadId: string) {
+  const api = useApi();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ noteId, body }: { noteId: string; body: string }) =>
+      api<{ note: ThreadNote }>(
+        `/internal/threads/${threadId}/notes/${noteId}`,
+        { method: "PATCH", body: JSON.stringify({ body }) },
+      ),
+    onSuccess: ({ note }) =>
+      patchThreadDetail(client, threadId, (detail) => ({
+        ...detail,
+        notes: detail.notes.map((item) => (item.id === note.id ? note : item)),
+      })),
+  });
+}
+
+export function useDeleteThreadNote(threadId: string) {
+  const api = useApi();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (noteId: string) =>
+      api<void>(`/internal/threads/${threadId}/notes/${noteId}`, {
+        method: "DELETE",
+      }),
+    onSuccess: (_data, noteId) =>
+      patchThreadDetail(client, threadId, (detail) => ({
+        ...detail,
+        notes: detail.notes.filter((item) => item.id !== noteId),
+      })),
+  });
+}
+
+/** A person edits the lead's contact or collected items; the list shows the new name and email. */
+export function useUpdateThreadLead(threadId: string) {
+  const api = useApi();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: UpdateThreadLeadInput) =>
+      api<{ thread: Thread; fields: LeadField[] }>(
+        `/internal/threads/${threadId}`,
+        { method: "PATCH", body: JSON.stringify(input) },
+      ),
+    onSuccess: ({ thread, fields }) => {
+      client.setQueryData<ThreadDetail>(
+        ["threads", "detail", threadId],
+        (detail) => (detail ? { ...detail, thread, fields } : detail),
+      );
+      return client.invalidateQueries({ queryKey: ["threads"] });
+    },
+  });
 }
 
 export function useDeleteThread() {

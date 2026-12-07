@@ -32,6 +32,7 @@ function searchWhere(search: string | undefined): Prisma.ThreadWhereInput {
   return {
     OR: [
       { name: { contains: term, mode: "insensitive" } },
+      { email: { contains: term, mode: "insensitive" } },
       ...(handle
         ? [{ username: { contains: handle, mode: "insensitive" as const } }]
         : []),

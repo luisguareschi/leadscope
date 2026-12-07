@@ -111,6 +111,25 @@ export type ThreadDetail = {
   thread: Thread;
   fields: LeadField[];
   messages: ChatMessage[];
+  notes: ThreadNote[];
+};
+
+/** An internal note on a thread: only the company's team sees it, never the lead or the assistant. */
+export type ThreadNote = {
+  id: string;
+  body: string;
+  /** `support` when a platform admin wrote it through support access. */
+  author: { email: string; support: boolean };
+  createdAt: string;
+  updatedAt: string;
+};
+
+/** A person corrects the lead's contact or collected items. Null clears a value. */
+export type UpdateThreadLeadInput = {
+  name?: string | null;
+  email?: string | null;
+  callTime?: string | null;
+  collected?: Record<string, string | null>;
 };
 
 export type ChatMessage = {

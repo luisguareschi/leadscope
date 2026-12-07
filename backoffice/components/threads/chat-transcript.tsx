@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import {
   BotIcon,
   CheckCheckIcon,
@@ -28,8 +28,9 @@ import { formatDayLabel, formatTime } from "@/lib/format";
 import { useFetchBlob } from "@/lib/queries";
 import { operatorName } from "@/lib/thread-status";
 import { cn } from "@/lib/utils";
-import type { ChatMessage } from "@/lib/types";
+import type { ChatMessage, ThreadNote } from "@/lib/types";
 import { renderWhatsapp } from "@/lib/whatsapp-format";
+import { ThreadNoteCard } from "./thread-note";
 
 const TYPE_META: Record<string, { label: string; icon: React.ReactNode }> = {
   audio: { label: "Audio", icon: <MicIcon /> },
@@ -305,9 +306,38 @@ function Author({ sentBy }: { sentBy: ChatMessage["sentBy"] }) {
   );
 }
 
+type TimelineItem =
+  | { kind: "message"; at: string; message: ChatMessage }
+  | { kind: "note"; at: string; note: ThreadNote };
+
+const NO_NOTES: ThreadNote[] = [];
+
+/** Messages and internal notes in the order they happened. */
+function timeline(
+  messages: ChatMessage[],
+  notes: ThreadNote[],
+): TimelineItem[] {
+  const items: TimelineItem[] = [
+    ...messages.map((message) => ({
+      kind: "message" as const,
+      at: message.sentAt,
+      message,
+    })),
+    ...notes.map((note) => ({
+      kind: "note" as const,
+      at: note.createdAt,
+      note,
+    })),
+  ];
+  return items.sort(
+    (a, b) => new Date(a.at).getTime() - new Date(b.at).getTime(),
+  );
+}
+
 export function ChatTranscript({
   threadId,
   messages,
+  notes = NO_NOTES,
   after,
   children,
   showDelivery = true,
@@ -315,6 +345,8 @@ export function ChatTranscript({
 }: {
   threadId?: string;
   messages: ChatMessage[];
+  /** The team's internal notes, between the messages. They need `threadId` to be edited. */
+  notes?: ThreadNote[];
   /**
    * Which direction sits on the right. The panel writes as the company, so outbound by default;
    * in the test chat the person plays the lead, so their (inbound) messages go right.
@@ -329,7 +361,12 @@ export function ChatTranscript({
 }) {
   const bottom = useRef<HTMLDivElement>(null);
   const [preview, setPreview] = useState<MediaPreviewItem | null>(null);
-  const count = messages.length;
+  const visibleNotes = threadId ? notes : NO_NOTES;
+  const items = useMemo(
+    () => timeline(messages, visibleNotes),
+    [messages, visibleNotes],
+  );
+  const count = items.length;
   // A reply can replace "Escribiendo…" in the same render that adds it, leaving the count as is.
   const trailing = Boolean(children);
 
@@ -337,19 +374,20 @@ export function ChatTranscript({
   useEffect(() => {
     const scroller = bottom.current?.closest("[data-chat-scroll]");
     if (scroller) scroller.scrollTop = scroller.scrollHeight;
-  }, [count, trailing]);
+  }, [threadId, count, trailing]);
 
-  const days = messages.map((message) => formatDayLabel(message.sentAt));
+  const days = items.map((item) => formatDayLabel(item.at));
   return (
     <>
       <div className="flex flex-col px-3 pt-2 pb-5 lg:px-5">
-        {messages.map((message, index) => {
+        {items.map((item, index) => {
           const day = days[index]!;
           const showDay = index === 0 || days[index - 1] !== day;
-          const continued =
-            !showDay && messages[index - 1]?.direction === message.direction;
+          const previous = items[index - 1];
+          const key =
+            item.kind === "note" ? `note-${item.note.id}` : item.message.id;
           return (
-            <Fragment key={message.id}>
+            <Fragment key={key}>
               {showDay ? (
                 <div className="mt-5 mb-1 flex justify-center">
                   <span className="rounded-full bg-card px-3 py-1 text-xs font-medium text-muted-foreground ring-1 ring-border/60 dark:bg-secondary dark:ring-0">
@@ -357,15 +395,27 @@ export function ChatTranscript({
                   </span>
                 </div>
               ) : null}
-              <Bubble
-                threadId={threadId}
-                message={message}
-                continued={continued}
-                showDelivery={showDelivery}
-                rightSide={rightSide}
-                onPreview={setPreview}
-              />
-              {after?.(message)}
+              {item.kind === "note" ? (
+                threadId ? (
+                  <ThreadNoteCard threadId={threadId} note={item.note} />
+                ) : null
+              ) : (
+                <>
+                  <Bubble
+                    threadId={threadId}
+                    message={item.message}
+                    continued={
+                      !showDay &&
+                      previous?.kind === "message" &&
+                      previous.message.direction === item.message.direction
+                    }
+                    showDelivery={showDelivery}
+                    rightSide={rightSide}
+                    onPreview={setPreview}
+                  />
+                  {after?.(item.message)}
+                </>
+              )}
             </Fragment>
           );
         })}
