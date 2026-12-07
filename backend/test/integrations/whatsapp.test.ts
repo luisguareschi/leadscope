@@ -132,6 +132,20 @@ describe("parseKapsoWebhook", () => {
     ]);
   });
 
+  it("still reads a message whose optional Kapso extras have an unexpected shape", () => {
+    const event = receivedEvent({
+      kapso: {
+        direction: "inbound",
+        origin: "cloud_api",
+        content: 42,
+        statuses: null,
+      },
+    });
+    expect(
+      parseKapsoWebhook(RECEIVED, event).messages.map((m) => m.body),
+    ).toEqual(["Hello"]);
+  });
+
   it("skips history sync, passive messages, and senders with no phone or BSUID", () => {
     const skipped = [
       receivedEvent({

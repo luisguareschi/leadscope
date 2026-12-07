@@ -701,6 +701,27 @@ describe("form-lead hook", () => {
     expect(ctx.integrations.fakes.channel.sent).toHaveLength(1);
   });
 
+  it("treats a form as how the lead arrived when the company had only written from the Business App", async () => {
+    await postWebhook(
+      kapsoBusinessAppMessage({ phoneNumberId: "PNID", to: "59899111222" }),
+      { event: "whatsapp.message.sent" },
+    ).expect(200);
+    expect(await db.thread.findFirstOrThrow()).toMatchObject({
+      source: "whatsapp",
+      lastInboundAt: null,
+    });
+
+    await request(app)
+      .post(hook)
+      .set("X-LeadScope-Secret", "form-secret")
+      .send({ phone: "099 111 222", firstname: "Ana" })
+      .expect(200);
+    expect(await db.thread.count()).toBe(1);
+    expect(await db.thread.findFirstOrThrow()).toMatchObject({
+      source: "form",
+    });
+  });
+
   it("writes the form lead to the CRM when it arrives, once", async () => {
     await request(app)
       .post(hook)

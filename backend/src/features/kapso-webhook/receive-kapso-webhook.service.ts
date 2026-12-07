@@ -110,7 +110,6 @@ export async function receiveKapsoWebhook(
     const result = await recordOutboundEcho(ctx, echo);
     if (result.status === "recorded") threadIds.delete(result.threadId);
   }
-  // After the echoes, so receipts in the same batch find them.
   for (const status of statuses) {
     if (!ownNumber(status.phoneNumberId)) continue;
     await applyStatusUpdate(ctx, company.id, status);

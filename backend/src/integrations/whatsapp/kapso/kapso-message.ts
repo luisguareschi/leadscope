@@ -29,10 +29,12 @@ export const kapsoExtensionSchema = z
     username: z.string().nullish(),
     transcript: transcriptSchema,
     /** Plain text Kapso adds to some messages, such as Business App echoes. */
-    content: z.string().nullish(),
+    // Optional extras: an unexpected shape here must never make Kapso's message unreadable.
+    content: z.string().nullish().catch(undefined),
     statuses: z
       .array(z.object({ recipient_id: z.string().nullish() }).loose())
-      .optional(),
+      .nullish()
+      .catch(undefined),
     media_url: z.string().nullish(),
     media_data: z
       .object({

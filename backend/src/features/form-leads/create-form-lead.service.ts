@@ -81,12 +81,21 @@ async function upsertFormThread(
         ...(lead.crmContactId ? { crmContactId: lead.crmContactId } : {}),
       },
     });
+  let thread;
   try {
-    return await upsert();
+    thread = await upsert();
   } catch (error) {
-    if (isUniqueViolation(error)) return upsert();
-    throw error;
+    if (!isUniqueViolation(error)) throw error;
+    thread = await upsert();
   }
+  // The company had only written from the WhatsApp Business App: the form is how this lead arrived.
+  if (thread.source === "whatsapp" && thread.lastInboundAt === null) {
+    thread = await ctx.db.thread.update({
+      where: { id: thread.id },
+      data: { source: "form" },
+    });
+  }
+  return thread;
 }
 
 /** A lead filled a form: send the approved welcome template once, then the normal flow takes over. */
