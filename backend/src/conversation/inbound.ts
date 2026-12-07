@@ -293,7 +293,10 @@ async function recordOnce(
           where: { id: match.existing.id },
           data: {
             ...match.identity,
-            ...(message.profileName ? { name: message.profileName } : {}),
+            // The profile name only fills an empty name: a name a person edited in the panel stays.
+            ...(!match.existing.name && message.profileName
+              ? { name: message.profileName }
+              : {}),
             lastInboundAt: message.sentAt,
             lastMessageAt: message.sentAt,
             lastMessagePreview: preview,

@@ -51,6 +51,7 @@ model Company {
   adminAuditEntries      AdminAuditEntry[]
   settingsVersions       CompanySettingsVersion[]
   leadStageChanges       LeadStageChange[]
+  threadNotes            ThreadNote[]
 }
 
 /// Maps a backoffice login to the one company it belongs to.
@@ -77,6 +78,7 @@ model Operator {
   stageChangedThreads Thread[]          @relation("ThreadStageChangedBy")
   stageChanges        LeadStageChange[]
   sentMessages        Message[]
+  threadNotes         ThreadNote[]
 
   @@unique([companyId, email])
   @@unique([companyId, supabaseUserId])
@@ -245,6 +247,7 @@ model Thread {
   messages            Message[]
   stageChanges        LeadStageChange[]
   llmUsages           LlmUsage[]
+  threadNotes         ThreadNote[]
 
   @@unique([companyId, phone])
   @@unique([companyId, bsuid])
@@ -276,6 +279,30 @@ model LeadStageChange {
   @@index([threadId, createdAt])
   @@index([companyId])
   @@index([changedById])
+}
+
+/// An internal note operators write on a thread. Never sent to the lead, and never part of the
+/// model's history, follow-ups, metrics, or HubSpot: it lives apart from `Message` on purpose.
+model ThreadNote {
+  id            String    @id @default(cuid())
+  companyId     String
+  threadId      String
+  body          String    @db.Text
+  /// Null through support access, or once that operator is deleted.
+  authorId      String?
+  /// Who wrote it, kept when that operator is deleted or when it was a platform admin.
+  authorEmail   String
+  /// A platform admin wrote it from inside the company (also in AdminAuditEntry).
+  authorSupport Boolean   @default(false)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  company       Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  thread        Thread    @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  author        Operator? @relation(fields: [authorId], references: [id], onDelete: SetNull)
+
+  @@index([threadId, createdAt])
+  @@index([companyId])
+  @@index([authorId])
 }
 
 enum MessageDirection {

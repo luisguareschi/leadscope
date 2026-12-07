@@ -161,7 +161,7 @@ export function buildCrmSummary(input: {
     !thread.phone && thread.bsuid
       ? `ID de WhatsApp (BSUID): ${thread.bsuid}`
       : null,
-    `Nombre en WhatsApp: ${thread.name ?? "—"}`,
+    `Nombre: ${thread.name ?? "—"}`,
     thread.email ? `Email: ${thread.email}` : null,
     `Contacto preferido: ${thread.callTime ?? "—"}`,
     thread.needsHuman && thread.needsHumanReason
