@@ -12,16 +12,12 @@ import { toast } from "sonner";
 import {
   ALargeSmallIcon,
   BoldIcon,
-  CheckIcon,
   ClockIcon,
   FileTextIcon,
   FolderOpenIcon,
   ItalicIcon,
-  LockIcon,
   PaperclipIcon,
-  ReplyIcon,
   SendHorizontalIcon,
-  StickyNoteIcon,
   StrikethroughIcon,
   TimerOffIcon,
   UploadIcon,
@@ -39,7 +35,6 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Spinner } from "@/components/ui/spinner";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import {
   Tooltip,
@@ -47,15 +42,9 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { formatBytes } from "@/lib/format";
-import {
-  useCreateThreadNote,
-  useKnowledgeFiles,
-  useMe,
-  useSendMessage,
-} from "@/lib/queries";
+import { useKnowledgeFiles, useMe, useSendMessage } from "@/lib/queries";
 import type { KnowledgeFile, Thread } from "@/lib/types";
 import { toggleMarker, type WhatsappMarker } from "@/lib/whatsapp-format";
-import { NOTE_MAX_CHARS } from "./thread-note";
 
 /** WhatsApp's limit for one text message. Mirrors the backend. */
 const MAX_CHARS = 4096;
@@ -106,15 +95,6 @@ function subscribeTouch(onChange: () => void) {
   const query = window.matchMedia(TOUCH_QUERY);
   query.addEventListener("change", onChange);
   return () => query.removeEventListener("change", onChange);
-}
-
-/** A phone keyboard has no Shift+Enter: there Enter is a new line and the button sends. */
-function useTouchInput(): boolean {
-  return useSyncExternalStore(
-    subscribeTouch,
-    () => window.matchMedia(TOUCH_QUERY).matches,
-    () => false,
-  );
 }
 
 function useNow(intervalMs: number): number {
@@ -200,13 +180,7 @@ function AttachMenu({
  * Writes text or sends files (direct upload or public Conocimiento files) to the lead from the
  * company's WhatsApp number. Sending pauses the assistant and assigns an unassigned thread.
  */
-function ReplyComposer({
-  thread,
-  hidden,
-}: {
-  thread: Thread;
-  hidden: boolean;
-}) {
+export function MessageComposer({ thread }: { thread: Thread }) {
   const me = useMe();
   const knowledge = useKnowledgeFiles();
   const send = useSendMessage(thread.id);
@@ -220,7 +194,12 @@ function ReplyComposer({
     () => /Mac|iPhone|iPad/.test(navigator.userAgent),
     () => false,
   );
-  const touch = useTouchInput();
+  // A phone keyboard has no Shift+Enter: there Enter is a new line and the button sends.
+  const touch = useSyncExternalStore(
+    subscribeTouch,
+    () => window.matchMedia(TOUCH_QUERY).matches,
+    () => false,
+  );
   const input = useRef<HTMLTextAreaElement>(null);
   const now = useNow(30_000);
 
@@ -348,7 +327,8 @@ function ReplyComposer({
   );
 
   return (
-    <div hidden={hidden} className="flex flex-col gap-2 max-lg:gap-1.5">
+    // Below lg the composer sits on the bottom edge of the screen: clear the home indicator.
+    <div className="flex flex-col gap-2 bg-card px-4 py-3 max-lg:gap-1.5 max-lg:px-3 max-lg:pt-2 max-lg:pb-[max(0.75rem,var(--safe-bottom))]">
       {!open ? (
         <p
           role="status"
@@ -535,134 +515,6 @@ function ReplyComposer({
           </span>
         </div>
       ) : null}
-    </div>
-  );
-}
-
-/** An internal note: the team sees it in the conversation, the lead and the assistant never do. */
-function NoteComposer({ thread, hidden }: { thread: Thread; hidden: boolean }) {
-  const create = useCreateThreadNote(thread.id);
-  const touch = useTouchInput();
-  const [draft, setDraft] = useState("");
-  const input = useRef<HTMLTextAreaElement>(null);
-  const text = draft.trim();
-  const tooLong = text.length > NOTE_MAX_CHARS;
-
-  // Choosing the Nota interna tab puts the cursor in the note.
-  useEffect(() => {
-    if (!hidden) input.current?.focus();
-  }, [hidden]);
-  const canSave = text.length > 0 && !tooLong && !create.isPending;
-
-  const submit = () => {
-    if (!canSave) return;
-    create.mutate(text, {
-      onSuccess: () => {
-        setDraft("");
-        toast.success("Nota interna guardada.");
-      },
-      onError: (error) => toast.error(error.message),
-    });
-  };
-
-  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.nativeEvent.isComposing) return;
-    if (event.key === "Enter" && !event.shiftKey && !touch) {
-      event.preventDefault();
-      submit();
-    }
-  };
-
-  return (
-    <div hidden={hidden} className="flex flex-col gap-2 max-lg:gap-1.5">
-      <div className="flex items-end gap-2 rounded-2xl border border-amber-300/80 bg-amber-50/80 p-1.5 pl-0 transition-[box-shadow,border-color] focus-within:border-amber-400 focus-within:ring-3 focus-within:ring-amber-400/25 dark:border-amber-500/35 dark:bg-amber-950/30 dark:focus-within:border-amber-400/60">
-        <Textarea
-          ref={input}
-          value={draft}
-          onChange={(event) => setDraft(event.target.value)}
-          onKeyDown={onKeyDown}
-          rows={1}
-          enterKeyHint={touch ? "enter" : "done"}
-          aria-label="Nota interna"
-          aria-invalid={tooLong ? true : undefined}
-          placeholder="Escribe una nota interna…"
-          className="max-h-40 min-h-9 resize-none border-0 bg-transparent py-1.5 shadow-none focus-visible:ring-0 max-lg:max-h-28 max-lg:min-h-10 max-lg:py-2"
-        />
-        <Button
-          type="button"
-          size="icon-sm"
-          className="bg-amber-400 text-amber-950 hover:bg-amber-400/85 max-lg:size-10"
-          aria-label="Guardar nota"
-          disabled={!canSave}
-          onClick={submit}
-        >
-          {create.isPending ? <Spinner /> : <CheckIcon />}
-        </Button>
-      </div>
-      <p className="flex min-w-0 items-center justify-between gap-x-4 px-1 text-xs text-muted-foreground lg:px-0">
-        <span className="inline-flex min-w-0 items-center gap-1.5">
-          <LockIcon className="size-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
-          <span className="truncate lg:hidden">
-            Solo visible para tu equipo.
-          </span>
-          <span className="max-lg:hidden">
-            Solo visible para tu equipo. No se envía al lead ni pausa el
-            asistente.
-          </span>
-        </span>
-        {tooLong ? (
-          <span className="shrink-0 text-destructive tabular-nums">
-            {text.length} / {NOTE_MAX_CHARS} caracteres
-          </span>
-        ) : touch ? null : (
-          <span className="shrink-0 text-[11px] max-lg:hidden">
-            Enter para guardar · Shift+Enter nueva línea
-          </span>
-        )}
-      </p>
-    </div>
-  );
-}
-
-type ComposerMode = "reply" | "note";
-
-/**
- * Under the conversation: a reply to the lead over WhatsApp, or an internal note for the team.
- * Notes work with the 24 h window closed. Both stay mounted so switching keeps each draft.
- */
-export function MessageComposer({ thread }: { thread: Thread }) {
-  const [mode, setMode] = useState<ComposerMode>("reply");
-  return (
-    // Below lg the composer sits on the bottom edge of the screen: clear the home indicator.
-    <div className="flex flex-col gap-2 bg-card px-4 py-3 max-lg:gap-1.5 max-lg:px-3 max-lg:pt-2 max-lg:pb-[max(0.75rem,var(--safe-bottom))]">
-      <Tabs
-        value={mode}
-        onValueChange={(value) => {
-          if (value === "reply" || value === "note") setMode(value);
-        }}
-        className="w-fit"
-      >
-        <TabsList aria-label="Tipo de mensaje" className="h-8!">
-          <TabsTrigger
-            value="reply"
-            type="button"
-            className="px-2.5 text-[13px]"
-          >
-            <ReplyIcon className="size-3.5" />
-            Responder
-          </TabsTrigger>
-          <TabsTrigger
-            value="note"
-            type="button"
-            className="px-2.5 text-[13px] data-active:bg-amber-100/80 data-active:text-amber-900 dark:data-active:bg-amber-500/20 dark:data-active:text-amber-200"
-          >
-            <StickyNoteIcon className="size-3.5" />
-            Nota interna
-          </TabsTrigger>
-        </TabsList>
-      </Tabs>
-      <ReplyComposer thread={thread} hidden={mode !== "reply"} />
-      <NoteComposer thread={thread} hidden={mode !== "note"} />
     </div>
   );
 }

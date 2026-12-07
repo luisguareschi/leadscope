@@ -30,7 +30,7 @@ import { operatorName } from "@/lib/thread-status";
 import { cn } from "@/lib/utils";
 import type { ChatMessage, ThreadNote } from "@/lib/types";
 import { renderWhatsapp } from "@/lib/whatsapp-format";
-import { ThreadNoteCard } from "./thread-note";
+import { NoteMarker } from "./thread-note";
 
 const TYPE_META: Record<string, { label: string; icon: React.ReactNode }> = {
   audio: { label: "Audio", icon: <MicIcon /> },
@@ -338,6 +338,7 @@ export function ChatTranscript({
   threadId,
   messages,
   notes = NO_NOTES,
+  onNoteOpen,
   after,
   children,
   showDelivery = true,
@@ -345,8 +346,10 @@ export function ChatTranscript({
 }: {
   threadId?: string;
   messages: ChatMessage[];
-  /** The team's internal notes, between the messages. They need `threadId` to be edited. */
+  /** Where the team wrote internal notes, as small markers between the messages. */
   notes?: ThreadNote[];
+  /** Shows a note in the Lead panel when its marker is clicked. */
+  onNoteOpen?: (noteId: string) => void;
   /**
    * Which direction sits on the right. The panel writes as the company, so outbound by default;
    * in the test chat the person plays the lead, so their (inbound) messages go right.
@@ -361,11 +364,7 @@ export function ChatTranscript({
 }) {
   const bottom = useRef<HTMLDivElement>(null);
   const [preview, setPreview] = useState<MediaPreviewItem | null>(null);
-  const visibleNotes = threadId ? notes : NO_NOTES;
-  const items = useMemo(
-    () => timeline(messages, visibleNotes),
-    [messages, visibleNotes],
-  );
+  const items = useMemo(() => timeline(messages, notes), [messages, notes]);
   const count = items.length;
   // A reply can replace "Escribiendo…" in the same render that adds it, leaving the count as is.
   const trailing = Boolean(children);
@@ -396,9 +395,7 @@ export function ChatTranscript({
                 </div>
               ) : null}
               {item.kind === "note" ? (
-                threadId ? (
-                  <ThreadNoteCard threadId={threadId} note={item.note} />
-                ) : null
+                <NoteMarker note={item.note} onOpen={onNoteOpen} />
               ) : (
                 <>
                   <Bubble

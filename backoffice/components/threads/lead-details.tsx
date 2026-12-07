@@ -26,10 +26,12 @@ import type {
   CrmStatus,
   LeadField,
   Thread,
+  ThreadNote,
   UpdateThreadLeadInput,
 } from "@/lib/types";
 import { FollowUpGroup } from "./follow-up-group";
 import { BotBadge } from "./status-badge";
+import { ThreadNotes } from "./thread-note";
 import { useThreadActionWithToast } from "./use-thread-action";
 
 export function Group({
@@ -694,11 +696,14 @@ function SummaryGroup({ summary }: { summary: string | null }) {
 export function LeadDetails({
   thread,
   fields,
+  notes,
   className,
 }: {
   thread: Thread;
   /** The company's items with the lead's values, from the thread view. */
   fields: LeadField[];
+  /** The team's internal notes, oldest first (as the API returns them). */
+  notes: ThreadNote[];
   className?: string;
 }) {
   // What needs action goes first; a HubSpot that is fine is reference, at the end.
@@ -718,6 +723,18 @@ export function LeadDetails({
         <FollowUpGroup thread={thread} />
         {crm && crmFailed ? <HubSpotGroup thread={thread} crm={crm} /> : null}
         <SummaryGroup summary={thread.summary} />
+        <Group
+          title="Notas internas"
+          aside={
+            notes.length > 0 ? (
+              <span className="text-xs text-muted-foreground tabular-nums">
+                {notes.length}
+              </span>
+            ) : null
+          }
+        >
+          <ThreadNotes key={thread.id} threadId={thread.id} notes={notes} />
+        </Group>
         {/* A new thread starts with its editors closed. */}
         <LeadDataGroup
           key={`data-${thread.id}`}
