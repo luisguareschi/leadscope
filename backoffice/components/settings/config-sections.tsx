@@ -481,6 +481,13 @@ function MessagesSection() {
           multiline
           maxLength={1000}
         />
+        <TextRow
+          name="unavailable"
+          label="Mensaje no recibido"
+          hint="Se envía cuando WhatsApp avisa que el mensaje del lead no llegó (error 131060 de Meta) y hay que pedirle que lo reenvíe."
+          multiline
+          maxLength={1000}
+        />
       </Panel>
     </Section>
   );

@@ -69,7 +69,12 @@ export type CrmActionKind = "handoff" | "close" | "needs_human" | "update";
 export type TurnRules = {
   maxReplyChars: number;
   collect: CollectRule[];
-  messages: { fallback: string; needsHuman: string; nonText: string };
+  messages: {
+    fallback: string;
+    needsHuman: string;
+    nonText: string;
+    unavailable: string;
+  };
 };
 
 export type TurnDecision = {

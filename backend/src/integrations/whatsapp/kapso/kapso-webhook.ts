@@ -29,13 +29,19 @@ const transcriptSchema = z
 
 const META_MESSAGE_UNAVAILABLE_CODE = 131060;
 
-const messageErrorSchema = z
-  .object({
-    code: z.union([z.number(), z.string()]).optional(),
-    title: z.string().optional(),
-    message: z.string().optional(),
-  })
-  .loose();
+/**
+ * Meta's per-message `errors`. Only `code` is read. Anything malformed parses as no
+ * errors, so a shape we did not expect never drops the whole inbound message.
+ */
+const messageErrorsSchema = z
+  .array(
+    z
+      .object({ code: z.union([z.number(), z.string()]).nullish() })
+      .loose()
+      .nullable(),
+  )
+  .nullish()
+  .catch(null);
 
 const messageSchema = z
   .object({
@@ -45,7 +51,7 @@ const messageSchema = z
     from: z.string().nullish(),
     from_user_id: z.string().nullish(),
     from_parent_user_id: z.string().nullish(),
-    errors: z.array(messageErrorSchema).optional(),
+    errors: messageErrorsSchema,
     text: z.object({ body: z.string() }).optional(),
     button: z.object({ text: z.string() }).optional(),
     interactive: z
@@ -248,7 +254,7 @@ function contentOf(message: KapsoMessage): {
     case "unsupported": {
       const isUnavailable = Boolean(
         message.errors?.some(
-          (err) => Number(err.code) === META_MESSAGE_UNAVAILABLE_CODE,
+          (err) => Number(err?.code) === META_MESSAGE_UNAVAILABLE_CODE,
         ) ||
         (message.kapso?.content &&
           /\bError\s+131060\b/i.test(message.kapso.content)),

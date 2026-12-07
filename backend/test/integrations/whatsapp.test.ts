@@ -378,6 +378,39 @@ describe("parseKapsoWebhook", () => {
       body: "",
     });
   });
+
+  it("never drops a message because its errors field is null or malformed", () => {
+    const textWithNullErrors = receivedEvent({ errors: null });
+    const unavailableWithNullFields = receivedEvent({
+      id: "wamid.unavail-nulls",
+      type: "unsupported",
+      text: undefined,
+      errors: [{ code: 131060, title: null, message: null }, null],
+    });
+    const unsupportedWithNullCode = receivedEvent({
+      id: "wamid.unsupp-null",
+      type: "unsupported",
+      text: undefined,
+      errors: [{ code: null }],
+    });
+    const textWithGarbageErrors = receivedEvent({ errors: "oops" });
+
+    expect(
+      parseKapsoWebhook(RECEIVED, textWithNullErrors).messages[0],
+    ).toMatchObject({ type: "text" });
+    expect(
+      parseKapsoWebhook(RECEIVED, unavailableWithNullFields).messages[0],
+    ).toMatchObject({
+      waMessageId: "wamid.unavail-nulls",
+      type: "unavailable",
+    });
+    expect(
+      parseKapsoWebhook(RECEIVED, unsupportedWithNullCode).messages[0],
+    ).toMatchObject({ waMessageId: "wamid.unsupp-null", type: "unsupported" });
+    expect(
+      parseKapsoWebhook(RECEIVED, textWithGarbageErrors).messages[0],
+    ).toMatchObject({ type: "text" });
+  });
 });
 
 describe("Kapso webhook signature", () => {

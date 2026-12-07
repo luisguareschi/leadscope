@@ -3,7 +3,6 @@ import {
   CALL_NOW_TIME,
   collectedOf,
   decideTurn,
-  DEFAULT_UNAVAILABLE_MESSAGE,
   hasRequiredItems,
   MAX_SUMMARY_CHARS,
   mergeFields,
@@ -27,6 +26,7 @@ const rules: TurnRules = {
     fallback: "FALLBACK",
     needsHuman: "NEEDS_HUMAN",
     nonText: "NON_TEXT",
+    unavailable: "UNAVAILABLE",
   },
 };
 
@@ -1214,8 +1214,8 @@ describe("disqualified, no_response, custom stages, consistency, and sendFileIds
     expect(decideTurn(thread(), { kind: "unavailable" }, rules)).toMatchObject({
       state: "qualify",
       stage: "qualifying",
-      reply: DEFAULT_UNAVAILABLE_MESSAGE,
-      replies: [DEFAULT_UNAVAILABLE_MESSAGE],
+      reply: "UNAVAILABLE",
+      replies: ["UNAVAILABLE"],
       needsHuman: null,
       crm: null,
     });

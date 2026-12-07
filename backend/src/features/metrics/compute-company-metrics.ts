@@ -483,7 +483,7 @@ export async function computeCompanyMetrics(
             companyId: company.id,
             threadId: { in: cohortThreadIds },
             direction: "inbound",
-            NOT: { type: "text" },
+            type: { notIn: ["text", "unavailable"] },
           },
           _count: { _all: true },
         })
