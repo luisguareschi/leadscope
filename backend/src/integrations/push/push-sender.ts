@@ -1,4 +1,4 @@
-import webpush, { WebPushError } from "web-push";
+import { sendNotification, WebPushError } from "web-push";
 import type { Env } from "../../config/env.js";
 
 export type PushPayload = {
@@ -55,7 +55,7 @@ export function createWebPushSender(env: Env): PushSender {
     publicKey,
     async send(target, payload) {
       try {
-        await webpush.sendNotification(
+        await sendNotification(
           {
             endpoint: target.endpoint,
             keys: { p256dh: target.p256dh, auth: target.auth },
