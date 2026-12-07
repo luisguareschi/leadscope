@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseCompanyConfig } from "../../src/companies/company-config.js";
-import { buildChatTurns } from "../../src/engine/history.js";
+import { ADVISOR_LABEL, buildChatTurns } from "../../src/engine/history.js";
 import { CALL_NOW_TIME } from "../../src/engine/turn.js";
 import {
   buildPlatformRules,
@@ -1008,6 +1008,30 @@ describe("buildChatTurns", () => {
       { role: "user", content: "m2" },
       { role: "assistant", content: "m3" },
       { role: "user", content: "m4" },
+    ]);
+  });
+
+  it("labels outbound messages imported from Kapso history as a person's", () => {
+    const turns = buildChatTurns(
+      [
+        { direction: "inbound", type: "text", body: "Hola", imported: true },
+        {
+          direction: "outbound",
+          type: "text",
+          body: "Te llamo mañana.",
+          imported: true,
+        },
+        { direction: "inbound", type: "text", body: "Dale" },
+        { direction: "outbound", type: "text", body: "¡Perfecto!" },
+      ],
+      40,
+      "whatsapp",
+    );
+    expect(turns).toEqual([
+      { role: "user", content: "Hola" },
+      { role: "assistant", content: `${ADVISOR_LABEL} Te llamo mañana.` },
+      { role: "user", content: "Dale" },
+      { role: "assistant", content: "¡Perfecto!" },
     ]);
   });
 

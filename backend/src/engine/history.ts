@@ -12,6 +12,8 @@ export type HistoryMessage = {
   body: string;
   /** Set when a person wrote it in the panel; null for the assistant's own messages. */
   sentByEmail?: string | null;
+  /** Imported from Kapso history: an outbound one was written by a person outside the panel. */
+  imported?: boolean;
   /** Original filename for document/image messages. */
   mediaFileName?: string | null;
   /** Attached image bytes to pass directly to Claude Vision on this turn. */
@@ -50,7 +52,9 @@ function contentOf(message: HistoryMessage): string | null {
         : null;
     const text = [fileNote, body].filter(Boolean).join(" ").trim();
     if (!text) return null;
-    return message.sentByEmail ? `${ADVISOR_LABEL} ${text}` : text;
+    return message.sentByEmail || message.imported
+      ? `${ADVISOR_LABEL} ${text}`
+      : text;
   }
   if (message.type === "text") return body || null;
   if (message.type === "audio" && body) {

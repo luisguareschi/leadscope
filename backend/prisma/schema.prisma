@@ -306,6 +306,9 @@ model Message {
   sentById      String?
   /// A platform admin wrote it from inside the company (also in AdminAuditEntry).
   sentBySupport Boolean          @default(false)
+  /// Imported from Kapso history sync. Excluded from WhatsApp spend estimates; outbound ones were
+  /// sent outside the panel (by a person on the number), not by the assistant.
+  imported      Boolean          @default(false)
   sentAt        DateTime         @default(now())
   createdAt     DateTime         @default(now())
   company       Company          @relation(fields: [companyId], references: [id], onDelete: Cascade)

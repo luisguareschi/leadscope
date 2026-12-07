@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
+import { HistoryIcon } from "lucide-react";
 import { toast } from "sonner";
 import {
   CheckResults,
@@ -22,9 +23,14 @@ import { API_URL, ApiError } from "@/lib/api";
 import {
   useSaveConfig,
   useSettings,
+  useSyncWhatsappHistory,
   useWhatsappConnectionCheck,
 } from "@/lib/queries";
-import type { CompanySettings, SecretStatus } from "@/lib/types";
+import type {
+  CompanySettings,
+  SecretStatus,
+  WhatsappHistorySyncResult,
+} from "@/lib/types";
 
 const RECEIVED_EVENT = "whatsapp.message.received";
 const STATUS_EVENTS = [
@@ -139,6 +145,61 @@ function PhoneNumberIdRow({ settings }: { settings: CompanySettings }) {
   );
 }
 
+function syncSummary(result: WhatsappHistorySyncResult): string {
+  if (result.messagesImported === 0)
+    return "No se encontraron mensajes nuevos para importar.";
+  return `Historial sincronizado: ${result.conversationsFound} conversaciones revisadas, ${result.threadsCreated} hilos nuevos, ${result.threadsUpdated} actualizados y ${result.messagesImported} mensajes importados.`;
+}
+
+function HistorySyncRow({ ready }: { ready: boolean }) {
+  const sync = useSyncWhatsappHistory();
+  const result = sync.data;
+
+  const runSync = () =>
+    sync.mutate(undefined, {
+      onSuccess: (outcome) => toast.success(syncSummary(outcome)),
+      onError: (error) => toast.error(error.message),
+    });
+
+  return (
+    <FieldRow
+      label="Historial de WhatsApp"
+      hint="Importa las conversaciones y mensajes previos disponibles en Kapso. Los chats nuevos entran pausados y sin escribir en HubSpot."
+    >
+      <div>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={!ready || sync.isPending}
+          onClick={runSync}
+        >
+          {sync.isPending ? <Spinner /> : <HistoryIcon />}
+          Sincronizar historial
+        </Button>
+      </div>
+      {!ready ? (
+        <p className="text-[13px] text-muted-foreground">
+          Guarda primero el Phone number ID y la clave de API de Kapso.
+        </p>
+      ) : null}
+      {result ? (
+        <div
+          role="status"
+          className="flex flex-col gap-1 rounded-xl bg-status-ok/5 px-4 py-3 text-[13px] ring-1 ring-status-ok/20"
+        >
+          <p>{syncSummary(result)}</p>
+          {result.truncated ? (
+            <p className="text-muted-foreground">
+              Se alcanzó el límite máximo de páginas por sincronización.
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+    </FieldRow>
+  );
+}
+
 /** Configuración → Integraciones → WhatsApp: what Kapso needs, the test, and the setup guide. */
 export function WhatsappSetupCard({
   secrets,
@@ -225,6 +286,10 @@ export function WhatsappSetupCard({
       ) : (
         <RowSkeleton />
       )}
+
+      <HistorySyncRow
+        ready={Boolean(data?.whatsappPhoneNumberId && apiKey?.set)}
+      />
 
       <Guide defaultOpen={missing !== null && missing > 0}>
         <div className="flex flex-col gap-2 rounded-xl bg-primary/10 p-4 ring-1 ring-primary/25">
