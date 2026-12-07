@@ -14,6 +14,7 @@ import {
   LayoutTemplateIcon,
   MapPinIcon,
   MicIcon,
+  SmartphoneIcon,
   StickerIcon,
   UserRoundIcon,
   VideoIcon,
@@ -41,7 +42,26 @@ const TYPE_META: Record<string, { label: string; icon: React.ReactNode }> = {
   location: { label: "Ubicación", icon: <MapPinIcon /> },
   contacts: { label: "Contacto", icon: <ContactIcon /> },
   template: { label: "Plantilla de bienvenida", icon: <LayoutTemplateIcon /> },
+  unavailable: { label: "Mensaje no disponible", icon: <CircleAlertIcon /> },
+  unsupported: { label: "Mensaje no compatible", icon: <CircleAlertIcon /> },
 };
+
+function emptyPlaceholder(
+  message: ChatMessage,
+  hasMeta: boolean,
+): string | null {
+  if (message.body || message.media) return null;
+  if (message.type === "unavailable") {
+    return "WhatsApp no pudo entregar el contenido.";
+  }
+  if (message.type === "unsupported") {
+    return "Formato no compatible con la API de WhatsApp.";
+  }
+  if (message.type === "image") {
+    return message.imported ? null : "No se pudo cargar la imagen.";
+  }
+  return hasMeta ? null : "(sin texto)";
+}
 
 function MessageMedia({
   threadId,
@@ -211,6 +231,7 @@ function Bubble({
       : message.type === "audio" && message.body
         ? { label: "Nota de voz (transcripción)", icon: <MicIcon /> }
         : TYPE_META[message.type];
+  const placeholder = emptyPlaceholder(message, Boolean(meta));
   return (
     <div
       className={cn(
@@ -254,19 +275,21 @@ function Bubble({
             {renderWhatsapp(message.body)}
           </p>
         ) : null}
-        {!message.body && !meta && !message.media ? (
+        {placeholder ? (
           <p
             className={cn(
               "italic",
               right ? "opacity-80" : "text-muted-foreground",
             )}
           >
-            (sin texto)
+            {placeholder}
           </p>
         ) : null}
       </div>
       <div className="flex flex-wrap items-center justify-end gap-x-1 px-1 text-[11px] text-muted-foreground tabular-nums">
-        {outbound ? <Author sentBy={message.sentBy} /> : null}
+        {outbound ? (
+          <Author sentBy={message.sentBy} imported={message.imported} />
+        ) : null}
         {formatTime(message.sentAt)}
         {outbound && showDelivery ? (
           <DeliveryStatus status={message.status} />
@@ -281,13 +304,41 @@ function Bubble({
   );
 }
 
-/** Who wrote an outbound message: the assistant, or the person who sent it from the panel. */
-function Author({ sentBy }: { sentBy: ChatMessage["sentBy"] }) {
+/**
+ * Who wrote an outbound message: the assistant, a person in the panel, someone in the company's
+ * WhatsApp Business App, or (imported from Kapso history) someone outside the panel.
+ */
+function Author({
+  sentBy,
+  imported,
+}: {
+  sentBy: ChatMessage["sentBy"];
+  imported?: boolean;
+}) {
+  if (!sentBy && imported) {
+    return (
+      <span className="inline-flex items-center gap-1">
+        <UserRoundIcon className="size-3" />
+        Enviado fuera del panel ·
+      </span>
+    );
+  }
   if (!sentBy) {
     return (
       <span className="inline-flex items-center gap-1">
         <BotIcon className="size-3" />
         Asistente ·
+      </span>
+    );
+  }
+  if (sentBy.kind === "whatsapp_app") {
+    return (
+      <span
+        className="inline-flex items-center gap-1 font-medium text-foreground/80"
+        title="Enviado desde la app de WhatsApp Business"
+      >
+        <SmartphoneIcon className="size-3" />
+        Enviado desde WhatsApp Business ·
       </span>
     );
   }

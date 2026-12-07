@@ -123,6 +123,91 @@ describe("inbound audio transcription & image vision (LUI-19)", () => {
       fetchSpy.mockRestore();
     }
   });
+
+  it("downloads an inbound image across a Kapso 302 redirect to R2 and passes it to Claude Vision", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        new Response(null, {
+          status: 302,
+          headers: {
+            location:
+              "https://kapso-ai-prod.acct.r2.cloudflarestorage.com/img-1.png",
+          },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(PNG_BYTES, {
+          status: 200,
+          headers: { "content-type": "image/png" },
+        }),
+      );
+    try {
+      ctx.llm.push({ reply: "Recibí la foto." });
+      const recorded = await recordInboundMessage(
+        ctx,
+        inbound(phoneNumberId, {
+          waMessageId: "wamid.img-redirect",
+          type: "image",
+          body: "",
+          mediaUrl:
+            "https://app.kapso.ai/rails/active_storage/blobs/redirect/signed/foto.png",
+          mediaMimeType: "image/png",
+          mediaFileName: "foto.png",
+          sentAt: now,
+        }),
+      );
+      if (recorded.status !== "recorded") throw new Error(recorded.status);
+      const stored = await db.message.findUniqueOrThrow({
+        where: { waMessageId: "wamid.img-redirect" },
+      });
+      expect(stored.mediaPath).toBeTruthy();
+
+      await processThread(ctx, recorded.threadId);
+      expect(ctx.llm.calls).toHaveLength(1);
+      expect(ctx.llm.calls[0]!.messages[0]!.images).toEqual([
+        { mediaType: "image/png", base64: PNG_BYTES.toString("base64") },
+      ]);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it("asks the lead to resend an unavailable (131060) message instead of sending nonText", async () => {
+    const recorded = await recordInboundMessage(
+      ctx,
+      inbound(phoneNumberId, {
+        waMessageId: "wamid.unavail-1",
+        from: "59899111777",
+        type: "unavailable",
+        body: "",
+        sentAt: now,
+      }),
+    );
+    if (recorded.status !== "recorded") throw new Error(recorded.status);
+    await processThread(ctx, recorded.threadId);
+
+    expect(ctx.llm.calls).toHaveLength(0);
+    expect(ctx.integrations.fakes.channel.sent[0]).toMatchObject({
+      kind: "text",
+      body: "No pude recibir bien tu mensaje anterior. ¿Me lo puedes volver a enviar?",
+    });
+
+    ctx.llm.push({ reply: "¡Hola! Con gusto te ayudo." });
+    await recordInboundMessage(
+      ctx,
+      inbound(phoneNumberId, {
+        waMessageId: "wamid.unavail-2",
+        from: "59899111777",
+        type: "text",
+        body: "Hola, quiero información",
+        sentAt: new Date(now.getTime() + 10_000),
+      }),
+    );
+    await processThread(ctx, recorded.threadId);
+    expect(ctx.llm.calls).toHaveLength(1);
+    expect(ctx.llm.calls[0]!.messages[0]!.content).toContain("unavailable");
+  });
 });
 
 describe("media sending from bot and panel (LUI-21)", () => {

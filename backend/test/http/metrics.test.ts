@@ -47,6 +47,8 @@ async function makeThread(
       name: `Lead ${digits}`,
       lastMessageAt: NOW,
       createdAt: NOW,
+      // A WhatsApp lead has written; the company opening a thread from the Business App has not.
+      lastInboundAt: (data.createdAt as Date | undefined) ?? NOW,
       ...data,
     },
   });
@@ -989,5 +991,73 @@ describe("validation", () => {
       .set(admin)
       .expect(400);
     expect(companies.body.error.code).toBe("bad_request");
+  });
+});
+
+describe("messages written from the WhatsApp Business App", () => {
+  it("count as a person handling the lead, and Meta does not bill them as Cloud API replies", async () => {
+    const earlyNov = new Date("2026-11-02T15:00:00.000Z");
+    const inRange = new Date("2026-11-06T15:00:00.000Z");
+    // Both leads are back with the assistant; only one ever heard from an advisor in the app.
+    const fromApp = await makeThread(companyId, { createdAt: inRange });
+    const botOnly = await makeThread(companyId, { createdAt: inRange });
+    const outbound = (
+      threadId: string,
+      sentAt: Date,
+      sentFromWhatsappApp = false,
+    ) => ({
+      companyId,
+      threadId,
+      direction: "outbound" as const,
+      type: "text",
+      body: "hola",
+      status: "sent",
+      sentFromWhatsappApp,
+      sentAt,
+    });
+    await db.message.createMany({
+      data: [
+        // 999 assistant replies and 5 app messages before the range starts on Nov 5.
+        ...Array.from({ length: 999 }, () => outbound(botOnly.id, earlyNov)),
+        ...Array.from({ length: 5 }, () =>
+          outbound(fromApp.id, earlyNov, true),
+        ),
+        // In range: 2 assistant replies (1 still free, 1 billable) and 3 app messages.
+        ...Array.from({ length: 2 }, () => outbound(botOnly.id, inRange)),
+        ...Array.from({ length: 3 }, () => outbound(fromApp.id, inRange, true)),
+      ],
+    });
+
+    const body = (await metrics("from=2026-11-05&to=2026-11-09").expect(200))
+      .body;
+    expect(body.assistant).toMatchObject({ autonomousLeads: 1 });
+    expect(body.spend.whatsapp).toEqual({
+      usd: WHATSAPP_SERVICE_USD,
+      templates: 0,
+      serviceMessages: 2,
+      freeServiceMessages: 1,
+      billableServiceMessages: 1,
+      // Kapso still carries every message on the number.
+      currentMonthTotalMessages: 999 + 5 + 2 + 3,
+    });
+  });
+
+  it("leave out a thread the company opened from the app until the person writes back", async () => {
+    const inRange = new Date("2026-11-06T15:00:00.000Z");
+    await makeThread(companyId, { createdAt: inRange });
+    await makeThread(companyId, {
+      createdAt: inRange,
+      lastInboundAt: null,
+      paused: true,
+    });
+    await makeThread(companyId, {
+      createdAt: inRange,
+      source: "form",
+      lastInboundAt: null,
+    });
+
+    const body = (await metrics("from=2026-11-05&to=2026-11-09").expect(200))
+      .body;
+    expect(body.leadsBySource).toEqual({ whatsapp: 1, form: 1 });
   });
 });

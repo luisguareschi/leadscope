@@ -45,6 +45,55 @@ export function kapsoMessageReceived(options: {
   };
 }
 
+/**
+ * What Kapso sends (as `whatsapp.message.sent`, or as an outbound `whatsapp.message.received`)
+ * when someone writes to a lead from the WhatsApp Business App on the same number (Coexistence).
+ */
+export function kapsoBusinessAppMessage(options: {
+  phoneNumberId: string;
+  text?: string;
+  to?: string;
+  id?: string;
+  sentAt?: Date;
+  message?: Record<string, unknown>;
+  conversation?: Record<string, unknown>;
+}) {
+  counter += 1;
+  const to = options.to ?? "59899111222";
+  const text = options.text ?? "Hola, soy Vicky de Altamira.";
+  return {
+    message: {
+      id: options.id ?? `wamid.app.${Date.now()}.${counter}`,
+      timestamp: String(
+        Math.floor((options.sentAt ?? new Date()).getTime() / 1000),
+      ),
+      type: "text",
+      // The business number: never the lead on an outbound message.
+      from: "59829001234",
+      to,
+      text: { body: text },
+      kapso: {
+        direction: "outbound",
+        status: "sent",
+        origin: "business_app",
+        has_media: false,
+        content: text,
+      },
+      ...options.message,
+    },
+    conversation: {
+      id: `conv_${to}`,
+      contact_name: "Ana",
+      phone_number: to,
+      status: "active",
+      phone_number_id: options.phoneNumberId,
+      ...options.conversation,
+    },
+    is_new_conversation: false,
+    phone_number_id: options.phoneNumberId,
+  };
+}
+
 /** A `whatsapp.message.<status>` body for one of our outbound messages. */
 export function kapsoStatus(options: {
   phoneNumberId: string;

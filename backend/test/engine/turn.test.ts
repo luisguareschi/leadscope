@@ -26,6 +26,7 @@ const rules: TurnRules = {
     fallback: "FALLBACK",
     needsHuman: "NEEDS_HUMAN",
     nonText: "NON_TEXT",
+    unavailable: "UNAVAILABLE",
   },
 };
 
@@ -1210,6 +1211,14 @@ describe("disqualified, no_response, custom stages, consistency, and sendFileIds
     expect(decideTurn(thread(), { kind: "non_text" }, rules).replies).toEqual([
       "NON_TEXT",
     ]);
+    expect(decideTurn(thread(), { kind: "unavailable" }, rules)).toMatchObject({
+      state: "qualify",
+      stage: "qualifying",
+      reply: "UNAVAILABLE",
+      replies: ["UNAVAILABLE"],
+      needsHuman: null,
+      crm: null,
+    });
     expect(
       decideTurn(thread(), { kind: "model_failure", reason: "timeout" }, rules)
         .replies,

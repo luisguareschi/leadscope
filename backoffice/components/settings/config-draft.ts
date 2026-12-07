@@ -28,6 +28,7 @@ export type ConfigDraft = {
   needsHuman: string;
   fallback: string;
   nonText: string;
+  unavailable: string;
   welcomeEnabled: boolean;
   templateName: string;
   templateLanguage: string;
@@ -63,6 +64,7 @@ export const FIELD_PATHS: Record<keyof ConfigDraft, string> = {
   needsHuman: "messages.needsHuman",
   fallback: "messages.fallback",
   nonText: "messages.nonText",
+  unavailable: "messages.unavailable",
   welcomeEnabled: "whatsapp.welcomeTemplate",
   templateName: "whatsapp.welcomeTemplate.name",
   templateLanguage: "whatsapp.welcomeTemplate.language",
@@ -193,6 +195,7 @@ export function toDraft(
     needsHuman: config.messages.needsHuman,
     fallback: config.messages.fallback,
     nonText: config.messages.nonText,
+    unavailable: config.messages.unavailable,
     welcomeEnabled: template !== null,
     templateName: template?.name ?? "",
     templateLanguage: template?.language ?? "es",
@@ -236,6 +239,7 @@ export function fromDraft(draft: ConfigDraft): CompanyConfig {
       fallback: draft.fallback,
       needsHuman: draft.needsHuman,
       nonText: draft.nonText,
+      unavailable: draft.unavailable,
     },
     maxReplyChars: toNumber(draft.maxReplyChars),
     llm: {

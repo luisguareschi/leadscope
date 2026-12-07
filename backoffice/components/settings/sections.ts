@@ -148,7 +148,7 @@ export const CONFIG_SECTION_FIELDS: Record<
     "noResponseHours",
   ],
   forbidden: ["forbiddenDescribe"],
-  messages: ["needsHuman", "fallback", "nonText"],
+  messages: ["needsHuman", "fallback", "nonText", "unavailable"],
   limits: [
     "temperature",
     "historyLimit",

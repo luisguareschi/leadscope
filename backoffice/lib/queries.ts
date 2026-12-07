@@ -54,6 +54,7 @@ import type {
   IntegrationCheckResult,
   IntegrationCheckTarget,
   WhatsappConnectionCheck,
+  WhatsappHistorySyncResult,
   CompaniesMetrics,
   CompanyMetrics,
   TestTurnRequest,
@@ -875,6 +876,25 @@ export function useWhatsappConnectionCheck() {
   return useMutation({
     mutationFn: () =>
       api<WhatsappConnectionCheck>("/internal/whatsapp/connection-check"),
+  });
+}
+
+/**
+ * Imports the number's past conversations from Kapso. Conversaciones and Métricas refresh so the
+ * imported threads show at once.
+ */
+export function useSyncWhatsappHistory() {
+  const api = useApi();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      api<WhatsappHistorySyncResult>("/internal/whatsapp/sync-history", {
+        method: "POST",
+      }),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ["threads"] });
+      void client.invalidateQueries({ queryKey: ["metrics"] });
+    },
   });
 }
 
