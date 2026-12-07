@@ -269,6 +269,7 @@ export async function computeCompanyMetrics(
   };
   const dayAgo = new Date(now.getTime() - 24 * 60 * 60 * 1000);
   // Status is null until Meta reports one; `NOT { status: "failed" }` would drop those rows in SQL.
+  // Messages imported from Kapso history were sent before LeadScope: never counted as spend.
   const notFailed = {
     OR: [{ status: null }, { status: { not: "failed" } }],
   } satisfies Prisma.MessageWhereInput;
@@ -317,7 +318,12 @@ export async function computeCompanyMetrics(
     testUsageRows,
   ] = await Promise.all([
     ctx.db.thread.findMany({
-      where: createdInRange,
+      where: {
+        ...createdInRange,
+        // A WhatsApp thread the company opened from the Business App is not a lead until the
+        // person writes back.
+        NOT: { source: "whatsapp", lastInboundAt: null },
+      },
       select: {
         id: true,
         createdAt: true,
@@ -367,18 +373,21 @@ export async function computeCompanyMetrics(
     ctx.db.thread.count({
       where: { companyId: company.id, paused: true, needsHuman: false },
     }),
-    countMessages({ direction: "outbound", status: "failed" }),
+    countMessages({ direction: "outbound", status: "failed", imported: false }),
     countMessages({
       direction: "outbound",
       type: "template",
+      imported: false,
       ...notFailed,
     }),
     ctx.db.message.findMany({
       where: {
         AND: [
           sentInRange,
-          { direction: "outbound" },
+          { direction: "outbound", imported: false },
           { NOT: { type: "template" } },
+          // Written in the Business App, so not a Cloud API message Meta bills.
+          { sentFromWhatsappApp: false },
           notFailed,
         ],
       },
@@ -392,7 +401,9 @@ export async function computeCompanyMetrics(
                 companyId: company.id,
                 sentAt: { gte: firstMonthStart, lt: range.start },
                 direction: "outbound",
+                imported: false,
                 NOT: { type: "template" },
+                sentFromWhatsappApp: false,
               },
               notFailed,
             ],
@@ -405,6 +416,7 @@ export async function computeCompanyMetrics(
           {
             companyId: company.id,
             sentAt: { gte: currentMonthStart, lt: nextMonthStart },
+            imported: false,
           },
           notFailed,
         ],
@@ -472,7 +484,7 @@ export async function computeCompanyMetrics(
             companyId: company.id,
             threadId: { in: cohortThreadIds },
             direction: "outbound",
-            sentByEmail: { not: null },
+            OR: [{ sentByEmail: { not: null } }, { sentFromWhatsappApp: true }],
           },
         })
       : Promise.resolve([]),

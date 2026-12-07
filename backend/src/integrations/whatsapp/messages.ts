@@ -22,6 +22,27 @@ export type InboundMessage = {
   sentAt: Date;
 };
 
+/**
+ * A message someone at the company wrote to a lead from the WhatsApp Business App on the same
+ * number (Coexistence), which Kapso reports back to us.
+ */
+export type OutboundEcho = {
+  phoneNumberId: string;
+  waMessageId: string;
+  /** The lead's WhatsApp id: international digits, no plus sign. Null for BSUID-only contacts. */
+  to: string | null;
+  bsuid?: string | null;
+  username?: string | null;
+  profileName: string | null;
+  type: string;
+  body: string;
+  mediaUrl?: string | null;
+  mediaId?: string | null;
+  mediaMimeType?: string | null;
+  mediaFileName?: string | null;
+  sentAt: Date;
+};
+
 export type StatusUpdate = {
   phoneNumberId: string;
   waMessageId: string;

@@ -59,6 +59,10 @@ export type SummaryMessage = {
   /** Set when a person wrote it in the panel. */
   sentByEmail?: string | null;
   sentBySupport?: boolean;
+  /** Imported from Kapso history: an outbound one was written outside the panel. */
+  imported?: boolean;
+  /** A person wrote it from the company's WhatsApp Business App. */
+  sentFromWhatsappApp?: boolean;
   mediaFileName?: string | null;
 };
 
@@ -117,7 +121,11 @@ function transcriptLine(
       ? "Lead"
       : message.sentByEmail
         ? `Asesor ${senderLabel({ sentByEmail: message.sentByEmail, sentBySupport: message.sentBySupport ?? false })}`
-        : "Asistente";
+        : message.sentFromWhatsappApp
+          ? "Asesor (WhatsApp Business)"
+          : message.imported
+            ? "Empresa (historial)"
+            : "Asistente";
   const body =
     message.type === "text"
       ? message.body

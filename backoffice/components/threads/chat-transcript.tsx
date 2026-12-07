@@ -14,6 +14,7 @@ import {
   LayoutTemplateIcon,
   MapPinIcon,
   MicIcon,
+  SmartphoneIcon,
   StickerIcon,
   UserRoundIcon,
   VideoIcon,
@@ -56,7 +57,7 @@ function emptyPlaceholder(
     return "Formato no compatible con la API de WhatsApp.";
   }
   if (message.type === "image") {
-    return "No se pudo cargar la imagen.";
+    return message.imported ? null : "No se pudo cargar la imagen.";
   }
   return hasMeta ? null : "(sin texto)";
 }
@@ -285,7 +286,9 @@ function Bubble({
         ) : null}
       </div>
       <div className="flex flex-wrap items-center justify-end gap-x-1 px-1 text-[11px] text-muted-foreground tabular-nums">
-        {outbound ? <Author sentBy={message.sentBy} /> : null}
+        {outbound ? (
+          <Author sentBy={message.sentBy} imported={message.imported} />
+        ) : null}
         {formatTime(message.sentAt)}
         {outbound && showDelivery ? (
           <DeliveryStatus status={message.status} />
@@ -300,13 +303,41 @@ function Bubble({
   );
 }
 
-/** Who wrote an outbound message: the assistant, or the person who sent it from the panel. */
-function Author({ sentBy }: { sentBy: ChatMessage["sentBy"] }) {
+/**
+ * Who wrote an outbound message: the assistant, a person in the panel, someone in the company's
+ * WhatsApp Business App, or (imported from Kapso history) someone outside the panel.
+ */
+function Author({
+  sentBy,
+  imported,
+}: {
+  sentBy: ChatMessage["sentBy"];
+  imported?: boolean;
+}) {
+  if (!sentBy && imported) {
+    return (
+      <span className="inline-flex items-center gap-1">
+        <UserRoundIcon className="size-3" />
+        Enviado fuera del panel ·
+      </span>
+    );
+  }
   if (!sentBy) {
     return (
       <span className="inline-flex items-center gap-1">
         <BotIcon className="size-3" />
         Asistente ·
+      </span>
+    );
+  }
+  if (sentBy.kind === "whatsapp_app") {
+    return (
+      <span
+        className="inline-flex items-center gap-1 font-medium text-foreground/80"
+        title="Enviado desde la app de WhatsApp Business"
+      >
+        <SmartphoneIcon className="size-3" />
+        Enviado desde WhatsApp Business ·
       </span>
     );
   }

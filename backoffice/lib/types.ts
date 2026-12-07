@@ -123,8 +123,13 @@ export type ChatMessage = {
   /** Why WhatsApp refused it when it was sent. */
   error: string | null;
   sentAt: string;
-  /** Who wrote it in the panel; null for the assistant, templates, and the lead. */
-  sentBy: { email: string; support: boolean } | null;
+  /** Which person wrote it, and where; null for the assistant, templates, and the lead. */
+  sentBy:
+    | { kind: "panel"; email: string; support: boolean }
+    | { kind: "whatsapp_app" }
+    | null;
+  /** Imported from Kapso history; an outbound one was written outside the panel. */
+  imported?: boolean;
 };
 
 export type ThreadsPage = { threads: Thread[]; nextCursor: string | null };
@@ -452,6 +457,20 @@ export type IntegrationCheckResult = {
 
 export type WhatsappConnectionCheck = IntegrationCheckResult & {
   webhookPath: string;
+};
+
+/** What Sincronizar historial brought in from Kapso. */
+export type WhatsappHistorySyncResult = {
+  conversationsFound: number;
+  threadsCreated: number;
+  threadsUpdated: number;
+  messagesImported: number;
+  messagesSkipped: number;
+  pagesFetched: number;
+  /** Stopped at the page limit while Kapso still had older messages. */
+  truncated: boolean;
+  /** Kapso kept answering 429: only the newest part of the 14 days was imported. */
+  rateLimited: boolean;
 };
 
 export type IntegrationCheckTarget = "hubspot" | "anthropic" | "forms";

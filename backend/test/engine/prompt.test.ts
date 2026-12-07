@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseCompanyConfig } from "../../src/companies/company-config.js";
-import { buildChatTurns } from "../../src/engine/history.js";
+import { ADVISOR_LABEL, buildChatTurns } from "../../src/engine/history.js";
 import { CALL_NOW_TIME } from "../../src/engine/turn.js";
 import {
   buildPlatformRules,
@@ -1009,6 +1009,78 @@ describe("buildChatTurns", () => {
       { role: "assistant", content: "m3" },
       { role: "user", content: "m4" },
     ]);
+  });
+
+  it("labels outbound messages imported from Kapso history as a person's", () => {
+    const turns = buildChatTurns(
+      [
+        { direction: "inbound", type: "text", body: "Hola", imported: true },
+        {
+          direction: "outbound",
+          type: "text",
+          body: "Te llamo mañana.",
+          imported: true,
+        },
+        { direction: "inbound", type: "text", body: "Dale" },
+        { direction: "outbound", type: "text", body: "¡Perfecto!" },
+      ],
+      40,
+      "whatsapp",
+    );
+    expect(turns).toEqual([
+      { role: "user", content: "Hola" },
+      { role: "assistant", content: `${ADVISOR_LABEL} Te llamo mañana.` },
+      { role: "user", content: "Dale" },
+      { role: "assistant", content: "¡Perfecto!" },
+    ]);
+  });
+
+  it("marks what an advisor sent from the WhatsApp Business App as the advisor's, media included", () => {
+    const fromApp = {
+      direction: "outbound" as const,
+      sentFromWhatsappApp: true,
+    };
+    const turns = buildChatTurns(
+      [
+        { direction: "inbound", type: "text", body: "Hola" },
+        { direction: "outbound", type: "text", body: "¡Hola! ¿Qué buscás?" },
+        {
+          direction: "inbound",
+          type: "text",
+          body: "Quiero hablar con alguien",
+        },
+        { ...fromApp, type: "text", body: "Hola, soy Vicky." },
+        { ...fromApp, type: "audio", body: "" },
+        { ...fromApp, type: "audio", body: "Te llamo a las 5" },
+        { ...fromApp, type: "image", body: "" },
+        { ...fromApp, type: "image", body: "Este es el plano" },
+        {
+          ...fromApp,
+          type: "document",
+          body: "",
+          mediaFileName: "Precios.pdf",
+        },
+        { ...fromApp, type: "video", body: "" },
+      ],
+      40,
+      "whatsapp",
+    );
+    expect(turns.at(-1)).toEqual({
+      role: "assistant",
+      content: [
+        `${ADVISOR_LABEL} Hola, soy Vicky.`,
+        `${ADVISOR_LABEL} [Sent a voice note]`,
+        `${ADVISOR_LABEL} [Sent a voice note. Transcript: "Te llamo a las 5"]`,
+        `${ADVISOR_LABEL} [Sent an image]`,
+        `${ADVISOR_LABEL} [Sent an image] Este es el plano`,
+        `${ADVISOR_LABEL} [Sent file: Precios.pdf]`,
+        `${ADVISOR_LABEL} [Sent a video]`,
+      ].join("\n"),
+    });
+    expect(turns[1]).toEqual({
+      role: "assistant",
+      content: "¡Hola! ¿Qué buscás?",
+    });
   });
 
   it("includes voice note transcripts and image attachments on user turns", () => {

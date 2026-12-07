@@ -16,7 +16,18 @@ export type KapsoResponse = {
   status: number;
   ok: boolean;
   json: unknown;
+  /** How long Kapso asked us to wait (`Retry-After`), when it said. */
+  retryAfterMs: number | null;
 };
+
+/** `Retry-After` is either seconds or an HTTP date. */
+function retryAfterMsOf(value: string | null): number | null {
+  if (!value) return null;
+  const seconds = Number(value);
+  if (Number.isFinite(seconds)) return seconds >= 0 ? seconds * 1000 : null;
+  const at = Date.parse(value);
+  return Number.isFinite(at) ? Math.max(0, at - Date.now()) : null;
+}
 
 export async function kapsoRequest(
   options: KapsoClientOptions,
@@ -37,14 +48,21 @@ export async function kapsoRequest(
     signal: AbortSignal.timeout(init.timeoutMs ?? 15_000),
   });
   const json: unknown = await response.json().catch(() => ({}));
-  return { status: response.status, ok: response.ok, json };
+  return {
+    status: response.status,
+    ok: response.ok,
+    json,
+    retryAfterMs: retryAfterMsOf(response.headers.get("retry-after")),
+  };
 }
 
 /**
  * Kapso returns Meta-style errors (`{ error: { message, code } }`) from the WhatsApp API and
  * plain ones (`{ error: "…", code: "insufficient_credits" }`) for its own checks.
  */
-export function kapsoErrorOf(response: KapsoResponse): {
+export function kapsoErrorOf(
+  response: Pick<KapsoResponse, "status" | "json">,
+): {
   message: string;
   code?: number | string;
 } {
