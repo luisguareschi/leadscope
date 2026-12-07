@@ -31,6 +31,7 @@ export type PushSender = {
 
 const DEFAULT_VAPID_SUBJECT = "mailto:soporte@leadscope.app";
 const PUSH_TTL_SECONDS = 24 * 60 * 60;
+const PUSH_TIMEOUT_MS = 10_000;
 
 export function createDisabledPushSender(): PushSender {
   return {
@@ -62,6 +63,7 @@ export function createWebPushSender(env: Env): PushSender {
           JSON.stringify(payload),
           {
             TTL: PUSH_TTL_SECONDS,
+            timeout: PUSH_TIMEOUT_MS,
             urgency: "high",
             vapidDetails,
           },

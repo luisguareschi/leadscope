@@ -10,7 +10,58 @@ export type PushEnvironment =
   | { kind: "ready"; permission: NotificationPermission };
 
 const BANNER_DISMISSED_PREFIX = "leadscope.pushBannerDismissed.";
+const PUSH_OWNER_KEY = "leadscope.pushOwner";
 const SW_READY_TIMEOUT_MS = 5_000;
+
+export type PushOwnerRecord = {
+  email: string;
+  endpoint: string;
+};
+
+export function readPushOwner(): PushOwnerRecord | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw: unknown = JSON.parse(
+      window.localStorage.getItem(PUSH_OWNER_KEY) ?? "null",
+    );
+    if (
+      typeof raw === "object" &&
+      raw !== null &&
+      typeof (raw as Record<string, unknown>).email === "string" &&
+      typeof (raw as Record<string, unknown>).endpoint === "string"
+    ) {
+      const record = raw as PushOwnerRecord;
+      return {
+        email: record.email.toLowerCase(),
+        endpoint: record.endpoint,
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function writePushOwner(email: string, endpoint: string): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(
+      PUSH_OWNER_KEY,
+      JSON.stringify({ email: email.toLowerCase(), endpoint }),
+    );
+  } catch {
+    // Storage blocked.
+  }
+}
+
+export function clearPushOwner(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.removeItem(PUSH_OWNER_KEY);
+  } catch {
+    // Nothing stored.
+  }
+}
 
 function isIosDevice(): boolean {
   if (typeof navigator === "undefined") return false;
@@ -150,6 +201,7 @@ export type SubscribeBrowserResult =
 /** Must be invoked directly from a click/tap handler so Safari and iOS allow the permission prompt. */
 export async function subscribeBrowserPush(
   vapidPublicKey: string,
+  options?: { forceResubscribe?: boolean },
 ): Promise<SubscribeBrowserResult> {
   const permission = await Notification.requestPermission();
   if (permission !== "granted") {
@@ -163,7 +215,20 @@ export async function subscribeBrowserPush(
         "El service worker todavía no está listo. Recarga la página e inténtalo de nuevo.",
     };
   }
+  const normalizedKey = vapidPublicKey.replace(/=+$/, "");
   let sub = await reg.pushManager.getSubscription();
+  if (sub) {
+    const existingKey = bufferToBase64Url(
+      sub.options?.applicationServerKey ?? null,
+    );
+    if (
+      options?.forceResubscribe ||
+      (existingKey && existingKey !== normalizedKey)
+    ) {
+      await sub.unsubscribe().catch(() => {});
+      sub = null;
+    }
+  }
   if (!sub) {
     sub = await reg.pushManager.subscribe({
       userVisibleOnly: true,

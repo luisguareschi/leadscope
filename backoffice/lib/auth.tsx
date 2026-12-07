@@ -11,7 +11,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { apiFetch } from "./api";
-import { unsubscribeBrowserPush } from "./push";
+import { clearPushOwner, unsubscribeBrowserPush } from "./push";
 import { clearActiveCompany } from "./support";
 
 const DEV_TOKEN_KEY = "leadscope.devToken";
@@ -136,6 +136,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       const token = await getToken();
       const endpoint = await unsubscribeBrowserPush();
+      clearPushOwner();
       if (token && endpoint) {
         const controller = new AbortController();
         const timer = window.setTimeout(() => controller.abort(), 2_000);

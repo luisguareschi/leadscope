@@ -65,10 +65,11 @@ async function upsertFormThread(
     crmContactId: string | null;
   },
 ) {
-  const upsert = () =>
-    ctx.db.thread.upsert({
-      where: { companyId_phone: { companyId, phone: lead.phone } },
-      create: {
+  let isNew = false;
+  let thread;
+  try {
+    thread = await ctx.db.thread.create({
+      data: {
         companyId,
         phone: lead.phone,
         waId: e164ToWaId(lead.phone),
@@ -77,23 +78,17 @@ async function upsertFormThread(
         email: lead.email,
         crmContactId: lead.crmContactId,
       },
-      update: {
+    });
+    isNew = true;
+  } catch (error) {
+    if (!isUniqueViolation(error)) throw error;
+    thread = await ctx.db.thread.update({
+      where: { companyId_phone: { companyId, phone: lead.phone } },
+      data: {
         ...(lead.email ? { email: lead.email } : {}),
         ...(lead.crmContactId ? { crmContactId: lead.crmContactId } : {}),
       },
     });
-  const existing = await ctx.db.thread.findUnique({
-    where: { companyId_phone: { companyId, phone: lead.phone } },
-    select: { id: true },
-  });
-  let isNew = !existing;
-  let thread;
-  try {
-    thread = await upsert();
-  } catch (error) {
-    if (!isUniqueViolation(error)) throw error;
-    isNew = false;
-    thread = await upsert();
   }
   // The company had only written from the WhatsApp Business App: the form is how this lead arrived.
   if (thread.source === "whatsapp" && thread.lastInboundAt === null) {

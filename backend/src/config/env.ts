@@ -4,6 +4,10 @@ import { z } from "zod";
 const emptyToUndefined = (value: unknown) =>
   typeof value === "string" && value.trim() === "" ? undefined : value;
 const optionalString = z.preprocess(emptyToUndefined, z.string().optional());
+const optionalTrimmedString = z.preprocess(
+  (value) => (typeof value === "string" ? value.trim() || undefined : value),
+  z.string().optional(),
+);
 const booleanFlag = z.preprocess(
   (value) =>
     typeof value === "string" ? value.toLowerCase() === "true" : value,
@@ -40,9 +44,9 @@ const envSchema = z
       emptyToUndefined,
       z.coerce.number().min(0).max(1).default(1),
     ),
-    VAPID_PUBLIC_KEY: optionalString,
-    VAPID_PRIVATE_KEY: optionalString,
-    VAPID_SUBJECT: optionalString,
+    VAPID_PUBLIC_KEY: optionalTrimmedString,
+    VAPID_PRIVATE_KEY: optionalTrimmedString,
+    VAPID_SUBJECT: optionalTrimmedString,
   })
   .superRefine((env, ctx) => {
     if (Boolean(env.VAPID_PUBLIC_KEY) !== Boolean(env.VAPID_PRIVATE_KEY)) {
@@ -50,6 +54,17 @@ const envSchema = z
         code: "custom",
         path: [env.VAPID_PUBLIC_KEY ? "VAPID_PRIVATE_KEY" : "VAPID_PUBLIC_KEY"],
         message: "VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY must be set together",
+      });
+    }
+    if (
+      env.VAPID_SUBJECT &&
+      !env.VAPID_SUBJECT.startsWith("mailto:") &&
+      !env.VAPID_SUBJECT.startsWith("https://")
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["VAPID_SUBJECT"],
+        message: "VAPID_SUBJECT must start with mailto: or https://",
       });
     }
     if (env.NODE_ENV !== "production") return;

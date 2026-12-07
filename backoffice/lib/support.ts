@@ -133,10 +133,6 @@ export function activeCompanyIdFor(email: string | null): string | null {
         email: owner,
         kind: "operator",
       } satisfies Selection);
-      write("localStorage", LAST_KEY, {
-        companyId: fromUrl,
-        email: owner,
-      } satisfies LastCompany);
     }
     return fromUrl;
   }
@@ -198,6 +194,17 @@ export function enterCompany(
   } satisfies Selection);
   // A full load drops every cached query of the previous company.
   window.location.assign(pageAfterSwitch(currentPathname));
+}
+
+/** Remembers an operator's confirmed company in `localStorage` so new tabs open in it. */
+export function rememberLastOperatorCompany(
+  companyId: string,
+  email: string,
+): void {
+  write("localStorage", LAST_KEY, {
+    companyId,
+    email: email.toLowerCase(),
+  } satisfies LastCompany);
 }
 
 /**

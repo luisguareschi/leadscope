@@ -14,20 +14,41 @@ import {
 } from "../../integrations/push/push-preferences.js";
 import { badRequest, HttpError } from "../../lib/http-error.js";
 
+const ALLOWED_PUSH_HOST_SUFFIXES = [
+  "googleapis.com",
+  "push.apple.com",
+  "push.services.mozilla.com",
+  "notify.windows.com",
+  "push.samsungosp.com",
+  "push.opera.com",
+] as const;
+
+const MAX_SUBSCRIPTIONS_PER_USER = 20;
+
+export function isAllowedPushEndpoint(value: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return false;
+  }
+  if (url.protocol !== "https:") return false;
+  if (url.username || url.password) return false;
+  if (url.port && url.port !== "443") return false;
+  const host = url.hostname.toLowerCase();
+  return ALLOWED_PUSH_HOST_SUFFIXES.some(
+    (suffix) => host === suffix || host.endsWith(`.${suffix}`),
+  );
+}
+
 const httpsEndpointSchema = z
   .string()
   .trim()
   .max(2048)
-  .refine(
-    (value) => {
-      try {
-        return new URL(value).protocol === "https:";
-      } catch {
-        return false;
-      }
-    },
-    { message: "El endpoint de suscripción debe usar HTTPS." },
-  );
+  .refine(isAllowedPushEndpoint, {
+    message:
+      "El endpoint de suscripción no pertenece a un servicio push válido.",
+  });
 
 const upsertSubscriptionSchema = z.object({
   endpoint: httpsEndpointSchema,
@@ -151,10 +172,23 @@ export async function upsertPushSubscription(
       lastUsedAt: now,
     },
   });
-  const subscriptionCount = await ctx.db.pushSubscription.count({
+  const existing = await ctx.db.pushSubscription.findMany({
     where: { userEmail: session.sessionEmail },
+    orderBy: [{ lastUsedAt: "desc" }, { createdAt: "desc" }],
+    select: { id: true },
   });
-  return { ok: true, subscriptionCount };
+  if (existing.length > MAX_SUBSCRIPTIONS_PER_USER) {
+    const staleIds = existing
+      .slice(MAX_SUBSCRIPTIONS_PER_USER)
+      .map((row) => row.id);
+    await ctx.db.pushSubscription.deleteMany({
+      where: { id: { in: staleIds } },
+    });
+  }
+  return {
+    ok: true,
+    subscriptionCount: Math.min(existing.length, MAX_SUBSCRIPTIONS_PER_USER),
+  };
 }
 
 export async function deletePushSubscription(
@@ -211,6 +245,13 @@ export async function sendTestPush(
   session: PanelSession,
   body: unknown,
 ): Promise<PushDeliverySummary> {
+  if (!hasActiveOperatorMembership(session)) {
+    throw new HttpError(
+      403,
+      "Solo los operadores de una empresa pueden enviar notificaciones de prueba.",
+      "operator_required",
+    );
+  }
   if (!ctx.pushSender.enabled) {
     throw new HttpError(
       503,

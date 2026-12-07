@@ -2,12 +2,14 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
+import { useAuth } from "@/lib/auth";
 import {
+  clearPushOwner,
   detectPushEnvironment,
   getBrowserPushSubscription,
-  serializePushSubscription,
   subscribeBrowserPush,
   unsubscribeBrowserPush,
+  writePushOwner,
   type PushEnvironment,
 } from "@/lib/push";
 import {
@@ -20,6 +22,7 @@ import {
 import type { PushPreferences } from "@/lib/types";
 
 export function usePushDevice(enabled = true) {
+  const { email } = useAuth();
   const [environment, setEnvironment] = useState<PushEnvironment>({
     kind: "loading",
   });
@@ -30,8 +33,11 @@ export function usePushDevice(enabled = true) {
   const register = useRegisterPushSubscription();
   const { mutateAsync: registerSubscription } = register;
   const remove = useDeletePushSubscription();
+  const { mutateAsync: deleteSubscription } = remove;
   const updatePrefs = useUpdatePushPreferences();
+  const { mutateAsync: savePreferences } = updatePrefs;
   const sendTest = useSendTestPush();
+  const { mutateAsync: sendTestPush } = sendTest;
 
   const status = usePushStatus(endpoint, enabled && browserChecked);
 
@@ -65,35 +71,6 @@ export function usePushDevice(enabled = true) {
     };
   }, [enabled]);
 
-  // Re-sync with the server if the browser rotated push keys in the service worker.
-  useEffect(() => {
-    if (
-      !enabled ||
-      typeof navigator === "undefined" ||
-      !("serviceWorker" in navigator)
-    ) {
-      return;
-    }
-    const onMessage = (event: MessageEvent) => {
-      if (event.data?.type !== "leadscope:push-subscription-changed") return;
-      void (async () => {
-        const sub = await getBrowserPushSubscription();
-        const serialized = sub ? serializePushSubscription(sub) : null;
-        if (!serialized) return;
-        setEndpoint(serialized.endpoint);
-        try {
-          await registerSubscription(serialized);
-        } catch {
-          // Next status check will show the device needs re-enabling.
-        }
-      })();
-    };
-    navigator.serviceWorker.addEventListener("message", onMessage);
-    return () => {
-      navigator.serviceWorker.removeEventListener("message", onMessage);
-    };
-  }, [enabled, registerSubscription]);
-
   const subscribedOnThisDevice =
     Boolean(endpoint) && status.data?.subscribedOnThisDevice === true;
 
@@ -107,7 +84,11 @@ export function usePushDevice(enabled = true) {
     }
     setToggling(true);
     try {
-      const result = await subscribeBrowserPush(vapidPublicKey);
+      // If the server does not recognize this device's endpoint (e.g. after 404/410 pruning or
+      // VAPID key rotation), mint a fresh browser subscription instead of reusing a dead one.
+      const result = await subscribeBrowserPush(vapidPublicKey, {
+        forceResubscribe: !subscribedOnThisDevice,
+      });
       if (result.status === "denied") {
         setEnvironment(detectPushEnvironment());
         if (result.permission === "denied") {
@@ -122,6 +103,7 @@ export function usePushDevice(enabled = true) {
         return false;
       }
       await registerSubscription(result.subscription);
+      if (email) writePushOwner(email, result.subscription.endpoint);
       setEndpoint(result.subscription.endpoint);
       setEnvironment(detectPushEnvironment());
       toast.success("Notificaciones activadas en este dispositivo.");
@@ -136,17 +118,23 @@ export function usePushDevice(enabled = true) {
     } finally {
       setToggling(false);
     }
-  }, [status.data?.vapidPublicKey, registerSubscription]);
+  }, [
+    status.data?.vapidPublicKey,
+    subscribedOnThisDevice,
+    registerSubscription,
+    email,
+  ]);
 
   const disable = useCallback(async (): Promise<boolean> => {
     setToggling(true);
     try {
       const removedEndpoint = (await unsubscribeBrowserPush()) ?? endpoint;
-      if (removedEndpoint) {
-        await remove.mutateAsync(removedEndpoint);
-      }
+      clearPushOwner();
       setEndpoint(null);
       setEnvironment(detectPushEnvironment());
+      if (removedEndpoint) {
+        await deleteSubscription(removedEndpoint);
+      }
       toast.success("Notificaciones desactivadas en este dispositivo.");
       return true;
     } catch (error) {
@@ -159,12 +147,12 @@ export function usePushDevice(enabled = true) {
     } finally {
       setToggling(false);
     }
-  }, [endpoint, remove]);
+  }, [endpoint, deleteSubscription]);
 
   const updatePreference = useCallback(
     async (patch: Partial<PushPreferences>) => {
       try {
-        await updatePrefs.mutateAsync(patch);
+        await savePreferences(patch);
       } catch (error) {
         toast.error(
           error instanceof Error
@@ -173,15 +161,17 @@ export function usePushDevice(enabled = true) {
         );
       }
     },
-    [updatePrefs],
+    [savePreferences],
   );
 
   const test = useCallback(async () => {
     try {
-      const result = await sendTest.mutateAsync(endpoint ?? undefined);
+      const result = await sendTestPush(endpoint ?? undefined);
       if (result.sent > 0) {
         toast.success("Notificación de prueba enviada.");
       } else if (result.removed > 0) {
+        await unsubscribeBrowserPush();
+        clearPushOwner();
         await refreshBrowserState();
         toast.error(
           "La suscripción de este dispositivo expiró. Vuelve a activar las notificaciones.",
@@ -196,7 +186,7 @@ export function usePushDevice(enabled = true) {
           : "No se pudo enviar la notificación de prueba.",
       );
     }
-  }, [endpoint, sendTest, refreshBrowserState]);
+  }, [endpoint, sendTestPush, refreshBrowserState]);
 
   return {
     environment,

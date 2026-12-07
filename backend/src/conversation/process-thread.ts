@@ -495,6 +495,15 @@ async function runTurn(
       },
     });
     if (company.hubspot.enabled) ctx.crm.schedule(threadId);
+    if (!thread.needsHuman) {
+      ctx.push.enqueue({
+        kind: "needs_human",
+        companyId: company.id,
+        threadId,
+        leadLabel: leadLabelOf(thread),
+        reason: "channel_unavailable",
+      });
+    }
     return "send_failed";
   }
   let lastWaId = pending.at(-1)?.waMessageId;

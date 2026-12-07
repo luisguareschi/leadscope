@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  keepPreviousData,
   type QueryClient,
   useInfiniteQuery,
   useMutation,
@@ -1035,6 +1036,7 @@ export function usePushStatus(endpoint: string | null, enabled = true) {
   return useQuery({
     queryKey: ["push", "status", endpoint ?? "none"],
     enabled,
+    placeholderData: keepPreviousData,
     queryFn: () =>
       api<PushStatus>(
         withQuery("/internal/push/status", { endpoint: endpoint ?? undefined }),

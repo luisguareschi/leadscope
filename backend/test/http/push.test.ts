@@ -63,7 +63,7 @@ describe("Web Push notifications", () => {
     await resetDb(db);
   });
 
-  it("rejects half-configured VAPID environment variables", () => {
+  it("rejects half-configured VAPID environment variables and invalid VAPID_SUBJECT", () => {
     expect(() =>
       loadEnv({
         NODE_ENV: "test",
@@ -72,6 +72,17 @@ describe("Web Push notifications", () => {
         VAPID_PUBLIC_KEY: TEST_VAPID_PUBLIC,
       }),
     ).toThrow(/VAPID_PRIVATE_KEY/);
+
+    expect(() =>
+      loadEnv({
+        NODE_ENV: "test",
+        DATABASE_URL: "postgresql://localhost/test",
+        SECRETS_ENCRYPTION_KEY: Buffer.alloc(32, 1).toString("base64"),
+        VAPID_PUBLIC_KEY: TEST_VAPID_PUBLIC,
+        VAPID_PRIVATE_KEY: "private-key",
+        VAPID_SUBJECT: "soporte@leadscope.app",
+      }),
+    ).toThrow(/VAPID_SUBJECT/);
   });
 
   it("reports disabled status and returns 503 for test push when VAPID is not configured", async () => {
@@ -107,18 +118,25 @@ describe("Web Push notifications", () => {
     expect(testRes.body.error.code).toBe("push_not_configured");
   });
 
-  it("manages subscriptions, validates HTTPS, isolates deletes, and handles per-company preferences", async () => {
+  it("manages subscriptions, enforces push-host allowlist, isolates deletes, blocks archived test push, and handles per-company preferences", async () => {
     const alpha = await createCompany(db, { slug: "alpha", name: "Alpha" });
     const beta = await createCompany(db, { slug: "beta", name: "Beta" });
+    const anaPhone = "https://fcm.googleapis.com/fcm/send/ana-phone";
+    const goneEndpoint = "https://web.push.apple.com/gone-device";
     await db.operator.createMany({
       data: [
         { companyId: alpha.id, email: "ana@example.com" },
         { companyId: beta.id, email: "ana@example.com" },
         { companyId: alpha.id, email: "bruno@example.com" },
+        {
+          companyId: alpha.id,
+          email: "archived@example.com",
+          archivedAt: new Date(),
+        },
       ],
     });
     const sender = fakePushSender({
-      "https://push.example/gone": { status: "gone", statusCode: 410 },
+      [goneEndpoint]: { status: "gone", statusCode: 410 },
     });
     const ctx = createTestContext({
       pushSender: sender,
@@ -126,19 +144,33 @@ describe("Web Push notifications", () => {
     });
     const app = createApp(ctx);
 
-    // Rejects non-HTTPS endpoints.
-    const bad = await request(app)
-      .post("/internal/push/subscriptions")
-      .set(ana)
-      .send(subPayload("http://push.example/insecure"));
-    expect(bad.status).toBe(400);
+    // Rejects non-HTTPS, private, arbitrary, credentialed, and non-443 endpoints.
+    for (const invalidEndpoint of [
+      "http://fcm.googleapis.com/insecure",
+      "https://127.0.0.1/ssrf",
+      "https://evil.example/ssrf",
+      "https://user:pass@fcm.googleapis.com/creds",
+      "https://fcm.googleapis.com:8443/port",
+    ]) {
+      const bad = await request(app)
+        .post("/internal/push/subscriptions")
+        .set(ana)
+        .send(subPayload(invalidEndpoint));
+      expect(bad.status).toBe(400);
+    }
 
-    // Pure platform admin without operator rows cannot subscribe or update company prefs.
+    // Pure platform admin without operator rows cannot subscribe, test, or update company prefs.
     const adminSub = await request(app)
       .post("/internal/push/subscriptions")
       .set(admin)
-      .send(subPayload("https://push.example/admin"));
+      .send(subPayload("https://fcm.googleapis.com/fcm/send/admin"));
     expect(adminSub.status).toBe(403);
+
+    const archivedTest = await request(app)
+      .post("/internal/push/test")
+      .set({ Authorization: "Bearer dev:archived@example.com" })
+      .send({});
+    expect(archivedTest.status).toBe(403);
 
     const adminStatus = await request(app)
       .get("/internal/push/status")
@@ -159,17 +191,17 @@ describe("Web Push notifications", () => {
     await request(app)
       .post("/internal/push/subscriptions")
       .set(ana)
-      .send(subPayload("https://push.example/ana-phone"))
+      .send(subPayload(anaPhone))
       .expect(200);
     await request(app)
       .post("/internal/push/subscriptions")
       .set(ana)
-      .send(subPayload("https://push.example/gone"))
+      .send(subPayload(goneEndpoint))
       .expect(200);
 
     const status = await request(app)
       .get("/internal/push/status")
-      .query({ endpoint: "https://push.example/ana-phone" })
+      .query({ endpoint: anaPhone })
       .set(ana)
       .set(inCompany(alpha.id));
     expect(status.status).toBe(200);
@@ -191,15 +223,13 @@ describe("Web Push notifications", () => {
     const remaining = await db.pushSubscription.findMany({
       where: { userEmail: "ana@example.com" },
     });
-    expect(remaining.map((r) => r.endpoint)).toEqual([
-      "https://push.example/ana-phone",
-    ]);
+    expect(remaining.map((r) => r.endpoint)).toEqual([anaPhone]);
 
     // Bruno cannot delete Ana's subscription.
     const wrongDelete = await request(app)
       .delete("/internal/push/subscriptions")
       .set(bruno)
-      .send({ endpoint: "https://push.example/ana-phone" });
+      .send({ endpoint: anaPhone });
     expect(wrongDelete.status).toBe(200);
     expect(wrongDelete.body).toEqual({ ok: true, removed: 0 });
 
@@ -207,10 +237,10 @@ describe("Web Push notifications", () => {
     await request(app)
       .post("/internal/push/subscriptions")
       .set(bruno)
-      .send(subPayload("https://push.example/ana-phone"))
+      .send(subPayload(anaPhone))
       .expect(200);
     const owner = await db.pushSubscription.findUniqueOrThrow({
-      where: { endpoint: "https://push.example/ana-phone" },
+      where: { endpoint: anaPhone },
     });
     expect(owner.userEmail).toBe("bruno@example.com");
 
@@ -553,5 +583,72 @@ describe("Web Push notifications", () => {
       tag: `thread-${form.threadId}`,
       url: `/threads/${form.threadId}?company=${company.id}`,
     });
+  });
+
+  it("notifies operators on channel_unavailable and model failure with accurate body copy", async () => {
+    const company = await createCompany(db, {
+      slug: "altamira",
+      name: "Altamira",
+      phoneNumberId: "PNID-4",
+    });
+    await db.operator.create({
+      data: { companyId: company.id, email: "ana@example.com" },
+    });
+    await db.pushSubscription.create({
+      data: {
+        userEmail: "ana@example.com",
+        endpoint: "https://fcm.googleapis.com/fcm/send/ana-ops",
+        p256dh: "k1",
+        auth: "a1",
+      },
+    });
+
+    const sender = fakePushSender();
+    const failingChannelCtx = createTestContext({
+      pushSender: sender,
+      integrations: {
+        channelFor: () => {
+          throw new Error("missing kapso key");
+        },
+      },
+    });
+    const rec = await recordInboundMessage(
+      failingChannelCtx,
+      inbound("PNID-4", {
+        from: "59899001122",
+        profileName: "Valeria",
+        body: "Hola",
+      }),
+    );
+    expect(rec.status).toBe("recorded");
+    if (rec.status !== "recorded") return;
+    failingChannelCtx.replies.schedule(rec.threadId);
+    await settle(failingChannelCtx);
+    expect(sender.sent).toHaveLength(1);
+    expect(sender.sent[0]?.payload.title).toBe("Valeria requiere asesor");
+    expect(sender.sent[0]?.payload.body).toBe(
+      "No se pudo enviar la respuesta en Altamira.",
+    );
+
+    // Model failure reports assistant error instead of "pidió hablar con una persona".
+    sender.sent.length = 0;
+    const modelFailCtx = createTestContext({ pushSender: sender });
+    modelFailCtx.llm.push(new Error("anthropic 500"));
+    const rec2 = await recordInboundMessage(
+      modelFailCtx,
+      inbound("PNID-4", {
+        from: "59899002233",
+        profileName: "Diego",
+        body: "Consulta precios",
+      }),
+    );
+    expect(rec2.status).toBe("recorded");
+    if (rec2.status !== "recorded") return;
+    modelFailCtx.replies.schedule(rec2.threadId);
+    await settle(modelFailCtx);
+    expect(sender.sent).toHaveLength(1);
+    expect(sender.sent[0]?.payload.body).toBe(
+      "El asistente no pudo responder en Altamira.",
+    );
   });
 });

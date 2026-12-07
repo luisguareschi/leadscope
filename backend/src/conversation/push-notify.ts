@@ -49,12 +49,26 @@ export function formatPushNotification(
 
   switch (event.kind) {
     case "needs_human": {
-      const sendFailed = event.reason?.startsWith("send_failed:") ?? false;
+      const reason = event.reason ?? "";
+      let body: string;
+      if (
+        reason.startsWith("send_failed:") ||
+        reason === "channel_unavailable"
+      ) {
+        body = `No se pudo enviar la respuesta en ${companyName}.`;
+      } else if (
+        reason.startsWith("model_failure:") ||
+        reason === "empty_reply"
+      ) {
+        body = `El asistente no pudo responder en ${companyName}.`;
+      } else if (reason.startsWith("forbidden_topic:")) {
+        body = `Hizo una consulta que requiere respuesta de un asesor en ${companyName}.`;
+      } else {
+        body = `Pidió hablar con una persona en ${companyName}.`;
+      }
       return {
         title: `${event.leadLabel} requiere asesor`,
-        body: sendFailed
-          ? `No se pudo enviar la respuesta en ${companyName}.`
-          : `Pidió hablar con una persona en ${companyName}.`,
+        body,
         tag,
         url,
       };

@@ -2,6 +2,14 @@
 const CACHE = "leadscope-v3";
 const OFFLINE_URL = "/offline.html";
 
+function safePath(value) {
+  return typeof value === "string" &&
+    value.startsWith("/") &&
+    !value.startsWith("//")
+    ? value
+    : "/threads";
+}
+
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches
@@ -47,22 +55,20 @@ self.addEventListener("push", (event) => {
       ? payload.title.trim()
       : "LeadScope";
   const body = typeof payload.body === "string" ? payload.body : "";
-  const url =
-    typeof payload.url === "string" && payload.url.startsWith("/")
-      ? payload.url
-      : "/threads";
+  const url = safePath(payload.url);
   const tag =
     typeof payload.tag === "string" && payload.tag.trim()
       ? payload.tag.trim()
       : "leadscope";
 
   // WebKit on iOS revokes push subscriptions after silent pushes, so always show a notification.
+  // `renotify: true` ensures stacked alerts on the same thread tag still alert on Android/Desktop.
   event.waitUntil(
     self.registration.showNotification(title, {
       body,
       icon: "/icon-192.png",
-      badge: "/icon-192.png",
       tag,
+      renotify: true,
       data: { url },
     }),
   );
@@ -70,9 +76,7 @@ self.addEventListener("push", (event) => {
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const rawUrl = event.notification.data?.url;
-  const path =
-    typeof rawUrl === "string" && rawUrl.startsWith("/") ? rawUrl : "/threads";
+  const path = safePath(event.notification.data?.url);
   const targetUrl = new URL(path, self.location.origin).href;
 
   event.waitUntil(
@@ -86,10 +90,11 @@ self.addEventListener("notificationclick", (event) => {
         );
         if (match) {
           try {
-            if ("navigate" in match && match.url !== targetUrl) {
-              await match.navigate(targetUrl);
-            }
-            return await match.focus();
+            const target =
+              "navigate" in match && match.url !== targetUrl
+                ? ((await match.navigate(targetUrl)) ?? match)
+                : match;
+            return await target.focus();
           } catch {
             return self.clients.openWindow(targetUrl);
           }
@@ -100,20 +105,25 @@ self.addEventListener("notificationclick", (event) => {
 });
 
 self.addEventListener("pushsubscriptionchange", (event) => {
+  const notifyClients = async () => {
+    const clients = await self.clients.matchAll({
+      type: "window",
+      includeUncontrolled: true,
+    });
+    for (const client of clients) {
+      client.postMessage({ type: "leadscope:push-subscription-changed" });
+    }
+  };
+  if (event.newSubscription) {
+    event.waitUntil(notifyClients());
+    return;
+  }
   const options = event.oldSubscription?.options;
   if (!options?.applicationServerKey) return;
   event.waitUntil(
     self.registration.pushManager
       .subscribe(options)
-      .then(async () => {
-        const clients = await self.clients.matchAll({
-          type: "window",
-          includeUncontrolled: true,
-        });
-        for (const client of clients) {
-          client.postMessage({ type: "leadscope:push-subscription-changed" });
-        }
-      })
+      .then(notifyClients)
       .catch(() => {}),
   );
 });
