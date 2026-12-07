@@ -40,8 +40,18 @@ const envSchema = z
       emptyToUndefined,
       z.coerce.number().min(0).max(1).default(1),
     ),
+    VAPID_PUBLIC_KEY: optionalString,
+    VAPID_PRIVATE_KEY: optionalString,
+    VAPID_SUBJECT: optionalString,
   })
   .superRefine((env, ctx) => {
+    if (Boolean(env.VAPID_PUBLIC_KEY) !== Boolean(env.VAPID_PRIVATE_KEY)) {
+      ctx.addIssue({
+        code: "custom",
+        path: [env.VAPID_PUBLIC_KEY ? "VAPID_PRIVATE_KEY" : "VAPID_PUBLIC_KEY"],
+        message: "VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY must be set together",
+      });
+    }
     if (env.NODE_ENV !== "production") return;
     if (env.AUTH_MODE === "dev") {
       ctx.addIssue({

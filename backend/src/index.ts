@@ -50,7 +50,9 @@ async function shutdown(signal: string) {
   // Finish turns already running; anything still pending is picked up by the next process.
   ctx.replies.stop();
   await Promise.race([
-    ctx.replies.drain().then(() => ctx.crm.drain()),
+    ctx.replies
+      .drain()
+      .then(() => Promise.all([ctx.crm.drain(), ctx.push.drain()])),
     new Promise((resolve) => setTimeout(resolve, 20_000)),
   ]);
   await ctx.db.$disconnect();

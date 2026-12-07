@@ -67,6 +67,8 @@ model Operator {
   invitedAt           DateTime?
   /// Why the last invitation failed, in Spanish. Cleared when one succeeds.
   inviteError         String?
+  /// Per-company Web Push preferences. Null uses defaults (needsHuman, handedOff, pausedReply on; newLead off).
+  pushPreferences     Json?
   createdAt           DateTime          @default(now())
   company             Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
   uploads             KnowledgeFile[]
@@ -390,4 +392,25 @@ model AdminAuditEntry {
   company     Company? @relation(fields: [companyId], references: [id], onDelete: SetNull)
 
   @@index([companyId, createdAt])
+}
+
+/// One browser or installed PWA Web Push subscription belonging to a signed-in panel account.
+/// Shared across every company that login belongs to; per-company event toggles live on `Operator`.
+model PushSubscription {
+  id         String   @id @default(cuid())
+  /// Lowercase signed-in email (`PanelSession.sessionEmail`), matching `Operator.email`.
+  userEmail  String
+  /// Push service endpoint URL. Unique so one browser/PWA maps to whichever account is signed in.
+  endpoint   String   @unique
+  /// Base64url-encoded ECDH P-256 public key from `PushSubscription.getKey("p256dh")`.
+  p256dh     String
+  /// Base64url-encoded authentication secret from `PushSubscription.getKey("auth")`.
+  auth       String
+  /// Short device or browser label shown in diagnostics.
+  userAgent  String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+  lastUsedAt DateTime @default(now())
+
+  @@index([userEmail])
 }

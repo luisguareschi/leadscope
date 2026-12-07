@@ -31,6 +31,7 @@ import { InvalidModelOutputError } from "../llm/anthropic.js";
 import type { LlmClient, LlmUsageRecord } from "../llm/types.js";
 import { crmRequest } from "./crm-sync.js";
 import { messagePreview } from "./inbound.js";
+import { leadLabelOf } from "./push-notify.js";
 import { isWithinReplyWindow } from "./reply-window.js";
 import { loadSystemPrompt } from "./system-prompt.js";
 import { withThreadLease } from "./thread-lease.js";
@@ -643,7 +644,7 @@ async function runTurn(
     decision.stage === "to_contact" && thread.stage !== "to_contact";
   const qualifiedAt = pending.at(-1)?.sentAt ?? sentAt;
 
-  await ctx.db.$transaction([
+  const txResults = await ctx.db.$transaction([
     ...attempted.map((bubble) =>
       ctx.db.message.create({
         data: {
@@ -726,8 +727,28 @@ async function runTurn(
     await sendPublicFiles(ctx, company, thread, channel, decision.sendFileIds);
   }
 
-  // In the background: the next turn of this thread must not wait for HubSpot either.
+  // In the background: the next turn of this thread must not wait for HubSpot or push.
   if (crmAction) ctx.crm.schedule(threadId);
+  const stageUpdate = txResults[attempted.length + 3] as { count: number };
+  const becameNeedsHuman = Boolean(needsHumanReason) && !thread.needsHuman;
+  const handedOffApplied = handedOff && stageUpdate.count > 0;
+  if (becameNeedsHuman) {
+    ctx.push.enqueue({
+      kind: "needs_human",
+      companyId: company.id,
+      threadId,
+      leadLabel: leadLabelOf(thread),
+      reason: needsHumanReason ?? null,
+    });
+  } else if (handedOffApplied) {
+    ctx.push.enqueue({
+      kind: "handed_off",
+      companyId: company.id,
+      threadId,
+      leadLabel: leadLabelOf(thread),
+      summary: decision.summary,
+    });
+  }
   return sendError ? "send_failed" : "replied";
 }
 
