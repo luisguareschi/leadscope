@@ -3,6 +3,7 @@ import {
   CALL_NOW_TIME,
   collectedOf,
   decideTurn,
+  DEFAULT_UNAVAILABLE_MESSAGE,
   hasRequiredItems,
   MAX_SUMMARY_CHARS,
   mergeFields,
@@ -1210,6 +1211,14 @@ describe("disqualified, no_response, custom stages, consistency, and sendFileIds
     expect(decideTurn(thread(), { kind: "non_text" }, rules).replies).toEqual([
       "NON_TEXT",
     ]);
+    expect(decideTurn(thread(), { kind: "unavailable" }, rules)).toMatchObject({
+      state: "qualify",
+      stage: "qualifying",
+      reply: DEFAULT_UNAVAILABLE_MESSAGE,
+      replies: [DEFAULT_UNAVAILABLE_MESSAGE],
+      needsHuman: null,
+      crm: null,
+    });
     expect(
       decideTurn(thread(), { kind: "model_failure", reason: "timeout" }, rules)
         .replies,

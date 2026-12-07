@@ -27,6 +27,16 @@ const transcriptSchema = z
     return null;
   });
 
+const META_MESSAGE_UNAVAILABLE_CODE = 131060;
+
+const messageErrorSchema = z
+  .object({
+    code: z.union([z.number(), z.string()]).optional(),
+    title: z.string().optional(),
+    message: z.string().optional(),
+  })
+  .loose();
+
 const messageSchema = z
   .object({
     id: z.string(),
@@ -35,6 +45,7 @@ const messageSchema = z
     from: z.string().nullish(),
     from_user_id: z.string().nullish(),
     from_parent_user_id: z.string().nullish(),
+    errors: z.array(messageErrorSchema).optional(),
     text: z.object({ body: z.string() }).optional(),
     button: z.object({ text: z.string() }).optional(),
     interactive: z
@@ -82,6 +93,7 @@ const messageSchema = z
         status: z.string().optional(),
         origin: z.string().optional(),
         passive: z.boolean().optional(),
+        content: z.string().nullish(),
         phone_number: z.string().nullish(),
         phone_number_id: z.string().nullish(),
         business_scoped_user_id: z.string().nullish(),
@@ -233,6 +245,23 @@ function contentOf(message: KapsoMessage): {
           null,
         mediaFileName,
       };
+    case "unsupported": {
+      const isUnavailable = Boolean(
+        message.errors?.some(
+          (err) => Number(err.code) === META_MESSAGE_UNAVAILABLE_CODE,
+        ) ||
+        (message.kapso?.content &&
+          /\bError\s+131060\b/i.test(message.kapso.content)),
+      );
+      return {
+        type: isUnavailable ? "unavailable" : "unsupported",
+        body: "",
+        mediaUrl: null,
+        mediaId: null,
+        mediaMimeType: null,
+        mediaFileName: null,
+      };
+    }
     default:
       return {
         type: message.type,

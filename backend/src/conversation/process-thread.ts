@@ -510,9 +510,14 @@ async function runTurn(
 
   let decision: TurnDecision;
   for (let recollects = 0; ; recollects += 1) {
+    const fallbackKind: "unavailable" | "non_text" = pending.every(
+      (message) => message.type === "unavailable",
+    )
+      ? "unavailable"
+      : "non_text";
     const { input, usage } = hasUnderstandableInput(pending)
       ? await askModel(ctx, company, thread, pending)
-      : { input: { kind: "non_text" } as TurnInput, usage: null };
+      : { input: { kind: fallbackKind } as TurnInput, usage: null };
     if (usage) usages.push(usage);
     decision = decideTurn(thread, input, rulesFor(company));
 

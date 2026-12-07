@@ -337,6 +337,17 @@ describe("parseKapsoWebhook", () => {
         },
       ],
     });
+    const unavailableViaKapsoContent = receivedEvent({
+      id: "wamid.unavail-kapso",
+      type: "unsupported",
+      text: undefined,
+      kapso: {
+        direction: "inbound",
+        origin: "cloud_api",
+        content:
+          "[Unsupported message - Error 131060]: This message is unavailable.",
+      },
+    });
     const unsupported = receivedEvent({
       id: "wamid.unsupp",
       type: "unsupported",
@@ -351,6 +362,13 @@ describe("parseKapsoWebhook", () => {
 
     expect(parseKapsoWebhook(RECEIVED, unavailable).messages[0]).toMatchObject({
       waMessageId: "wamid.unavail",
+      type: "unavailable",
+      body: "",
+    });
+    expect(
+      parseKapsoWebhook(RECEIVED, unavailableViaKapsoContent).messages[0],
+    ).toMatchObject({
+      waMessageId: "wamid.unavail-kapso",
       type: "unavailable",
       body: "",
     });
@@ -671,7 +689,11 @@ describe("Kapso channel", () => {
   it("follows validated redirects for Kapso ActiveStorage media while stripping X-API-Key and blocking SSRF hops", async () => {
     const jpegBytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0]);
     const redirectFetch = mockFetch((url) => {
-      if (url.startsWith("https://app.kapso.ai/rails/active_storage/blobs/redirect/")) {
+      if (
+        url.startsWith(
+          "https://app.kapso.ai/rails/active_storage/blobs/redirect/",
+        )
+      ) {
         return new Response(null, {
           status: 302,
           headers: {
@@ -748,14 +770,16 @@ describe("Kapso channel", () => {
         new Response(null, {
           status: 302,
           headers: {
-            location: "https://app.kapso.ai/rails/active_storage/blobs/redirect/loop",
+            location:
+              "https://app.kapso.ai/rails/active_storage/blobs/redirect/loop",
           },
         }),
     );
     await expect(
       downloadKapsoMedia({
         apiKey: "secret-key",
-        mediaUrl: "https://app.kapso.ai/rails/active_storage/blobs/redirect/loop",
+        mediaUrl:
+          "https://app.kapso.ai/rails/active_storage/blobs/redirect/loop",
         fetchImpl: loopFetch,
       }),
     ).resolves.toBeNull();

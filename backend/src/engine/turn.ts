@@ -23,6 +23,10 @@ export const MAX_FILES_PER_TURN = 2;
 /** The call time stored when the lead wants to talk to a person now (`callNow`). */
 export const CALL_NOW_TIME = "Lo antes posible";
 
+/** Reply sent when Meta delivers error 131060 ("This message is unavailable") instead of the user's message. */
+export const DEFAULT_UNAVAILABLE_MESSAGE =
+  "No pude recibir bien tu mensaje anterior. ¿Me lo puedes volver a enviar?";
+
 function clean(value: string | null | undefined): string | null {
   const trimmed = value?.trim();
   return trimmed ? trimmed : null;
@@ -285,6 +289,20 @@ export function decideTurn(
       summary: keptSummary,
       reply: rules.messages.nonText,
       replies: [rules.messages.nonText],
+      sendFileIds: [],
+      needsHuman: null,
+      crm: null,
+    };
+  }
+
+  if (input.kind === "unavailable") {
+    return {
+      state: thread.state,
+      stage,
+      fields: current,
+      summary: keptSummary,
+      reply: DEFAULT_UNAVAILABLE_MESSAGE,
+      replies: [DEFAULT_UNAVAILABLE_MESSAGE],
       sendFileIds: [],
       needsHuman: null,
       crm: null,

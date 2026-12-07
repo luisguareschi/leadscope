@@ -19,6 +19,8 @@ type KapsoChannelOptions = KapsoClientOptions & {
 
 /** Max inbound image size accepted for Claude Vision (Anthropic's limit is 5 MB). */
 export const MAX_INBOUND_IMAGE_BYTES = 5 * 1024 * 1024;
+const MAX_MEDIA_REDIRECTS = 3;
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
 const ALLOWED_MEDIA_HOST_SUFFIXES = [
   "kapso.ai",
@@ -145,19 +147,41 @@ export async function downloadKapsoMedia(
   }
   if (!downloadUrl) return null;
 
-  const target = parseAllowedMediaUrl(downloadUrl, baseUrl);
-  if (!target) return null;
+  const signal = AbortSignal.timeout(timeoutMs);
+  let currentUrl = downloadUrl;
+  let response: Response | null = null;
+  for (let redirects = 0; redirects <= MAX_MEDIA_REDIRECTS; redirects += 1) {
+    const target = parseAllowedMediaUrl(currentUrl, baseUrl);
+    if (!target) return null;
 
-  const response = await fetchImpl(target.url, {
-    method: "GET",
-    headers:
-      target.sendApiKey && options.apiKey
-        ? { "X-API-Key": options.apiKey }
-        : undefined,
-    redirect: "error",
-    signal: AbortSignal.timeout(timeoutMs),
-  });
-  if (!response.ok) return null;
+    const current = await fetchImpl(target.url, {
+      method: "GET",
+      headers:
+        target.sendApiKey && options.apiKey
+          ? { "X-API-Key": options.apiKey }
+          : undefined,
+      redirect: "manual",
+      signal,
+    });
+
+    if (REDIRECT_STATUSES.has(current.status)) {
+      await current.body?.cancel().catch(() => undefined);
+      if (redirects === MAX_MEDIA_REDIRECTS) return null;
+      const location = current.headers.get("location")?.trim();
+      if (!location) return null;
+      try {
+        currentUrl = new URL(location, target.url).toString();
+      } catch {
+        return null;
+      }
+      continue;
+    }
+
+    response = current;
+    break;
+  }
+
+  if (!response?.ok) return null;
   const buffer = await readResponseBounded(response, maxBytes);
   if (!buffer) return null;
   const mimeType =
