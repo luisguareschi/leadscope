@@ -225,6 +225,149 @@ describe("Kapso webhook", () => {
       (await db.message.findUniqueOrThrow({ where: { id: sent.id } })).status,
     ).toBe("read");
   });
+
+  it("normalizes WhatsApp Flow nfm_reply with referral, passes it to the model, and syncs to HubSpot", async () => {
+    ctx.llm.push({
+      reply:
+        "¡Hola Sofía! Recibí tu consulta por Altamira Libertad. ¿Ya conocés nuestros proyectos?",
+      collected: {
+        interest: "2 dormitorios en Altamira Libertad",
+        budget: "USD 150.000",
+      },
+      summary: "- Completó formulario de WhatsApp para Altamira Libertad.",
+    });
+
+    await postWebhook(
+      kapsoMessageReceived({
+        phoneNumberId: "PNID",
+        name: "Sofía",
+        message: {
+          type: "interactive",
+          text: undefined,
+          interactive: {
+            type: "nfm_reply",
+            nfm_reply: {
+              name: "flow",
+              body: "Sent",
+              response_json: JSON.stringify({
+                flow_token: "unused",
+                screen_0_Nombre_0: "Sofía Pérez",
+                screen_0_Correo_electrónico_1: "sofia@example.com",
+                screen_0_Tipología_de_interés_2: "2 dormitorios",
+                screen_0_Presupuesto_total_USD_3: "150.000",
+              }),
+            },
+          },
+          referral: {
+            source_type: "ad",
+            source_id: "ad-altamira-libertad",
+            headline: "Altamira Libertad",
+          },
+        },
+      }),
+    ).expect(200, { ok: true });
+
+    await settle(ctx);
+
+    const expectedBody = [
+      "Formulario de WhatsApp:",
+      "- Nombre: Sofía Pérez",
+      "- Correo electrónico: sofia@example.com",
+      "- Tipología de interés: 2 dormitorios",
+      "- Presupuesto total USD: 150.000",
+      "",
+      "[Anuncio: Altamira Libertad]",
+    ].join("\n");
+
+    const stored = await db.message.findFirstOrThrow({
+      where: { direction: "inbound" },
+    });
+    expect(stored).toMatchObject({
+      type: "text",
+      body: expectedBody,
+    });
+    expect(stored.body).not.toContain("flow_token");
+
+    expect(ctx.llm.calls).toHaveLength(1);
+    expect(ctx.llm.calls[0]!.messages).toEqual([
+      { role: "user", content: expectedBody },
+    ]);
+
+    const thread = await db.thread.findFirstOrThrow();
+    expect(thread.collected).toEqual({
+      interest: "2 dormitorios en Altamira Libertad",
+      budget: "USD 150.000",
+    });
+
+    const contact = ctx.integrations.fakes.crm.contacts.get("+59899111222");
+    expect(contact?.lead.summary).toContain(
+      "Interés: 2 dormitorios en Altamira Libertad",
+    );
+    expect(contact?.lead.summary).toContain("Presupuesto: USD 150.000");
+    expect(contact?.lead.summary).toContain("Formulario de WhatsApp:");
+    expect(contact?.lead.summary).toContain("- Nombre: Sofía Pérez");
+    expect(contact?.lead.summary).toContain("[Anuncio: Altamira Libertad]");
+    expect(contact?.lead.summary).not.toContain("flow_token");
+  });
+
+  it("falls back to nfm_reply.body when response_json is malformed", async () => {
+    await postWebhook(
+      kapsoMessageReceived({
+        phoneNumberId: "PNID",
+        message: {
+          type: "interactive",
+          text: undefined,
+          interactive: {
+            type: "nfm_reply",
+            nfm_reply: {
+              name: "flow",
+              body: "Sent",
+              response_json: "{malformed",
+            },
+          },
+        },
+      }),
+    ).expect(200, { ok: true });
+
+    await settle(ctx);
+
+    const stored = await db.message.findFirstOrThrow({
+      where: { direction: "inbound" },
+    });
+    expect(stored).toMatchObject({ type: "text", body: "Sent" });
+    expect(ctx.integrations.fakes.channel.sent).toMatchObject([
+      { to: "59899111222", kind: "text", body: "Respuesta de prueba." },
+    ]);
+  });
+
+  it("falls back to nfm_reply.body when response_json is absent", async () => {
+    await postWebhook(
+      kapsoMessageReceived({
+        phoneNumberId: "PNID",
+        message: {
+          type: "interactive",
+          text: undefined,
+          interactive: {
+            type: "nfm_reply",
+            nfm_reply: {
+              name: "flow",
+              body: "Sent",
+            },
+          },
+        },
+      }),
+    ).expect(200, { ok: true });
+
+    await settle(ctx);
+
+    const stored = await db.message.findFirstOrThrow({
+      where: { direction: "inbound" },
+    });
+    expect(stored).toMatchObject({ type: "text", body: "Sent" });
+    expect(ctx.integrations.fakes.channel.sent).toMatchObject([
+      { to: "59899111222", kind: "text", body: "Respuesta de prueba." },
+    ]);
+  });
 });
 
 describe("Kapso webhook routing", () => {

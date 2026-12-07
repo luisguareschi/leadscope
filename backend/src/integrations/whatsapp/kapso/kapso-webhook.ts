@@ -39,10 +39,35 @@ const messageSchema = z
     button: z.object({ text: z.string() }).optional(),
     interactive: z
       .object({
-        button_reply: z.object({ title: z.string() }).optional(),
-        list_reply: z.object({ title: z.string() }).optional(),
+        type: z.string().nullish(),
+        button_reply: z
+          .object({ title: z.string().nullish() })
+          .loose()
+          .nullish(),
+        list_reply: z.object({ title: z.string().nullish() }).loose().nullish(),
+        nfm_reply: z
+          .object({
+            response_json: z
+              .union([z.string(), z.record(z.string(), z.unknown())])
+              .nullish(),
+            body: z.string().nullish(),
+            name: z.string().nullish(),
+          })
+          .loose()
+          .nullish(),
       })
-      .optional(),
+      .loose()
+      .nullish(),
+    referral: z
+      .object({
+        source_type: z.string().nullish(),
+        source_id: z.string().nullish(),
+        source_url: z.string().nullish(),
+        headline: z.string().nullish(),
+        body: z.string().nullish(),
+      })
+      .loose()
+      .nullish(),
     audio: z
       .object({
         id: z.string().optional(),
@@ -88,6 +113,7 @@ const messageSchema = z
         parent_business_scoped_user_id: z.string().nullish(),
         username: z.string().nullish(),
         transcript: transcriptSchema,
+        flow_response: z.unknown().nullish(),
         media_url: z.string().nullish(),
         media_data: z
           .object({
@@ -141,6 +167,168 @@ const IGNORED_TYPES = new Set([
 const IGNORED_ORIGINS = new Set(["history_sync", "other_app"]);
 
 type KapsoMessage = z.infer<typeof messageSchema>;
+type KapsoInteractive = KapsoMessage["interactive"];
+type KapsoNfmReply = NonNullable<NonNullable<KapsoInteractive>["nfm_reply"]>;
+type KapsoReferral = KapsoMessage["referral"];
+
+/** Extracts digits from a phone-like string; rejects strings with letters (e.g. BSUIDs like CO.123…). */
+const digitsOf = (value: string | null | undefined) =>
+  value && !/[a-zA-Z]/.test(value) ? value.replace(/\D/g, "") : "";
+
+const cleanText = (value: string | null | undefined): string | null =>
+  value?.trim() || null;
+
+const collapseWhitespace = (
+  value: string | null | undefined,
+): string | null => {
+  const cleaned = cleanText(value);
+  return cleaned ? cleaned.replace(/\s+/g, " ") : null;
+};
+
+const cleanUsername = (value: string | null | undefined): string | null =>
+  value?.trim().replace(/^@+/, "") || null;
+
+const INTERNAL_FLOW_KEYS = new Set(["flow_token"]);
+const MAX_REFERRAL_BODY_CHARS = 240;
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isInternalFlowKey(key: string): boolean {
+  return INTERNAL_FLOW_KEYS.has(key.trim().toLowerCase());
+}
+
+function formatFlowFieldLabel(key: string): string {
+  const raw = key.trim();
+  if (!raw) return "";
+  let label = raw;
+  const flowBuilderMatch = /^screen_\d+_(.+)$/i.exec(raw);
+  if (flowBuilderMatch) {
+    const afterScreen = flowBuilderMatch[1]!;
+    const withoutIndex = afterScreen.replace(/_\d+$/, "");
+    label = withoutIndex.replace(/_+/g, " ").trim()
+      ? withoutIndex
+      : afterScreen;
+  }
+  const normalized = label.replace(/_+/g, " ").replace(/\s+/g, " ").trim();
+  if (!normalized) return raw;
+  return normalized.replace(/^\p{Ll}/u, (char) => char.toUpperCase());
+}
+
+function formatFlowFieldValue(value: unknown, depth = 0): string | null {
+  if (typeof value === "string") return value.trim() || null;
+  if (typeof value === "number") {
+    return Number.isFinite(value) ? String(value) : null;
+  }
+  if (typeof value === "boolean") return value ? "Sí" : "No";
+  if (Array.isArray(value)) {
+    const items = value
+      .map((item) => formatFlowFieldValue(item, depth + 1))
+      .filter((item): item is string => item !== null);
+    return items.length > 0 ? items.join(", ") : null;
+  }
+  if (isPlainObject(value) && depth < 3) {
+    const entries: string[] = [];
+    for (const [entryKey, entryValue] of Object.entries(value)) {
+      if (isInternalFlowKey(entryKey)) continue;
+      const formatted = formatFlowFieldValue(entryValue, depth + 1);
+      if (formatted === null) continue;
+      const label = formatFlowFieldLabel(entryKey);
+      if (!label) continue;
+      entries.push(`${label}: ${formatted}`);
+    }
+    return entries.length > 0 ? entries.join(", ") : null;
+  }
+  return null;
+}
+
+function parseNfmFields(
+  nfmReply: KapsoNfmReply | null | undefined,
+  kapsoFlowResponse: unknown,
+): Record<string, unknown> | null {
+  const raw = nfmReply?.response_json;
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (trimmed) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed);
+        return isPlainObject(parsed) ? parsed : null;
+      } catch {
+        return null;
+      }
+    }
+  } else if (isPlainObject(raw)) {
+    return raw;
+  }
+  return isPlainObject(kapsoFlowResponse) ? kapsoFlowResponse : null;
+}
+
+function formatNfmReply(
+  nfmReply: KapsoNfmReply | null | undefined,
+  kapsoFlowResponse: unknown,
+): string {
+  const fields = parseNfmFields(nfmReply, kapsoFlowResponse);
+  if (fields) {
+    const lines: string[] = [];
+    for (const [key, value] of Object.entries(fields)) {
+      if (isInternalFlowKey(key)) continue;
+      const formatted = formatFlowFieldValue(value);
+      if (formatted === null) continue;
+      const label = formatFlowFieldLabel(key);
+      if (!label) continue;
+      lines.push(`- ${label}: ${formatted}`);
+    }
+    if (lines.length > 0) {
+      return `Formulario de WhatsApp:\n${lines.join("\n")}`;
+    }
+  }
+  return nfmReply?.body?.trim() ?? "";
+}
+
+function formatInteractiveBody(
+  interactive: KapsoInteractive,
+  kapsoFlowResponse: unknown,
+): string {
+  const buttonTitle = cleanText(interactive?.button_reply?.title);
+  if (buttonTitle) return buttonTitle;
+  const listTitle = cleanText(interactive?.list_reply?.title);
+  if (listTitle) return listTitle;
+  if (interactive?.nfm_reply || interactive?.type === "nfm_reply") {
+    return formatNfmReply(interactive?.nfm_reply, kapsoFlowResponse);
+  }
+  return "";
+}
+
+function formatReferralContext(referral: KapsoReferral): string | null {
+  const headline = collapseWhitespace(referral?.headline);
+  const rawBody = collapseWhitespace(referral?.body);
+  const body =
+    rawBody && rawBody.length > MAX_REFERRAL_BODY_CHARS
+      ? `${rawBody.slice(0, MAX_REFERRAL_BODY_CHARS - 1).trimEnd()}…`
+      : rawBody;
+  const parts: string[] = [];
+  if (headline) parts.push(headline);
+  if (
+    body &&
+    (!headline || rawBody!.toLowerCase() !== headline.toLowerCase())
+  ) {
+    parts.push(body);
+  }
+  if (parts.length === 0) return null;
+  const label =
+    referral?.source_type?.trim().toLowerCase() === "post"
+      ? "Publicación"
+      : "Anuncio";
+  return `[${label}: ${parts.join(" - ")}]`;
+}
+
+function appendReferralContext(body: string, referral: KapsoReferral): string {
+  const referralLine = formatReferralContext(referral);
+  if (!referralLine) return body;
+  const trimmed = body.trim();
+  return trimmed ? `${trimmed}\n\n${referralLine}` : referralLine;
+}
 
 function contentOf(message: KapsoMessage): {
   type: string;
@@ -158,7 +346,7 @@ function contentOf(message: KapsoMessage): {
     case "text":
       return {
         type: "text",
-        body: message.text?.body ?? "",
+        body: appendReferralContext(message.text?.body ?? "", message.referral),
         mediaUrl: null,
         mediaId: null,
         mediaMimeType: null,
@@ -167,7 +355,10 @@ function contentOf(message: KapsoMessage): {
     case "button":
       return {
         type: "text",
-        body: message.button?.text ?? "",
+        body: appendReferralContext(
+          message.button?.text ?? "",
+          message.referral,
+        ),
         mediaUrl: null,
         mediaId: null,
         mediaMimeType: null,
@@ -176,10 +367,13 @@ function contentOf(message: KapsoMessage): {
     case "interactive":
       return {
         type: "text",
-        body:
-          message.interactive?.button_reply?.title ??
-          message.interactive?.list_reply?.title ??
-          "",
+        body: appendReferralContext(
+          formatInteractiveBody(
+            message.interactive,
+            message.kapso?.flow_response,
+          ),
+          message.referral,
+        ),
         mediaUrl: null,
         mediaId: null,
         mediaMimeType: null,
@@ -244,16 +438,6 @@ function contentOf(message: KapsoMessage): {
       };
   }
 }
-
-/** Extracts digits from a phone-like string; rejects strings with letters (e.g. BSUIDs like CO.123…). */
-const digitsOf = (value: string | null | undefined) =>
-  value && !/[a-zA-Z]/.test(value) ? value.replace(/\D/g, "") : "";
-
-const cleanText = (value: string | null | undefined): string | null =>
-  value?.trim() || null;
-
-const cleanUsername = (value: string | null | undefined): string | null =>
-  value?.trim().replace(/^@+/, "") || null;
 
 export type ParsedKapsoWebhook = {
   messages: InboundMessage[];
