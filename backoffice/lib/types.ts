@@ -125,6 +125,8 @@ export type ChatMessage = {
   sentAt: string;
   /** Who wrote it in the panel; null for the assistant, templates, and the lead. */
   sentBy: { email: string; support: boolean } | null;
+  /** Imported from Kapso history; an outbound one was written outside the panel. */
+  imported?: boolean;
 };
 
 export type ThreadsPage = { threads: Thread[]; nextCursor: string | null };
@@ -447,6 +449,18 @@ export type IntegrationCheckResult = {
 
 export type WhatsappConnectionCheck = IntegrationCheckResult & {
   webhookPath: string;
+};
+
+/** What Sincronizar historial brought in from Kapso. */
+export type WhatsappHistorySyncResult = {
+  conversationsFound: number;
+  threadsCreated: number;
+  threadsUpdated: number;
+  messagesImported: number;
+  messagesSkipped: number;
+  pagesFetched: number;
+  /** Stopped at the page limit while Kapso still had older messages. */
+  truncated: boolean;
 };
 
 export type IntegrationCheckTarget = "hubspot" | "anthropic" | "forms";

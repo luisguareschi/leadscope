@@ -265,7 +265,9 @@ function Bubble({
         ) : null}
       </div>
       <div className="flex flex-wrap items-center justify-end gap-x-1 px-1 text-[11px] text-muted-foreground tabular-nums">
-        {outbound ? <Author sentBy={message.sentBy} /> : null}
+        {outbound ? (
+          <Author sentBy={message.sentBy} imported={message.imported} />
+        ) : null}
         {formatTime(message.sentAt)}
         {outbound && showDelivery ? (
           <DeliveryStatus status={message.status} />
@@ -281,7 +283,21 @@ function Bubble({
 }
 
 /** Who wrote an outbound message: the assistant, or the person who sent it from the panel. */
-function Author({ sentBy }: { sentBy: ChatMessage["sentBy"] }) {
+function Author({
+  sentBy,
+  imported,
+}: {
+  sentBy: ChatMessage["sentBy"];
+  imported?: boolean;
+}) {
+  if (!sentBy && imported) {
+    return (
+      <span className="inline-flex items-center gap-1">
+        <UserRoundIcon className="size-3" />
+        Enviado fuera del panel ·
+      </span>
+    );
+  }
   if (!sentBy) {
     return (
       <span className="inline-flex items-center gap-1">
