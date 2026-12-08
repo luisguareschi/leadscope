@@ -12,6 +12,13 @@ export function ConversionFunnel({
   funnel: CompanyMetrics["funnel"];
   forms: CompanyMetrics["forms"];
 }) {
+  const barWidth = (count: number) =>
+    funnel.leads > 0 && count > 0
+      ? Math.min(100, Math.max(2, (count / funnel.leads) * 100))
+      : 0;
+  const rate = (count: number) =>
+    funnel.leads > 0 ? count / funnel.leads : null;
+
   const steps = [
     {
       label: "Leads nuevos",
@@ -24,10 +31,7 @@ export function ConversionFunnel({
       label: "Calificados",
       count: funnel.qualified,
       percentLabel: formatPercent(funnel.qualificationRate),
-      widthPct:
-        funnel.leads > 0
-          ? Math.round((funnel.qualified / funnel.leads) * 100)
-          : 0,
+      widthPct: barWidth(funnel.qualified),
       color: STAGE_CHART_COLOR.to_contact,
     },
     {
@@ -37,11 +41,29 @@ export function ConversionFunnel({
         funnel.contactedRate != null
           ? `${formatPercent(funnel.contactedRate)} de calificados`
           : "—",
-      widthPct:
-        funnel.leads > 0
-          ? Math.round((funnel.contacted / funnel.leads) * 100)
-          : 0,
+      widthPct: barWidth(funnel.contacted),
       color: STAGE_CHART_COLOR.contacted,
+    },
+    {
+      label: "Descalificados",
+      count: funnel.disqualified,
+      percentLabel: formatPercent(rate(funnel.disqualified)),
+      widthPct: barWidth(funnel.disqualified),
+      color: STAGE_CHART_COLOR.disqualified,
+    },
+    {
+      label: "Sin interés",
+      count: funnel.notInterested,
+      percentLabel: formatPercent(funnel.notInterestedRate),
+      widthPct: barWidth(funnel.notInterested),
+      color: STAGE_CHART_COLOR.not_interested,
+    },
+    {
+      label: "Sin respuesta",
+      count: funnel.noResponse,
+      percentLabel: formatPercent(rate(funnel.noResponse)),
+      widthPct: barWidth(funnel.noResponse),
+      color: STAGE_CHART_COLOR.no_response,
     },
   ];
 
@@ -57,7 +79,7 @@ export function ConversionFunnel({
         </p>
       ) : (
         <div className="flex flex-1 flex-col justify-between divide-y divide-border/70">
-          <div className="flex flex-col gap-4 px-5 py-4">
+          <div className="flex flex-col gap-3 px-5 py-4">
             {steps.map((step) => (
               <div key={step.label} className="flex flex-col gap-1.5">
                 <div className="flex items-baseline justify-between gap-2 text-sm">
@@ -94,23 +116,6 @@ export function ConversionFunnel({
               <StatusDot tone={STAGE_META.to_contact.tone} />
               Por contactar: {formatCount(funnel.toContact)}
             </span>
-            <span className="inline-flex items-center gap-1.5 tabular-nums">
-              <StatusDot tone={STAGE_META.not_interested.tone} />
-              Sin interés: {formatCount(funnel.notInterested)} (
-              {formatPercent(funnel.notInterestedRate)})
-            </span>
-            {funnel.disqualified > 0 ? (
-              <span className="inline-flex items-center gap-1.5 tabular-nums">
-                <StatusDot tone={STAGE_META.disqualified.tone} />
-                Descalificados: {formatCount(funnel.disqualified)}
-              </span>
-            ) : null}
-            {funnel.noResponse > 0 ? (
-              <span className="inline-flex items-center gap-1.5 tabular-nums">
-                <StatusDot tone={STAGE_META.no_response.tone} />
-                Sin respuesta: {formatCount(funnel.noResponse)}
-              </span>
-            ) : null}
           </div>
 
           {forms.leads > 0 ? (

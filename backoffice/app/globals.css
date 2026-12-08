@@ -91,12 +91,12 @@
   --status-warning: var(--primary);
   --status-info: #0070b8;
   --canvas-glow: rgb(73 79 223 / 0.06);
-  /* Stage series, same order as STAGE_ORDER: Calificando, Por contactar, Contactado, Sin interés. */
+  /* Stage series, same order as STAGE_ORDER: Calificando, Por contactar, Contactado, Sin interés, Descalificado, Sin respuesta. */
   --chart-1: #8b96ff;
   --chart-2: var(--primary);
   --chart-3: var(--status-ok);
   --chart-4: var(--muted-foreground);
-  --chart-5: var(--status-info);
+  --chart-5: var(--destructive);
   --chart-6: #a1a7b3;
   --radius: 0.875rem;
   --sidebar: #f2f3f7;
@@ -157,7 +157,7 @@
   --chart-2: var(--primary);
   --chart-3: var(--status-ok);
   --chart-4: var(--muted-foreground);
-  --chart-5: var(--status-info);
+  --chart-5: var(--destructive);
   --chart-6: #6f758a;
   --sidebar: #03040b;
   --sidebar-foreground: #f5f6fa;

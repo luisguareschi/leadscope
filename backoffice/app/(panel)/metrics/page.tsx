@@ -100,8 +100,9 @@ function CompanyDetail({ metrics }: { metrics: CompanyMetrics }) {
           <Panel
             title={isWeekly ? "Leads por semana" : "Leads por día"}
             description="Según la etapa actual de cada lead."
+            className="flex h-full flex-col"
           >
-            <div className="px-2 pt-2 pb-4">
+            <div className="flex flex-1 flex-col px-2 pt-2 pb-4">
               <LeadsPerDayChart
                 data={metrics.leadsPerDay}
                 empty={metrics.leads === 0}
