@@ -11,6 +11,10 @@ import {
 import { cn } from "cn";
 import { Notice, Panel } from "@/components/panel";
 import { PushOptInBanner } from "@/components/push/push-opt-in-banner";
+import {
+  CompactThreadFilterBar,
+  countForStage,
+} from "@/components/threads/compact-thread-list";
 import { ThreadsSearch } from "@/components/threads/threads-search";
 import { ThreadsTable } from "@/components/threads/threads-table";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -37,15 +41,6 @@ import {
   updateThreadFilterParams,
   type ThreadUrlFilters,
 } from "@/lib/thread-filters";
-import type { StageFilter, ThreadsSummary } from "@/lib/types";
-
-function countFor(
-  counts: ThreadsSummary | undefined,
-  stage: StageFilter,
-): number | undefined {
-  if (!counts) return undefined;
-  return stage === "all" ? counts.total : (counts.stages[stage] ?? 0);
-}
 
 function ThreadsView() {
   const router = useRouter();
@@ -57,6 +52,7 @@ function ThreadsView() {
   const stageFilters = stageFiltersFor(companyStages);
   // A platform admin in support access has no operator row here, so nothing is "theirs".
   const canBeAssigned = me.data ? !me.data.supportAccess : false;
+  const myEmail = canBeAssigned ? (me.data?.operator?.email ?? null) : null;
   const filters = parseThreadUrlFilters(params, {
     companyStages,
     canBeAssigned,
@@ -83,16 +79,16 @@ function ThreadsView() {
   const stageStrip = useRef<HTMLDivElement>(null);
   const stageCount = stageFilters.length;
   useEffect(() => {
+    const strip = stageStrip.current;
+    if (!strip || strip.offsetParent === null) return;
     const reduceMotion = window.matchMedia(
       "(prefers-reduced-motion: reduce)",
     ).matches;
-    stageStrip.current
-      ?.querySelector<HTMLElement>('[aria-pressed="true"]')
-      ?.scrollIntoView({
-        behavior: reduceMotion ? "auto" : "smooth",
-        inline: "nearest",
-        block: "nearest",
-      });
+    strip.querySelector<HTMLElement>('[aria-pressed="true"]')?.scrollIntoView({
+      behavior: reduceMotion ? "auto" : "smooth",
+      inline: "nearest",
+      block: "nearest",
+    });
   }, [stage, stageCount]);
 
   const rows = threads.data?.pages.flatMap((page) => page.threads) ?? [];
@@ -102,39 +98,45 @@ function ThreadsView() {
     BOT_FILTERS.find((filter) => filter.value === bot)?.label ?? "";
 
   return (
-    <div className="@container/content flex flex-col gap-4 px-4 lg:px-6">
+    <div className="@container/content flex flex-col gap-4 px-4 max-md:gap-2 max-md:px-0 lg:px-6">
       <ThreadsSearch
         search={search}
         onSearch={(q) => setParams({ search: q })}
+        className="max-lg:hidden"
       />
 
-      <PushOptInBanner />
+      <div className="max-md:px-4 empty:hidden">
+        <PushOptInBanner />
+      </div>
 
       {waiting > 0 && bot !== "needs_human" ? (
-        <Notice
-          tone="warning"
-          icon={<HandIcon />}
-          title={
-            waiting === 1
-              ? "1 conversación espera a un asesor"
-              : `${waiting} conversaciones esperan a un asesor`
-          }
-          action={
-            <Button
-              size="sm"
-              variant="accent"
-              onClick={() => setParams({ bot: "needs_human", stage: "all" })}
-            >
-              Ver
-            </Button>
-          }
-        >
-          El asistente está detenido hasta que alguien atienda la conversación.
-        </Notice>
+        <div className="max-lg:hidden">
+          <Notice
+            tone="warning"
+            icon={<HandIcon />}
+            title={
+              waiting === 1
+                ? "1 conversación espera a un asesor"
+                : `${waiting} conversaciones esperan a un asesor`
+            }
+            action={
+              <Button
+                size="sm"
+                variant="accent"
+                onClick={() => setParams({ bot: "needs_human", stage: "all" })}
+              >
+                Ver
+              </Button>
+            }
+          >
+            El asistente está detenido hasta que alguien atienda la
+            conversación.
+          </Notice>
+        </div>
       ) : null}
 
-      <Panel className="divide-y-0">
-        <div className="flex flex-col gap-2 px-3 pt-3 pb-1 max-sm:gap-1.5 max-sm:pt-2">
+      <Panel className="divide-y-0 max-md:rounded-none max-md:border-y max-md:border-border/70 max-md:ring-0">
+        <div className="flex flex-col gap-2 px-3 pt-3 pb-1 max-lg:hidden">
           <div
             ref={stageStrip}
             role="group"
@@ -142,7 +144,7 @@ function ThreadsView() {
             className="-mx-3 flex scroll-px-8 gap-1 overflow-x-auto px-3 scroll-fade-x scrollbar-none"
           >
             {stageFilters.map((filter) => {
-              const count = countFor(counts, filter.value);
+              const count = countForStage(counts, filter.value);
               const selected = stage === filter.value;
               const attention =
                 filter.value === "to_contact" && (count ?? 0) > 0;
@@ -177,23 +179,19 @@ function ThreadsView() {
               );
             })}
           </div>
-          {/* One row on a phone: both shrink (and truncate) rather than wrap. */}
-          <div className="flex items-center gap-2 max-sm:gap-1.5 sm:flex-wrap">
+          <div className="flex flex-wrap items-center gap-2">
             {canBeAssigned ? (
               <Button
                 size="sm"
                 variant={mine ? "secondary" : "outline"}
                 aria-pressed={mine}
-                className={cn(
-                  "min-w-0 max-sm:gap-1 max-sm:px-2.5 max-sm:text-xs",
-                  mine && "text-foreground",
-                )}
+                className={cn("min-w-0", mine && "text-foreground")}
                 onClick={() => setParams({ mine: !mine })}
               >
                 <UserRoundCheckIcon />
                 <span className="truncate">Asignadas a mí</span>
                 {counts?.mine ? (
-                  <span className="rounded px-1 text-xs text-muted-foreground tabular-nums max-sm:px-0.5">
+                  <span className="rounded px-1 text-xs text-muted-foreground tabular-nums">
                     {stage === "to_contact"
                       ? counts.mine.toContact
                       : counts.mine.all}
@@ -208,7 +206,7 @@ function ThreadsView() {
                     size="sm"
                     variant={bot === "all" ? "outline" : "secondary"}
                     aria-label="Filtrar por asistente"
-                    className="min-w-0 max-sm:gap-1 max-sm:px-2.5 max-sm:text-xs"
+                    className="min-w-0"
                   />
                 }
               >
@@ -241,14 +239,26 @@ function ThreadsView() {
             </DropdownMenu>
           </div>
         </div>
+
+        <CompactThreadFilterBar
+          variant="mobile"
+          filters={filters}
+          onChangeFilters={setParams}
+          stageFilters={stageFilters}
+          companyStages={companyStages}
+          counts={counts}
+          canBeAssigned={canBeAssigned}
+          className="lg:hidden"
+        />
+
         {stage === "to_contact" ? (
-          <p className="px-4 pt-1 text-[13px] text-muted-foreground">
+          <p className="px-4 pt-1 text-[13px] text-muted-foreground max-lg:border-b max-lg:border-border/60 max-lg:py-2 max-lg:text-xs">
             Ordenados por mayor tiempo de espera.
           </p>
         ) : null}
 
         {threads.isError ? (
-          <div className="p-3">
+          <div className="p-3 max-md:px-4">
             <Alert variant="destructive">
               <AlertTitle>No se pudieron cargar las conversaciones</AlertTitle>
               <AlertDescription>{threads.error.message}</AlertDescription>
@@ -262,6 +272,8 @@ function ThreadsView() {
               filtered={hasActiveThreadFilters(filters)}
               queue={stage === "to_contact"}
               filterQuery={filterQuery}
+              stages={companyStages}
+              myEmail={myEmail}
             />
             {threads.hasNextPage ? (
               <div className="flex justify-center pt-1 pb-4">
