@@ -63,7 +63,6 @@ export function ThreadListSidebar({
   const companyStages = settings.data?.config.stages;
   const stageFilters = stageFiltersFor(companyStages);
   const canBeAssigned = me.data ? !me.data.supportAccess : false;
-  const myEmail = canBeAssigned ? (me.data?.operator?.email ?? null) : null;
   const filters = parseThreadUrlFilters(params, {
     companyStages,
     canBeAssigned,
@@ -221,7 +220,6 @@ export function ThreadListSidebar({
                   queue={stage === "to_contact"}
                   href={threadDetailHref(thread.id, filters)}
                   stages={companyStages}
-                  myEmail={myEmail}
                 />
               ))}
             </ul>

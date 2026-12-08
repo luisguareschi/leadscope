@@ -74,7 +74,6 @@ export function ThreadsTable({
   }
 
   return (
-    // One child for the Panel's divide-y: the table from lg up, compact rows below.
     <div>
       <div className="px-2 pt-1 pb-2 max-lg:hidden">
         <DesktopTable

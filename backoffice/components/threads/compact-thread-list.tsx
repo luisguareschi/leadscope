@@ -63,8 +63,7 @@ type VariantStyle = {
   filterButton: string;
   filterButtonDot: string;
   pillButtonSize: "xs" | "sm";
-  stageTrigger: string;
-  toContactPill: string;
+  pillTrigger: string;
   pillCount: string;
   toContactBadge: string;
   chevron: string;
@@ -72,9 +71,9 @@ type VariantStyle = {
   chipIcon: string;
   rowLink: string;
   rowInactive: string;
-  rowActive: string;
-  supportsActive: boolean;
+  rowActive?: string;
   linkScroll: boolean;
+  showAssignee: boolean;
   avatar: string;
   title: string;
   time: string;
@@ -97,8 +96,7 @@ const VARIANT_STYLES: Record<CompactThreadListVariant, VariantStyle> = {
     filterButton: "size-8",
     filterButtonDot: "top-1 right-1",
     pillButtonSize: "xs",
-    stageTrigger: "h-7 px-2.5 text-xs",
-    toContactPill: "h-7 px-2.5 text-xs",
+    pillTrigger: "h-7 px-2.5 text-xs",
     pillCount: "text-[11px]",
     toContactBadge: "px-1 text-[11px]",
     chevron: "size-3.5",
@@ -109,8 +107,8 @@ const VARIANT_STYLES: Record<CompactThreadListVariant, VariantStyle> = {
     rowInactive:
       "hover:bg-muted/70 [--avatar-ring:var(--card)] hover:[--avatar-ring:var(--muted)]",
     rowActive: "bg-accent text-accent-foreground [--avatar-ring:var(--accent)]",
-    supportsActive: true,
     linkScroll: false,
+    showAssignee: false,
     avatar: "size-9.5",
     title: "text-[13.5px]",
     time: "text-[11px]",
@@ -131,21 +129,18 @@ const VARIANT_STYLES: Record<CompactThreadListVariant, VariantStyle> = {
     filterButton: "size-9.5",
     filterButtonDot: "top-1.5 right-1.5",
     pillButtonSize: "sm",
-    stageTrigger: "h-8.5 px-3 text-[13px]",
-    toContactPill: "h-8.5 px-3 text-[13px]",
+    pillTrigger: "h-8.5 px-3 text-[13px]",
     pillCount: "text-xs",
     toContactBadge: "px-1.5 text-xs",
     chevron: "size-4",
-    chip: "px-2.5 py-1 text-xs",
+    chip: "min-h-8 px-3 py-1.5 text-xs",
     chipIcon: "size-3.5",
     rowLink:
       "gap-3 px-4 py-3 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
     rowInactive:
-      "[--avatar-ring:var(--card)] active:bg-accent active:[--avatar-ring:var(--accent)]",
-    rowActive:
-      "[--avatar-ring:var(--card)] active:bg-accent active:[--avatar-ring:var(--accent)]",
-    supportsActive: false,
+      "[--avatar-ring:var(--card)] hover:bg-muted/70 hover:[--avatar-ring:var(--muted)] active:bg-accent active:[--avatar-ring:var(--accent)]",
     linkScroll: true,
+    showAssignee: true,
     avatar: "size-10",
     title: "text-sm",
     time: "text-xs",
@@ -323,10 +318,10 @@ export function CompactThreadFilterBar({
               <Button
                 size={styles.pillButtonSize}
                 variant={isToContact ? "outline" : "secondary"}
-                aria-label="Filtrar por etapa"
+                aria-label={`Filtrar por etapa: ${dropdownLabel}${dropdownCount !== undefined ? `, ${dropdownCount}` : ""}`}
                 className={cn(
                   "min-w-0 flex-1 justify-start rounded-full",
-                  styles.stageTrigger,
+                  styles.pillTrigger,
                   !isToContact && "text-foreground hover:bg-secondary",
                 )}
               />
@@ -394,7 +389,7 @@ export function CompactThreadFilterBar({
           variant={isToContact ? "secondary" : "ghost"}
           className={cn(
             "shrink-0 rounded-full",
-            styles.toContactPill,
+            styles.pillTrigger,
             isToContact
               ? "text-foreground hover:bg-secondary"
               : "text-muted-foreground",
@@ -440,6 +435,7 @@ export function CompactThreadFilterBar({
           {mine ? (
             <button
               type="button"
+              aria-label="Quitar filtro: Asignadas a mí"
               onClick={() => onChangeFilters({ mine: false })}
               className={cn(
                 "inline-flex items-center gap-1 rounded-full bg-secondary font-medium text-foreground transition-colors outline-none hover:bg-secondary/80 focus-visible:ring-2 focus-visible:ring-ring",
@@ -453,6 +449,7 @@ export function CompactThreadFilterBar({
           {bot !== "all" ? (
             <button
               type="button"
+              aria-label={`Quitar filtro: ${BOT_META[bot].label}`}
               onClick={() => onChangeFilters({ bot: "all" })}
               className={cn(
                 "inline-flex items-center gap-1 rounded-full bg-secondary font-medium text-foreground transition-colors outline-none hover:bg-secondary/80 focus-visible:ring-2 focus-visible:ring-ring",
@@ -487,10 +484,10 @@ export function CompactThreadRow({
   variant: CompactThreadListVariant;
 }) {
   const styles = VARIANT_STYLES[variant];
-  const isActive = active && styles.supportsActive;
+  const isActive = active && Boolean(styles.rowActive);
   const stageMeta = stageMetaOf(thread.stage, stages);
   const preview = thread.lastMessagePreview ?? threadLeadSubtitle(thread);
-  const assignee = thread.assignee;
+  const assignee = styles.showAssignee ? thread.assignee : null;
   const assigneeLabel = assignee
     ? myEmail && assignee.email === myEmail
       ? "Tú"
@@ -552,7 +549,14 @@ export function CompactThreadRow({
             )}
           >
             <StatusDot tone={stageMeta.tone} className="size-1.5" />
-            <span className="min-w-0 truncate">{stageMeta.label}</span>
+            <span
+              className={cn(
+                "truncate",
+                assignee ? "max-w-[55%] shrink-0" : "min-w-0",
+              )}
+            >
+              {stageMeta.label}
+            </span>
             {thread.botActivity === "needs_human" ? (
               <span
                 title="Requiere atención de un asesor"

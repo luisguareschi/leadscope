@@ -98,14 +98,14 @@ function ThreadsView() {
     BOT_FILTERS.find((filter) => filter.value === bot)?.label ?? "";
 
   return (
-    <div className="@container/content flex flex-col gap-4 px-4 max-lg:gap-2 max-lg:px-0 lg:px-6">
+    <div className="@container/content flex flex-col gap-4 px-4 max-md:gap-2 max-md:px-0 lg:px-6">
       <ThreadsSearch
         search={search}
         onSearch={(q) => setParams({ search: q })}
         className="max-lg:hidden"
       />
 
-      <div className="max-lg:px-4 empty:hidden">
+      <div className="max-md:px-4 empty:hidden">
         <PushOptInBanner />
       </div>
 
@@ -135,7 +135,7 @@ function ThreadsView() {
         </div>
       ) : null}
 
-      <Panel className="divide-y-0 max-lg:rounded-none max-lg:border-y max-lg:border-border/70 max-lg:ring-0">
+      <Panel className="divide-y-0 max-md:rounded-none max-md:border-y max-md:border-border/70 max-md:ring-0">
         <div className="flex flex-col gap-2 px-3 pt-3 pb-1 max-lg:hidden">
           <div
             ref={stageStrip}
@@ -179,7 +179,7 @@ function ThreadsView() {
               );
             })}
           </div>
-          <div className="flex items-center gap-2 sm:flex-wrap">
+          <div className="flex flex-wrap items-center gap-2">
             {canBeAssigned ? (
               <Button
                 size="sm"
@@ -258,7 +258,7 @@ function ThreadsView() {
         ) : null}
 
         {threads.isError ? (
-          <div className="p-3 max-lg:px-4">
+          <div className="p-3 max-md:px-4">
             <Alert variant="destructive">
               <AlertTitle>No se pudieron cargar las conversaciones</AlertTitle>
               <AlertDescription>{threads.error.message}</AlertDescription>
