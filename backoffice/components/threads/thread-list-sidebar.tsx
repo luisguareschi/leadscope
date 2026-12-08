@@ -5,6 +5,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef } from "react";
 import {
   ArrowLeftIcon,
+  ChevronDownIcon,
   ClockIcon,
   HandIcon,
   MessagesSquareIcon,
@@ -84,10 +85,9 @@ export function ThreadListSidebarSkeleton() {
           <Skeleton className="h-8.5 flex-1 rounded-full" />
           <Skeleton className="size-8 rounded-md" />
         </div>
-        <div className="flex gap-1">
-          <Skeleton className="h-7 w-16 rounded-full" />
-          <Skeleton className="h-7 w-24 rounded-full" />
-          <Skeleton className="h-7 w-20 rounded-full" />
+        <div className="flex gap-1.5">
+          <Skeleton className="h-7 flex-1 rounded-full" />
+          <Skeleton className="h-7 w-28 rounded-full" />
         </div>
       </div>
       <div className="flex flex-col gap-1 p-1.5">
@@ -249,22 +249,21 @@ export function ThreadListSidebar({
   const hasSecondaryFilter = bot !== "all" || mine;
   const showSecondaryStrip = hasSecondaryFilter || waiting > 0;
 
-  const stageStrip = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const scrolledForId = useRef<string | null>(null);
 
-  useEffect(() => {
-    const reduceMotion = window.matchMedia(
-      "(prefers-reduced-motion: reduce)",
-    ).matches;
-    stageStrip.current
-      ?.querySelector<HTMLElement>('[aria-pressed="true"]')
-      ?.scrollIntoView({
-        behavior: reduceMotion ? "auto" : "smooth",
-        inline: "nearest",
-        block: "nearest",
-      });
-  }, [stage, stageFilters.length]);
+  const isToContact = stage === "to_contact";
+  const toContactCount = countFor(counts, "to_contact");
+  const toContactAttention = (toContactCount ?? 0) > 0;
+  const dropdownStage = isToContact ? "all" : stage;
+  const dropdownLabel =
+    stageFilters.find((filter) => filter.value === dropdownStage)?.label ??
+    stageMetaOf(dropdownStage, companyStages).label;
+  const dropdownCount = countFor(counts, dropdownStage);
+  const dropdownTone =
+    dropdownStage === "all"
+      ? null
+      : stageMetaOf(dropdownStage, companyStages).tone;
 
   useEffect(() => {
     if (scrolledForId.current === activeThreadId) return;
@@ -415,46 +414,95 @@ export function ThreadListSidebar({
           </DropdownMenu>
         </div>
 
-        <div
-          ref={stageStrip}
-          role="group"
-          aria-label="Filtrar por etapa"
-          className="-mx-2.5 flex scroll-px-6 gap-1 overflow-x-auto px-2.5 scroll-fade-x scrollbar-none"
-        >
-          {stageFilters.map((filter) => {
-            const count = countFor(counts, filter.value);
-            const selected = stage === filter.value;
-            const attention = filter.value === "to_contact" && (count ?? 0) > 0;
-            return (
-              <Button
-                key={filter.value}
-                aria-pressed={selected}
-                size="xs"
-                variant={selected ? "secondary" : "ghost"}
+        <div className="flex items-center gap-1.5">
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={
+                <Button
+                  size="xs"
+                  variant={isToContact ? "outline" : "secondary"}
+                  aria-label="Filtrar por etapa"
+                  className={cn(
+                    "h-7 min-w-0 flex-1 justify-start rounded-full px-2.5 text-xs",
+                    !isToContact && "text-foreground hover:bg-secondary",
+                  )}
+                />
+              }
+            >
+              {dropdownTone ? (
+                <StatusDot tone={dropdownTone} className="size-1.5" />
+              ) : null}
+              <span className="truncate">{dropdownLabel}</span>
+              {dropdownCount !== undefined ? (
+                <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">
+                  {dropdownCount}
+                </span>
+              ) : null}
+              <ChevronDownIcon className="ml-auto size-3.5 shrink-0 text-muted-foreground" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="min-w-52">
+              <DropdownMenuGroup>
+                <DropdownMenuLabel>Etapa</DropdownMenuLabel>
+                <DropdownMenuRadioGroup
+                  value={stage}
+                  onValueChange={(value) => setParams({ stage: value })}
+                >
+                  {stageFilters.map((filter) => {
+                    const count = countFor(counts, filter.value);
+                    const tone =
+                      filter.value === "all"
+                        ? null
+                        : stageMetaOf(filter.value, companyStages).tone;
+                    return (
+                      <DropdownMenuRadioItem
+                        key={filter.value}
+                        value={filter.value}
+                      >
+                        {tone ? (
+                          <StatusDot tone={tone} className="size-1.5" />
+                        ) : null}
+                        <span className="truncate">{filter.label}</span>
+                        {count !== undefined ? (
+                          <span className="ml-auto pl-3 text-xs text-muted-foreground tabular-nums">
+                            {count}
+                          </span>
+                        ) : null}
+                      </DropdownMenuRadioItem>
+                    );
+                  })}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
+
+          <Button
+            aria-pressed={isToContact}
+            size="xs"
+            variant={isToContact ? "secondary" : "ghost"}
+            className={cn(
+              "h-7 shrink-0 rounded-full px-2.5 text-xs",
+              isToContact
+                ? "text-foreground hover:bg-secondary"
+                : "text-muted-foreground",
+            )}
+            onClick={() =>
+              setParams({ stage: isToContact ? "all" : "to_contact" })
+            }
+          >
+            Por contactar
+            {toContactCount !== undefined ? (
+              <span
                 className={cn(
-                  "h-7 shrink-0 rounded-full px-2.5 text-xs",
-                  selected
-                    ? "text-foreground hover:bg-secondary"
+                  "rounded-full px-1 text-[11px] tabular-nums",
+                  toContactAttention
+                    ? "bg-primary/12 font-medium text-primary"
                     : "text-muted-foreground",
                 )}
-                onClick={() => setParams({ stage: filter.value })}
               >
-                {filter.label}
-                {count !== undefined ? (
-                  <span
-                    className={cn(
-                      "rounded-full px-1 text-[11px] tabular-nums",
-                      attention
-                        ? "bg-primary/12 font-medium text-primary"
-                        : "text-muted-foreground",
-                    )}
-                  >
-                    {count}
-                  </span>
-                ) : null}
-              </Button>
-            );
-          })}
+                {toContactCount}
+              </span>
+            ) : null}
+          </Button>
         </div>
 
         {showSecondaryStrip ? (
