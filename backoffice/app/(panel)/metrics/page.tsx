@@ -22,10 +22,11 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   METRICS_FALLBACK_TIMEZONE,
+  applyRangeSelectionToParams,
   formatRangeLabel,
-  isRangePreset,
-  rangeForPreset,
-  type RangePreset,
+  parseRangeSelection,
+  resolveSelectionBounds,
+  type MetricsRangeSelection,
 } from "@/lib/metrics-format";
 import {
   useCompanies,
@@ -70,13 +71,10 @@ function replaceParams(
   router: ReturnType<typeof useRouter>,
   pathname: string,
   current: URLSearchParams,
-  updates: { range?: RangePreset; company?: string },
+  updates: { selection?: MetricsRangeSelection; company?: string },
 ) {
   const next = new URLSearchParams(current);
-  if (updates.range) {
-    if (updates.range === "30d") next.delete("range");
-    else next.set("range", updates.range);
-  }
+  if (updates.selection) applyRangeSelectionToParams(next, updates.selection);
   if (updates.company !== undefined) {
     if (updates.company) next.set("company", updates.company);
     else next.delete("company");
@@ -134,13 +132,12 @@ function MetricsView() {
   const me = useMe();
   const outside = me.data?.platformAdmin === true && me.data.company == null;
   const isAdmin = me.data?.platformAdmin === true;
-  const rawRange = params.get("range");
-  const range: RangePreset = isRangePreset(rawRange) ? rawRange : "30d";
+  const selection = parseRangeSelection(params);
   const companyId = outside ? (params.get("company") ?? "") : "";
   const [showArchived, setShowArchived] = useState(false);
   // Starts as Montevideo. Once a company response arrives, presets use its timezone.
   const [timeZone, setTimeZone] = useState(METRICS_FALLBACK_TIMEZONE);
-  const bounds = rangeForPreset(range, timeZone);
+  const bounds = resolveSelectionBounds(selection, timeZone);
   const detailEnabled = Boolean(me.data) && (!outside || companyId !== "");
   const detail = useMetrics(
     {
@@ -166,12 +163,13 @@ function MetricsView() {
   );
   const companyList = useCompanies(outside, "active");
 
-  const setRange = (next: RangePreset) =>
-    replaceParams(router, pathname, params, { range: next });
+  const setSelection = (next: MetricsRangeSelection) =>
+    replaceParams(router, pathname, params, { selection: next });
   const setCompany = (id: string) =>
     replaceParams(router, pathname, params, { company: id });
 
-  const shownRange = detail.data?.range ?? companies.data?.range;
+  const shownRange =
+    detail.data?.range ?? companies.data?.range ?? bounds ?? undefined;
   const selectedRow = companies.data?.rows.find(
     (row) => row.company.id === companyId,
   );
@@ -201,7 +199,12 @@ function MetricsView() {
     <div className="@container/content flex flex-col gap-6 px-4 lg:px-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 flex-col gap-2">
-          <RangePicker value={range} onChange={setRange} />
+          <RangePicker
+            value={selection}
+            activeRange={shownRange}
+            timeZone={timeZone}
+            onChange={setSelection}
+          />
           {shownRange ? (
             <p className="text-sm text-muted-foreground">
               {formatRangeLabel(shownRange.from, shownRange.to)}
