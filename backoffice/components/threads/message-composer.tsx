@@ -16,6 +16,7 @@ import {
   FileTextIcon,
   FolderOpenIcon,
   ItalicIcon,
+  LayoutTemplateIcon,
   PaperclipIcon,
   SendHorizontalIcon,
   StrikethroughIcon,
@@ -45,6 +46,7 @@ import { formatBytes } from "@/lib/format";
 import { useKnowledgeFiles, useMe, useSendMessage } from "@/lib/queries";
 import type { KnowledgeFile, Thread } from "@/lib/types";
 import { toggleMarker, type WhatsappMarker } from "@/lib/whatsapp-format";
+import { SendTemplateDialog } from "./send-template-dialog";
 
 /** WhatsApp's limit for one text message. Mirrors the backend. */
 const MAX_CHARS = 4096;
@@ -178,7 +180,8 @@ function AttachMenu({
 
 /**
  * Writes text or sends files (direct upload or public Conocimiento files) to the lead from the
- * company's WhatsApp number. Sending pauses the assistant and assigns an unassigned thread.
+ * company's WhatsApp number, or an approved template once the 24-hour window has closed. Sending
+ * pauses the assistant and assigns an unassigned thread.
  */
 export function MessageComposer({ thread }: { thread: Thread }) {
   const me = useMe();
@@ -188,6 +191,7 @@ export function MessageComposer({ thread }: { thread: Thread }) {
   const [attachment, setAttachment] = useState<PendingAttachment | null>(null);
   // Below lg the format buttons hide behind Aa, so the chat keeps the height.
   const [formatting, setFormatting] = useState(false);
+  const [templateOpen, setTemplateOpen] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const isMac = useSyncExternalStore(
     noSubscription,
@@ -330,18 +334,34 @@ export function MessageComposer({ thread }: { thread: Thread }) {
     // Below lg the composer sits on the bottom edge of the screen: clear the home indicator.
     <div className="flex flex-col gap-2 bg-card px-4 py-3 max-lg:gap-1.5 max-lg:px-3 max-lg:pt-2 max-lg:pb-[max(0.75rem,var(--safe-bottom))]">
       {!open ? (
-        <p
-          role="status"
-          className="flex items-start gap-2 rounded-xl bg-muted px-3.5 py-2.5 text-[13px] leading-relaxed text-muted-foreground max-lg:px-3 max-lg:py-2 max-lg:text-xs"
-        >
-          <TimerOffIcon className="mt-0.5 size-4 shrink-0" />
-          <span>
-            {thread.lastInboundAt
-              ? "Han pasado más de 24 horas desde el último mensaje del lead. Podrás responder cuando vuelva a escribir."
-              : "El lead aún no ha respondido. Podrás escribirle desde aquí cuando envíe un mensaje."}
-          </span>
-        </p>
+        <div className="flex items-center gap-3 rounded-xl bg-muted px-3.5 py-2.5 max-sm:flex-col max-sm:items-stretch max-sm:gap-2 max-lg:px-3 max-lg:py-2">
+          <p
+            role="status"
+            className="flex min-w-0 flex-1 items-start gap-2 text-[13px] leading-relaxed text-muted-foreground max-lg:text-xs"
+          >
+            <TimerOffIcon className="mt-0.5 size-4 shrink-0" />
+            <span>
+              {thread.lastInboundAt
+                ? "Han pasado más de 24 horas desde el último mensaje del lead. Para escribirle, envía una plantilla aprobada; podrás responder libremente cuando vuelva a escribir."
+                : "El lead aún no ha respondido. Para escribirle, envía una plantilla aprobada; podrás responder libremente cuando envíe un mensaje."}
+            </span>
+          </p>
+          <Button
+            type="button"
+            size="sm"
+            className="shrink-0 max-sm:h-10 max-sm:w-full"
+            onClick={() => setTemplateOpen(true)}
+          >
+            <LayoutTemplateIcon />
+            Enviar plantilla
+          </Button>
+        </div>
       ) : null}
+      <SendTemplateDialog
+        thread={thread}
+        open={templateOpen}
+        onOpenChange={setTemplateOpen}
+      />
       <div
         className={cn(
           "flex flex-col rounded-2xl border border-transparent bg-input transition-[color,box-shadow,border-color] focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/20",

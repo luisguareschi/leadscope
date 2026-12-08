@@ -478,6 +478,28 @@ export type WhatsappConnectionCheck = IntegrationCheckResult & {
   webhookPath: string;
 };
 
+/** One body variable of a WhatsApp template: `{{1}}` or `{{first_name}}`. */
+export type TemplateVariable = {
+  key: string;
+  named: boolean;
+  /** Meta's sample value from the template submission. */
+  example: string | null;
+};
+
+/** An approved WhatsApp template of the company's number. */
+export type WhatsAppTemplate = {
+  name: string;
+  language: string;
+  /** Meta's category: MARKETING, UTILITY, or AUTHENTICATION. */
+  category: string;
+  headerText: string | null;
+  bodyText: string;
+  footerText: string | null;
+  variables: TemplateVariable[];
+  /** Why the panel cannot send it; null when it can. */
+  unsupportedReason: string | null;
+};
+
 /** What Sincronizar historial brought in from Kapso. */
 export type WhatsappHistorySyncResult = {
   conversationsFound: number;
