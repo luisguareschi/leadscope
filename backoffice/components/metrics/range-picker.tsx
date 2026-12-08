@@ -28,7 +28,7 @@ export function RangePicker({
   // Scrolls the strip only, never the page.
   useEffect(() => {
     const strip = stripRef.current;
-    const button = strip?.querySelector<HTMLElement>('[aria-pressed="true"]');
+    const button = strip?.querySelector<HTMLElement>('[data-active="true"]');
     if (!strip || !button || strip.scrollWidth <= strip.clientWidth) return;
     const stripBox = strip.getBoundingClientRect();
     const buttonBox = button.getBoundingClientRect();
@@ -62,6 +62,7 @@ export function RangePicker({
             size="sm"
             variant={selected ? "default" : "outline"}
             aria-pressed={selected}
+            data-active={selected || undefined}
             className="shrink-0"
             onClick={() => onChange({ kind: "preset", preset: preset.id })}
           >

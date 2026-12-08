@@ -195,21 +195,28 @@ export function CustomRangePopover({
       ? draft
       : null;
 
-  const firstYear = Math.min(view.year, todayMonth.year - YEARS_BACK);
-  const lastYear = Math.max(view.year, todayMonth.year);
-  const years = Array.from(
-    { length: lastYear - firstYear + 1 },
-    (_, index) => firstYear + index,
+  const baseYears = Array.from(
+    { length: YEARS_BACK + 1 },
+    (_, index) => todayMonth.year - YEARS_BACK + index,
   );
+  const years = baseYears.includes(view.year)
+    ? baseYears
+    : [...baseYears, view.year].sort((a, b) => a - b);
+
+  const navigateView = (next: CalendarMonth) => {
+    setHovered(null);
+    setView(monthIndex(next) > monthIndex(todayMonth) ? todayMonth : next);
+  };
 
   const handleOpenChange = (next: boolean) => {
     if (next) {
       const start = initialDraft(selection, activeRange);
+      const currentMonth = monthOf(zonedToday(timeZone));
+      const target =
+        start.step === "complete" ? monthOf(start.to) : currentMonth;
       setDraft(start);
       setView(
-        start.step === "complete"
-          ? monthOf(start.to)
-          : monthOf(zonedToday(timeZone)),
+        monthIndex(target) > monthIndex(currentMonth) ? currentMonth : target,
       );
       setHovered(null);
     }
@@ -229,9 +236,10 @@ export function CustomRangePopover({
     if (draft.step === "picking-end") setHovered(day);
   };
 
+  const clearHover = () => setHovered(null);
+
   const pickYear = (year: number) => {
-    const next = { year, month: view.month };
-    setView(monthIndex(next) > monthIndex(todayMonth) ? todayMonth : next);
+    navigateView({ year, month: view.month });
   };
 
   const apply = () => {
@@ -249,6 +257,7 @@ export function CustomRangePopover({
       tentative={tentative}
       onPick={pick}
       onHover={hover}
+      onLeave={clearHover}
     />
   );
 
@@ -260,7 +269,7 @@ export function CustomRangePopover({
             type="button"
             size="sm"
             variant={isCustom ? "default" : "outline"}
-            aria-pressed={isCustom}
+            data-active={isCustom || undefined}
             className="shrink-0"
           />
         }
@@ -280,24 +289,16 @@ export function CustomRangePopover({
         >
           <Popover.Popup
             aria-label="Elegir período"
-            className="max-w-[calc(100vw-24px)] origin-(--transform-origin) rounded-xl bg-popover text-popover-foreground shadow-xl ring-1 ring-border/70 outline-none data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95"
+            className="max-h-(--available-height) max-w-[calc(100vw-24px)] origin-(--transform-origin) overflow-y-auto rounded-xl bg-popover text-popover-foreground shadow-xl ring-1 ring-border/70 outline-none data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95"
           >
-            <div
-              className="relative flex gap-6 p-3"
-              onPointerLeave={() => setHovered(null)}
-              onBlur={(event) => {
-                if (!event.currentTarget.contains(event.relatedTarget)) {
-                  setHovered(null);
-                }
-              }}
-            >
+            <div className="relative flex gap-6 p-3">
               <Button
                 type="button"
                 variant="ghost"
                 size="icon-sm"
                 aria-label="Mes anterior"
                 className="absolute top-3 left-3"
-                onClick={() => setView(previous)}
+                onClick={() => navigateView(previous)}
               >
                 <ChevronLeftIcon />
               </Button>
@@ -308,7 +309,7 @@ export function CustomRangePopover({
                 aria-label="Mes siguiente"
                 className="absolute top-3 right-3"
                 disabled={!canGoNext}
-                onClick={() => setView(shiftMonth(view, 1))}
+                onClick={() => navigateView(shiftMonth(view, 1))}
               >
                 <ChevronRightIcon />
               </Button>
@@ -322,7 +323,7 @@ export function CustomRangePopover({
                   label="Mes"
                   display={MONTHS[view.month]}
                   value={view.month}
-                  onChange={(month) => setView({ year: view.year, month })}
+                  onChange={(month) => navigateView({ year: view.year, month })}
                 >
                   {MONTHS.map((name, month) => (
                     <option
@@ -353,6 +354,8 @@ export function CustomRangePopover({
             </div>
             <div className="flex flex-col gap-2 border-t border-border/70 px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
               <p
+                aria-live="polite"
+                role={status.error ? "alert" : undefined}
                 className={cn(
                   "min-w-0 text-xs tabular-nums",
                   status.error ? "text-destructive" : "text-muted-foreground",
@@ -427,7 +430,7 @@ function InlineSelect({
         aria-label={label}
         value={value}
         onChange={(event) => onChange(Number(event.target.value))}
-        className="absolute inset-0 h-full w-full cursor-pointer opacity-0 outline-none [&>option]:bg-popover [&>option]:text-popover-foreground"
+        className="absolute inset-0 h-full w-full cursor-pointer text-base opacity-0 outline-none sm:text-sm [&>option]:bg-popover [&>option]:text-popover-foreground"
       >
         {children}
       </select>
@@ -443,6 +446,7 @@ function MonthGrid({
   tentative,
   onPick,
   onHover,
+  onLeave,
 }: {
   month: CalendarMonth;
   today: string;
@@ -451,6 +455,7 @@ function MonthGrid({
   tentative: string | null;
   onPick: (day: string) => void;
   onHover: (day: string) => void;
+  onLeave: () => void;
 }) {
   const cells = monthCells(month);
   const spans = band !== null && band.from < band.to;
@@ -465,6 +470,10 @@ function MonthGrid({
       role="group"
       aria-label={`${MONTHS[month.month]} ${month.year}`}
       className="grid grid-cols-7 gap-y-1"
+      onPointerLeave={onLeave}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) onLeave();
+      }}
     >
       {WEEKDAYS.map((weekday) => (
         <span
