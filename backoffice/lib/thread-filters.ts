@@ -70,7 +70,7 @@ export function threadDetailHref(
   threadId: string,
   filters: ThreadUrlFilters,
 ): string {
-  return `/threads/${threadId}${buildThreadFilterQuery(filters)}`;
+  return `/threads/${encodeURIComponent(threadId)}${buildThreadFilterQuery(filters)}`;
 }
 
 export function threadsIndexHref(filters: ThreadUrlFilters): string {

@@ -276,15 +276,37 @@ export function ThreadListSidebar({
     if (!item) return;
     item.scrollIntoView({ block: "nearest" });
     scrolledForId.current = activeThreadId;
-  }, [activeThreadId, rows.length]);
+  }, [activeThreadId, rows]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (!event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) {
+      if (
+        event.defaultPrevented ||
+        event.isComposing ||
+        !event.altKey ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.shiftKey
+      ) {
         return;
       }
       if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) {
+      if (
+        event.target instanceof HTMLElement &&
+        (event.target.isContentEditable ||
+          Boolean(
+            event.target.closest(
+              'input, textarea, select, [role="textbox"], [role="combobox"]',
+            ),
+          ))
+      ) {
+        return;
+      }
+      if (
+        document.querySelector(
+          '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]',
+        )
+      ) {
         return;
       }
       const index = rows.findIndex((row) => row.id === activeThreadId);

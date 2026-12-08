@@ -124,7 +124,7 @@ function ThreadRow({
   queue: boolean;
   filterQuery: string;
 }) {
-  const href = `/threads/${thread.id}${filterQuery}`;
+  const href = `/threads/${encodeURIComponent(thread.id)}${filterQuery}`;
   return (
     <li className="relative flex gap-3 px-4 py-3.5 has-[a[data-row-link]:active]:bg-accent">
       <LeadAvatar thread={thread} className="size-10" />
@@ -264,7 +264,7 @@ function DesktopTable({
               </TableRow>
             ))
           : threads.map((thread, index) => {
-              const href = `/threads/${thread.id}${filterQuery}`;
+              const href = `/threads/${encodeURIComponent(thread.id)}${filterQuery}`;
               return (
                 <TableRow
                   key={thread.id}

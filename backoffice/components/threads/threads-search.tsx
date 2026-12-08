@@ -1,6 +1,12 @@
 "use client";
 
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { SearchIcon } from "lucide-react";
 import { cn } from "cn";
 import {
@@ -40,18 +46,23 @@ export function ThreadsSearch({
     if (value.trim() !== search) setValue(search);
   }
 
+  const commitSearch = useEffectEvent((next: string) => {
+    if (next !== search) onSearch(next);
+  });
+
   useEffect(() => {
     const timer = setTimeout(() => {
-      const next = value.trim();
-      if (next !== search) onSearch(next);
+      commitSearch(value.trim());
     }, 300);
     return () => clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [value]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        if (document.querySelector('[role="dialog"], [role="alertdialog"]')) {
+          return;
+        }
         event.preventDefault();
         input.current?.focus();
         input.current?.select();
@@ -88,6 +99,7 @@ export function ThreadsSearch({
           onKeyDown={(event) => {
             if (event.key === "Escape") {
               setValue("");
+              if (search !== "") onSearch("");
               event.currentTarget.blur();
             }
           }}

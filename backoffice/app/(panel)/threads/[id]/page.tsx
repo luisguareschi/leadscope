@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
-import { Suspense, useRef } from "react";
+import { Suspense } from "react";
 import {
   ArrowLeftIcon,
   PanelRightCloseIcon,
@@ -113,8 +113,8 @@ function ThreadView() {
   const query = useThread(id);
   const me = useMe();
   const settings = useSettings();
-  const containerRef = useRef<HTMLDivElement>(null);
   const {
+    containerRef,
     mode,
     mobileView,
     setMobileView,
@@ -122,7 +122,7 @@ function ThreadView() {
     toggleLead,
     openLead,
     closeSheet,
-  } = useLeadPane(containerRef);
+  } = useLeadPane();
 
   const canBeAssigned = me.data ? !me.data.supportAccess : false;
   const filters = parseThreadUrlFilters(params, {
@@ -300,17 +300,17 @@ function ThreadView() {
                         ? "Ocultar datos del lead"
                         : "Mostrar datos del lead"
                     }
-                    className="-mx-1.5 -my-1 flex min-w-0 flex-1 items-center gap-3 rounded-lg px-1.5 py-1 text-left transition-colors outline-none hover:bg-muted/70 focus-visible:ring-2 focus-visible:ring-ring"
+                    className="-mx-1.5 -my-1 flex min-w-0 flex-1 items-center gap-3 rounded-lg px-1.5 py-1 text-left transition-colors outline-none hover:bg-muted/70 hover:[--avatar-ring:var(--muted)] focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     <LeadAvatar thread={thread} className="size-9.5" />
-                    <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                      <h2 className="truncate font-heading text-[15px] leading-tight font-semibold tracking-tight">
+                    <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                      <span className="truncate font-heading text-[15px] leading-tight font-semibold tracking-tight">
                         {thread.name ?? formatLeadContact(thread)}
-                      </h2>
-                      <p className="truncate text-xs text-muted-foreground tabular-nums">
+                      </span>
+                      <span className="truncate text-xs text-muted-foreground tabular-nums">
                         {headerSubtitle(thread)}
-                      </p>
-                    </div>
+                      </span>
+                    </span>
                   </button>
                   <div className="flex shrink-0 items-center gap-1">
                     <ThreadActions thread={thread} returnHref={backHref} />
@@ -328,7 +328,11 @@ function ThreadView() {
                                 size="icon-sm"
                                 className="relative text-muted-foreground hover:text-foreground"
                                 aria-expanded={isLeadVisible}
-                                aria-label="Mostrar datos del lead"
+                                aria-label={
+                                  isLeadVisible
+                                    ? "Ocultar datos del lead"
+                                    : "Mostrar datos del lead"
+                                }
                                 onClick={toggleLead}
                               />
                             }
@@ -342,7 +346,9 @@ function ThreadView() {
                             ) : null}
                           </TooltipTrigger>
                           <TooltipContent side="bottom">
-                            Mostrar datos del lead
+                            {isLeadVisible
+                              ? "Ocultar datos del lead"
+                              : "Mostrar datos del lead"}
                           </TooltipContent>
                         </Tooltip>
                       </>

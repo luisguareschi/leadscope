@@ -1,12 +1,6 @@
 "use client";
 
-import {
-  useCallback,
-  useEffect,
-  useState,
-  useSyncExternalStore,
-  type RefObject,
-} from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 
 export type LeadPaneMode = "tabs" | "sheet" | "docked";
 export type MobileView = "chat" | "lead";
@@ -18,6 +12,7 @@ const STORAGE_KEY = "leadscope:thread-lead-open";
 
 const dockedListeners = new Set<() => void>();
 let memoryDockedOpen: boolean | null = null;
+let lastCanDock = true;
 
 function readDockedOpen(): boolean {
   if (memoryDockedOpen !== null) return memoryDockedOpen;
@@ -41,7 +36,7 @@ function writeDockedOpen(open: boolean) {
 function subscribeDockedOpen(onChange: () => void) {
   dockedListeners.add(onChange);
   const onStorage = (event: StorageEvent) => {
-    if (event.key === STORAGE_KEY) {
+    if (event.key === STORAGE_KEY || event.key === null) {
       memoryDockedOpen = null;
       onChange();
     }
@@ -63,33 +58,45 @@ function isDesktopViewport(): boolean {
   return window.matchMedia(DESKTOP_MEDIA).matches;
 }
 
-export function useLeadPane(containerRef: RefObject<HTMLElement | null>) {
-  const isDesktop = useSyncExternalStore(
-    subscribeDesktop,
-    isDesktopViewport,
-    () => true,
-  );
+export function useDesktopViewport(): boolean {
+  return useSyncExternalStore(subscribeDesktop, isDesktopViewport, () => true);
+}
+
+export function useLeadPane() {
+  const isDesktop = useDesktopViewport();
   const dockedOpen = useSyncExternalStore(
     subscribeDockedOpen,
     readDockedOpen,
     () => true,
   );
-  const [canDock, setCanDock] = useState(true);
+  const [container, setContainer] = useState<HTMLDivElement | null>(null);
+  const [canDock, setCanDock] = useState(() => lastCanDock);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [mobileView, setMobileView] = useState<MobileView>("chat");
 
   useEffect(() => {
-    const element = containerRef.current;
-    if (!element || typeof ResizeObserver === "undefined") return;
+    const mql = window.matchMedia(DESKTOP_MEDIA);
+    const onChange = (event: MediaQueryListEvent) => {
+      if (!event.matches) setSheetOpen(false);
+    };
+    mql.addEventListener("change", onChange);
+    return () => mql.removeEventListener("change", onChange);
+  }, []);
+
+  useEffect(() => {
+    if (!container || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver((entries) => {
       const width = entries[0]?.contentRect.width;
       if (width !== undefined) {
-        setCanDock(width >= DOCKED_LEAD_MIN_WIDTH);
+        const nextCanDock = width >= DOCKED_LEAD_MIN_WIDTH;
+        lastCanDock = nextCanDock;
+        setCanDock(nextCanDock);
+        if (nextCanDock) setSheetOpen(false);
       }
     });
-    observer.observe(element);
+    observer.observe(container);
     return () => observer.disconnect();
-  }, [containerRef]);
+  }, [container]);
 
   const mode: LeadPaneMode = !isDesktop ? "tabs" : canDock ? "docked" : "sheet";
 
@@ -129,6 +136,7 @@ export function useLeadPane(containerRef: RefObject<HTMLElement | null>) {
   }, []);
 
   return {
+    containerRef: setContainer,
     mode,
     mobileView,
     setMobileView,
