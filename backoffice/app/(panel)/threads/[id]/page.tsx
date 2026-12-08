@@ -51,10 +51,13 @@ function windowClosed(closesAt: Thread["replyWindowClosesAt"]): boolean {
 
 function ReplyWindow({
   closesAt,
+  variant = "pill",
 }: {
   closesAt: Thread["replyWindowClosesAt"];
+  variant?: "pill" | "inline";
 }) {
   const closed = windowClosed(closesAt);
+  const tone: Tone = closed ? "muted" : "ok";
   let label = "Ventana de 24 h cerrada";
   if (!closed && closesAt) {
     const day = formatDayLabel(closesAt);
@@ -64,7 +67,14 @@ function ReplyWindow({
   return (
     <Tooltip>
       <TooltipTrigger render={<span className="inline-flex" />}>
-        <StatusPill tone={closed ? "muted" : "ok"}>{label}</StatusPill>
+        {variant === "inline" ? (
+          <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+            <StatusDot tone={tone} className="size-1.5" />
+            {label}
+          </span>
+        ) : (
+          <StatusPill tone={tone}>{label}</StatusPill>
+        )}
       </TooltipTrigger>
       <TooltipContent className="max-w-64">
         WhatsApp permite responder durante 24 horas desde el último mensaje del
@@ -160,6 +170,7 @@ function ThreadView() {
   const data = query.data;
   const thread = data?.thread;
   const attention = attentionTone(thread);
+  const leadDockedVisible = mode === "docked" && isLeadVisible;
 
   const leadPanelCloseButton = (
     <Tooltip>
@@ -280,67 +291,82 @@ function ThreadView() {
             {thread ? (
               <>
                 <div className="flex min-w-0 items-center gap-3">
-                  <LeadAvatar thread={thread} className="size-9.5" />
-                  <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                    <h2 className="truncate font-heading text-[15px] leading-tight font-semibold tracking-tight">
-                      {thread.name ?? formatLeadContact(thread)}
-                    </h2>
-                    <p className="truncate text-xs text-muted-foreground tabular-nums">
-                      {headerSubtitle(thread)}
-                    </p>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={toggleLead}
+                    aria-expanded={isLeadVisible}
+                    title={
+                      isLeadVisible
+                        ? "Ocultar datos del lead"
+                        : "Mostrar datos del lead"
+                    }
+                    className="-mx-1.5 -my-1 flex min-w-0 flex-1 items-center gap-3 rounded-lg px-1.5 py-1 text-left transition-colors outline-none hover:bg-muted/70 focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <LeadAvatar thread={thread} className="size-9.5" />
+                    <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                      <h2 className="truncate font-heading text-[15px] leading-tight font-semibold tracking-tight">
+                        {thread.name ?? formatLeadContact(thread)}
+                      </h2>
+                      <p className="truncate text-xs text-muted-foreground tabular-nums">
+                        {headerSubtitle(thread)}
+                      </p>
+                    </div>
+                  </button>
+                  <div className="flex shrink-0 items-center gap-1">
                     <ThreadActions thread={thread} returnHref={backHref} />
-                    <Tooltip>
-                      <TooltipTrigger
-                        render={
-                          <Button
-                            variant={
-                              isLeadVisible && mode === "docked"
-                                ? "secondary"
-                                : "outline"
+                    {leadDockedVisible ? null : (
+                      <>
+                        <span
+                          aria-hidden
+                          className="mx-0.5 h-4 w-px bg-border/70"
+                        />
+                        <Tooltip>
+                          <TooltipTrigger
+                            render={
+                              <Button
+                                variant="ghost"
+                                size="icon-sm"
+                                className="relative text-muted-foreground hover:text-foreground"
+                                aria-expanded={isLeadVisible}
+                                aria-label="Mostrar datos del lead"
+                                onClick={toggleLead}
+                              />
                             }
-                            size="sm"
-                            aria-expanded={isLeadVisible}
-                            aria-label={
-                              isLeadVisible
-                                ? "Ocultar panel del lead"
-                                : "Mostrar panel del lead"
-                            }
-                            onClick={toggleLead}
-                          />
-                        }
-                      >
-                        {isLeadVisible ? (
-                          <PanelRightCloseIcon />
-                        ) : (
-                          <PanelRightOpenIcon />
-                        )}
-                        Lead
-                        {attention && !isLeadVisible ? (
-                          <StatusDot
-                            tone={attention}
-                            aria-label="Requiere atención"
-                            className="size-1.5"
-                          />
-                        ) : null}
-                      </TooltipTrigger>
-                      <TooltipContent side="bottom">
-                        {isLeadVisible
-                          ? "Ocultar panel del lead"
-                          : "Mostrar panel del lead"}
-                      </TooltipContent>
-                    </Tooltip>
+                          >
+                            <PanelRightOpenIcon />
+                            {attention && !isLeadVisible ? (
+                              <StatusDot
+                                tone={attention}
+                                className="absolute top-1 right-1 size-1.5"
+                              />
+                            ) : null}
+                          </TooltipTrigger>
+                          <TooltipContent side="bottom">
+                            Mostrar datos del lead
+                          </TooltipContent>
+                        </Tooltip>
+                      </>
+                    )}
                   </div>
                 </div>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <StageBadge stage={thread.stage} />
-                  <BotBadge activity={thread.botActivity} />
-                  <WroteAgainBadge thread={thread} />
-                  <div className="ml-auto">
-                    <ReplyWindow closesAt={thread.replyWindowClosesAt} />
+                {leadDockedVisible ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <ReplyWindow
+                      closesAt={thread.replyWindowClosesAt}
+                      variant="inline"
+                    />
+                    <WroteAgainBadge thread={thread} />
                   </div>
-                </div>
+                ) : (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <StageBadge stage={thread.stage} />
+                    <BotBadge activity={thread.botActivity} />
+                    <WroteAgainBadge thread={thread} />
+                    <div className="ml-auto">
+                      <ReplyWindow closesAt={thread.replyWindowClosesAt} />
+                    </div>
+                  </div>
+                )}
               </>
             ) : (
               <div className="flex items-center gap-3 py-0.5">
