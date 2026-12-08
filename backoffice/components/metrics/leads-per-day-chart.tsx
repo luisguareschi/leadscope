@@ -160,7 +160,7 @@ export function LeadsPerDayChart({
   return (
     <ChartContainer
       config={chartConfig}
-      className="aspect-auto h-72 w-full"
+      className="aspect-auto h-full min-h-72 w-full flex-1"
       initialDimension={{ width: 640, height: 288 }}
     >
       <BarChart
