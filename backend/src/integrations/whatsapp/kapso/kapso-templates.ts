@@ -189,37 +189,46 @@ type TemplatesPage = {
   paging?: { cursors?: { after?: unknown }; next?: unknown };
 };
 
+async function resolveWabaOrThrow(
+  options: KapsoClientOptions,
+  phoneNumberId: string,
+): Promise<string> {
+  const lookup = await resolveWabaId(options, phoneNumberId);
+  if (lookup.ok) return lookup.wabaId;
+  if (lookup.reason === "unreachable")
+    throw new KapsoTemplatesError(
+      "unreachable",
+      "No se pudo conectar con Kapso para leer las plantillas.",
+    );
+  if (lookup.reason === "missing")
+    throw new KapsoTemplatesError("missing_account", MISSING_ACCOUNT);
+  throw templatesErrorOf(lookup.response);
+}
+
 /**
  * The number's approved templates, read through Kapso's mirror of Meta's List message templates
- * (`/meta/whatsapp/<v>/{waba}/message_templates`), up to `MAX_TEMPLATE_PAGES` pages, sorted by
- * name and language. Only reads. Throws `KapsoTemplatesError`.
+ * (`/meta/whatsapp/<v>/{waba}/message_templates?status=APPROVED`), up to `MAX_TEMPLATE_PAGES`
+ * pages, sorted by name and language. Only reads. Throws `KapsoTemplatesError`.
  */
 export async function listApprovedKapsoTemplates(
   options: KapsoClientOptions,
   phoneNumberId: string,
 ): Promise<WhatsAppTemplate[]> {
-  const lookup = await resolveWabaId(options, phoneNumberId);
-  if (!lookup.ok) {
-    if (lookup.reason === "unreachable")
-      throw new KapsoTemplatesError(
-        "unreachable",
-        "No se pudo conectar con Kapso para leer las plantillas.",
-      );
-    if (lookup.reason === "missing")
-      throw new KapsoTemplatesError("missing_account", MISSING_ACCOUNT);
-    throw templatesErrorOf(lookup.response);
-  }
-
-  const templates: WhatsAppTemplate[] = [];
+  const wabaId = await resolveWabaOrThrow(options, phoneNumberId);
+  const byKey = new Map<string, WhatsAppTemplate>();
+  const seenCursors = new Set<string>();
   let after: string | null = null;
   for (let page = 0; page < MAX_TEMPLATE_PAGES; page += 1) {
-    const query = new URLSearchParams({ limit: String(TEMPLATES_PAGE_SIZE) });
+    const query = new URLSearchParams({
+      limit: String(TEMPLATES_PAGE_SIZE),
+      status: "APPROVED",
+    });
     if (after) query.set("after", after);
     let response: KapsoResponse;
     try {
       response = await kapsoRequest(
         options,
-        `/meta/whatsapp/${KAPSO_WHATSAPP_API_VERSION}/${encodeURIComponent(lookup.wabaId)}/message_templates?${query}`,
+        `/meta/whatsapp/${KAPSO_WHATSAPP_API_VERSION}/${encodeURIComponent(wabaId)}/message_templates?${query}`,
       );
     } catch {
       throw new KapsoTemplatesError(
@@ -234,17 +243,65 @@ export async function listApprovedKapsoTemplates(
       if ((item as { status?: unknown } | null)?.status !== "APPROVED")
         continue;
       const template = parseMetaTemplate(item);
-      if (template) templates.push(template);
+      if (template)
+        byKey.set(`${template.name}:${template.language}`, template);
     }
     const next = paging?.cursors?.after;
     // Meta drops `next` on the last page; a full page without it may still have more.
     const more =
-      typeof paging?.next === "string" || items.length >= TEMPLATES_PAGE_SIZE;
-    if (typeof next !== "string" || !next || next === after || !more) break;
+      (typeof paging?.next === "string" && paging.next.length > 0) ||
+      items.length >= TEMPLATES_PAGE_SIZE;
+    if (typeof next !== "string" || !next || seenCursors.has(next) || !more)
+      break;
+    seenCursors.add(next);
     after = next;
   }
-  return templates.sort(
+  return [...byKey.values()].sort(
     (a, b) =>
       a.name.localeCompare(b.name) || a.language.localeCompare(b.language),
   );
+}
+
+/**
+ * Looks up one approved template by exact name and language in a single Kapso query, so sending a
+ * template never scans every page of the WABA's templates. Only reads. Throws `KapsoTemplatesError`.
+ */
+export async function findApprovedKapsoTemplate(
+  options: KapsoClientOptions,
+  phoneNumberId: string,
+  target: { name: string; language: string },
+): Promise<WhatsAppTemplate | null> {
+  const wabaId = await resolveWabaOrThrow(options, phoneNumberId);
+  const query = new URLSearchParams({
+    name: target.name,
+    status: "APPROVED",
+    limit: String(TEMPLATES_PAGE_SIZE),
+  });
+  let response: KapsoResponse;
+  try {
+    response = await kapsoRequest(
+      options,
+      `/meta/whatsapp/${KAPSO_WHATSAPP_API_VERSION}/${encodeURIComponent(wabaId)}/message_templates?${query}`,
+    );
+  } catch {
+    throw new KapsoTemplatesError(
+      "unreachable",
+      "No se pudo conectar con Kapso para leer las plantillas.",
+    );
+  }
+  if (!response.ok) throw templatesErrorOf(response);
+  const { data } = (response.json ?? {}) as TemplatesPage;
+  const items = Array.isArray(data) ? (data as unknown[]) : [];
+  for (const item of items) {
+    if ((item as { status?: unknown } | null)?.status !== "APPROVED") continue;
+    const template = parseMetaTemplate(item);
+    if (
+      template &&
+      template.name === target.name &&
+      template.language === target.language
+    ) {
+      return template;
+    }
+  }
+  return null;
 }

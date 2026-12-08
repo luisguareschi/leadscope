@@ -11,7 +11,7 @@ import {
   type TemplateBodyParameter,
 } from "../../integrations/whatsapp/templates.js";
 import { badRequest, notFound } from "../../lib/http-error.js";
-import { listWhatsappTemplates } from "../whatsapp-connection/list-whatsapp-templates.service.js";
+import { findWhatsappTemplate } from "../whatsapp-connection/list-whatsapp-templates.service.js";
 import {
   manualSendErrorOf,
   takeOverThreadForManualSend,
@@ -44,11 +44,12 @@ export async function sendManualTemplate(
   });
   if (!thread) throw notFound("Conversación no encontrada");
 
+  const company = loadCompany(thread.company, ctx.encryptionKey);
   // Checked against the number's approved templates before anything changes on the thread.
-  const templates = await listWhatsappTemplates(ctx, companyId);
-  const template = templates.find(
-    (item) => item.name === input.name && item.language === input.language,
-  );
+  const template = await findWhatsappTemplate(ctx, company, {
+    name: input.name,
+    language: input.language,
+  });
   if (!template)
     throw badRequest(
       "La plantilla elegida no está aprobada o no existe en WhatsApp.",
@@ -74,7 +75,6 @@ export async function sendManualTemplate(
   const now = ctx.now();
   await takeOverThreadForManualSend(ctx, thread, operatorId, now);
 
-  const company = loadCompany(thread.company, ctx.encryptionKey);
   let waMessageId: string | null = null;
   let error: string | null = null;
   try {

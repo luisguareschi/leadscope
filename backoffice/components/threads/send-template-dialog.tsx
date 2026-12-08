@@ -56,14 +56,17 @@ const categoryLabel = (category: string) =>
 /** What the backend sends to Meta: no newlines, tabs, or runs of 4+ spaces. */
 const clean = (value: string) =>
   value
-    .replace(/\r?\n|\t/g, " ")
+    .replace(/\r\n|[\r\n\t]/g, " ")
     .replace(/ {4,}/g, " ")
     .trim();
 
 const templateKey = (template: WhatsAppTemplate) =>
   `${template.name}:${template.language}`;
 
-/** The body with its values; a variable still empty shows as a highlighted placeholder. */
+/**
+ * The body with its values; filled variables are substituted before WhatsApp formatting runs so
+ * `*{{1}}*` renders bold like WhatsApp and `ChatTranscript`, while empty variables stay highlighted.
+ */
 function previewBody(template: WhatsAppTemplate, values: string[]): ReactNode {
   const valueOf = new Map(
     template.variables.map((variable, index) => [
@@ -72,36 +75,34 @@ function previewBody(template: WhatsAppTemplate, values: string[]): ReactNode {
     ]),
   );
   const parts: ReactNode[] = [];
+  let buffer = "";
   let last = 0;
+  const flush = (key: string) => {
+    if (!buffer) return;
+    parts.push(<Fragment key={key}>{renderWhatsapp(buffer)}</Fragment>);
+    buffer = "";
+  };
   for (const match of template.bodyText.matchAll(PLACEHOLDER)) {
     const start = match.index ?? 0;
-    if (start > last)
-      parts.push(
-        <Fragment key={`t${last}`}>
-          {renderWhatsapp(template.bodyText.slice(last, start))}
-        </Fragment>,
-      );
+    if (start > last) buffer += template.bodyText.slice(last, start);
     const value = valueOf.get(match[1]!);
-    parts.push(
-      value ? (
-        <Fragment key={`v${start}`}>{value}</Fragment>
-      ) : (
+    if (value) {
+      buffer += value;
+    } else {
+      flush(`t${start}`);
+      parts.push(
         <mark
           key={`v${start}`}
           className="rounded bg-white/25 px-1 font-mono text-[0.85em] text-inherit"
         >
           {match[0]}
-        </mark>
-      ),
-    );
+        </mark>,
+      );
+    }
     last = start + match[0].length;
   }
-  if (last < template.bodyText.length)
-    parts.push(
-      <Fragment key={`t${last}`}>
-        {renderWhatsapp(template.bodyText.slice(last))}
-      </Fragment>,
-    );
+  if (last < template.bodyText.length) buffer += template.bodyText.slice(last);
+  flush("tend");
   return parts;
 }
 
@@ -118,11 +119,23 @@ export function SendTemplateDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
+  const send = useSendTemplate(thread.id);
+  const handleOpenChange = (next: boolean) => {
+    if (!next && send.isPending) return;
+    onOpenChange(next);
+  };
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex flex-col gap-0 overflow-hidden p-0 sm:max-w-xl">
+    <Dialog open={open} onOpenChange={handleOpenChange}>
+      <DialogContent
+        showCloseButton={!send.isPending}
+        className="flex flex-col gap-0 overflow-hidden p-0 sm:max-w-xl"
+      >
         {open ? (
-          <TemplateSender thread={thread} onDone={() => onOpenChange(false)} />
+          <TemplateSender
+            thread={thread}
+            send={send}
+            onDone={() => onOpenChange(false)}
+          />
         ) : null}
       </DialogContent>
     </Dialog>
@@ -131,13 +144,14 @@ export function SendTemplateDialog({
 
 function TemplateSender({
   thread,
+  send,
   onDone,
 }: {
   thread: Thread;
+  send: ReturnType<typeof useSendTemplate>;
   onDone: () => void;
 }) {
   const templates = useWhatsappTemplates(true);
-  const send = useSendTemplate(thread.id);
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<WhatsAppTemplate | null>(null);
   const [values, setValues] = useState<string[]>([]);
@@ -196,7 +210,7 @@ function TemplateSender({
 
   return (
     <>
-      <DialogHeader className="border-b p-4 pr-12">
+      <DialogHeader className="shrink-0 border-b p-4 pr-12">
         <DialogTitle>Enviar plantilla</DialogTitle>
         <DialogDescription>
           Pasadas 24 horas desde el último mensaje del lead, WhatsApp solo
@@ -226,7 +240,7 @@ function TemplateSender({
           onPick={pick}
         />
       )}
-      <DialogFooter className="border-t p-3">
+      <DialogFooter className="shrink-0 border-t p-3">
         <Button
           type="button"
           variant="outline"
@@ -269,7 +283,7 @@ function TemplateList({
 }) {
   return (
     <>
-      <div className="flex items-center gap-2 border-b p-3">
+      <div className="flex shrink-0 items-center gap-2 border-b p-3">
         <InputGroup>
           <InputGroupAddon>
             <SearchIcon />
@@ -298,13 +312,13 @@ function TemplateList({
       {error && total > 0 ? (
         <div
           role="alert"
-          className="flex items-center gap-2 border-b bg-destructive/10 px-3 py-2 text-xs text-destructive"
+          className="flex shrink-0 items-center gap-2 border-b bg-destructive/10 px-3 py-2 text-xs text-destructive"
         >
           <CircleAlertIcon className="size-3.5 shrink-0" />
           <span className="min-w-0 flex-1">{error.message}</span>
         </div>
       ) : null}
-      <div className="min-h-40 flex-1 overflow-y-auto p-1.5">
+      <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
         {loading ? (
           <div className="flex flex-col gap-1.5 p-1.5" aria-busy>
             {[0, 1, 2].map((row) => (
@@ -320,8 +334,13 @@ function TemplateList({
             <p className="max-w-sm text-sm text-muted-foreground">
               {error.message}
             </p>
-            <Button type="button" variant="outline" onClick={onRefresh}>
-              <RefreshCwIcon />
+            <Button
+              type="button"
+              variant="outline"
+              disabled={refreshing}
+              onClick={onRefresh}
+            >
+              <RefreshCwIcon className={cn(refreshing && "animate-spin")} />
               Reintentar
             </Button>
           </div>
@@ -339,16 +358,13 @@ function TemplateList({
             No hay coincidencias.
           </p>
         ) : (
-          <ul role="listbox" aria-label="Plantillas" className="flex flex-col">
+          <ul aria-label="Plantillas" className="flex flex-col">
             {templates.map((template) => {
               const blocked = template.unsupportedReason !== null;
               return (
                 <li key={templateKey(template)}>
                   <button
                     type="button"
-                    role="option"
-                    aria-selected={false}
-                    aria-disabled={blocked}
                     disabled={blocked}
                     onClick={() => onPick(template)}
                     className="flex w-full flex-col gap-1 rounded-lg px-3 py-2.5 text-left outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:hover:bg-transparent"
@@ -470,11 +486,13 @@ function TemplateForm({
                       type="button"
                       variant="ghost"
                       size="xs"
-                      className="max-w-full truncate text-primary"
+                      className="max-w-full text-primary"
                       disabled={disabled}
                       onClick={() => setValue(0, leadName)}
                     >
-                      Usar &quot;{leadName}&quot;
+                      <span className="truncate">
+                        Usar &quot;{leadName}&quot;
+                      </span>
                     </Button>
                   ) : null}
                 </div>

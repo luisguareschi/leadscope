@@ -3,17 +3,14 @@ import { z } from "zod";
 import type { AppContext } from "../../context.js";
 import { companyAccessOf } from "../../http/company-access.js";
 import { parseInput } from "../../http/validate.js";
-import { MAX_TEMPLATE_PARAMETER_CHARS } from "../../integrations/whatsapp/templates.js";
 import { sendManualTemplate } from "./send-template.service.js";
 import { threadParamsSchema } from "./thread-params.js";
 
 const bodySchema = z.strictObject({
   name: z.string().trim().min(1).max(512),
   language: z.string().trim().min(1).max(32),
-  parameters: z
-    .array(z.string().max(MAX_TEMPLATE_PARAMETER_CHARS))
-    .max(20)
-    .optional(),
+  // Loose DoS caps so `buildTemplateBodyParameters` enforces Meta's 1,024-char limit after sanitization.
+  parameters: z.array(z.string().max(4096)).max(100).optional(),
 });
 
 export function sendTemplateController(ctx: AppContext): RequestHandler {

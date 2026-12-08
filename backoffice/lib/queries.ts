@@ -317,6 +317,15 @@ export function useSendTemplate(id: string) {
       void client.invalidateQueries({ queryKey: ["metrics"] });
       return client.invalidateQueries({ queryKey: ["threads"] });
     },
+    onError: (error) => {
+      if (
+        error instanceof ApiError &&
+        (error.code === "template_not_found" ||
+          error.code === "template_unsupported")
+      ) {
+        void client.invalidateQueries({ queryKey: ["whatsapp", "templates"] });
+      }
+    },
   });
 }
 
@@ -641,6 +650,9 @@ function refreshSecrets(
     void client.invalidateQueries({ queryKey: ["settings"] });
     void client.invalidateQueries({ queryKey: ["threads"] });
   }
+  if (name === "kapsoApiKey") {
+    void client.invalidateQueries({ queryKey: ["whatsapp", "templates"] });
+  }
   return client.invalidateQueries({ queryKey: ["secrets"] });
 }
 
@@ -847,6 +859,7 @@ function useSettingsMutation<T>(
       // The company's name also shows in the sidebar, the support bar, and Empresas.
       void client.invalidateQueries({ queryKey: ["me"] });
       void client.invalidateQueries({ queryKey: ["companies"] });
+      void client.invalidateQueries({ queryKey: ["whatsapp", "templates"] });
       return client.invalidateQueries({ queryKey: ["settings"] });
     },
   });

@@ -142,7 +142,7 @@ export type ChatMessage = {
   /** Why WhatsApp refused it when it was sent. */
   error: string | null;
   sentAt: string;
-  /** Which person wrote it, and where; null for the assistant, templates, and the lead. */
+  /** Which person wrote it, and where; null for the assistant, automatic templates, and the lead. */
   sentBy:
     | { kind: "panel"; email: string; support: boolean }
     | { kind: "whatsapp_app" }

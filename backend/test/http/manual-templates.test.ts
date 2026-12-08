@@ -498,7 +498,7 @@ describe("POST /internal/threads/:id/templates", () => {
     });
   });
 
-  it("counts as a billed template in Métricas", async () => {
+  it("counts as a billed template in Métricas and excludes failed sends", async () => {
     const thread = await makeThread();
     await sendTemplate(thread.id, reminder).expect(201);
     const response = await request(app)
@@ -508,6 +508,118 @@ describe("POST /internal/threads/:id/templates", () => {
     expect(response.body.spend.whatsapp).toMatchObject({
       templates: 1,
       serviceMessages: 0,
+    });
+
+    const failing = new FakeChannel();
+    failing.sendTemplate = async () => {
+      throw new ChannelError("Meta refused", 132018);
+    };
+    setup({ channel: failing });
+    await sendTemplate(thread.id, reminder).expect(201);
+    const afterFail = await request(app)
+      .get("/internal/metrics")
+      .set(asAna)
+      .expect(200);
+    expect(afterFail.body.spend.whatsapp).toMatchObject({
+      templates: 1,
+      serviceMessages: 0,
+    });
+  });
+
+  it("sends a named-variable template end to end through Kapso", async () => {
+    const kapsoFetch = kapsoApi([
+      {
+        name: "saludo_nominal",
+        language: "es_AR",
+        status: "APPROVED",
+        category: "UTILITY",
+        parameter_format: "NAMED",
+        components: [
+          {
+            type: "BODY",
+            text: "Hola {{first_name}}, te escribe {{advisor}}.",
+          },
+        ],
+      },
+    ]);
+    await useKapso(kapsoFetch as typeof fetch);
+    const thread = await makeThread();
+    const response = await sendTemplate(thread.id, {
+      name: "saludo_nominal",
+      language: "es_AR",
+      parameters: ["Ana", "Vicky"],
+    }).expect(201);
+    expect(response.body.message.body).toBe("Hola Ana, te escribe Vicky.");
+    const lookupCall = kapsoFetch.mock.calls.find(([url]) =>
+      String(url).includes("/message_templates"),
+    )!;
+    expect(String(lookupCall[0])).toContain("name=saludo_nominal");
+    expect(String(lookupCall[0])).toContain("status=APPROVED");
+    const sendCall = kapsoFetch.mock.calls.find(([url]) =>
+      String(url).endsWith("/messages"),
+    )!;
+    expect(JSON.parse(String(sendCall[1]!.body))).toMatchObject({
+      template: {
+        name: "saludo_nominal",
+        language: { code: "es_AR" },
+        components: [
+          {
+            type: "body",
+            parameters: [
+              { type: "text", parameter_name: "first_name", text: "Ana" },
+              { type: "text", parameter_name: "advisor", text: "Vicky" },
+            ],
+          },
+        ],
+      },
+    });
+  });
+
+  it("preserves existing assignee, pausedAt, and stage, and works with an open window or assistantPaused", async () => {
+    const bruno = (
+      await db.operator.create({
+        data: { email: "bruno@altamira.uy", companyId },
+      })
+    ).id;
+    const pausedAt = hoursAgo(5);
+    const thread = await makeThread({
+      stage: "no_response",
+      paused: true,
+      pausedAt,
+      assignedToId: bruno,
+      assignedAt: pausedAt,
+      lastInboundAt: hoursAgo(1),
+    });
+    await db.company.update({
+      where: { id: companyId },
+      data: { assistantPaused: true },
+    });
+    const response = await sendTemplate(thread.id, reminder).expect(201);
+    expect(response.body.thread).toMatchObject({
+      stage: "no_response",
+      paused: true,
+      pausedAt: pausedAt.toISOString(),
+      assignee: { id: bruno },
+    });
+  });
+
+  it("sanitizes values before enforcing the 1,024-character limit with a Spanish error", async () => {
+    const thread = await makeThread();
+    // 1,026 chars before collapsing runs of spaces -> 1,023 after sanitization, so accepted.
+    await sendTemplate(thread.id, {
+      name: "recordatorio_cita",
+      language: "es",
+      parameters: [`${"a".repeat(1020)}    bc`, "martes"],
+    }).expect(201);
+
+    const tooLong = await sendTemplate(thread.id, {
+      name: "recordatorio_cita",
+      language: "es",
+      parameters: ["a".repeat(1025), "martes"],
+    }).expect(400);
+    expect(tooLong.body.error).toMatchObject({
+      code: "invalid_template_parameters",
+      message: expect.stringContaining("supera los 1024 caracteres"),
     });
   });
 });

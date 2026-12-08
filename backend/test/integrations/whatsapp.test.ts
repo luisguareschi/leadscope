@@ -10,6 +10,7 @@ import {
 } from "../../src/integrations/whatsapp/kapso/kapso-channel.js";
 import { checkKapsoConnection } from "../../src/integrations/whatsapp/kapso/kapso-connection.js";
 import {
+  findApprovedKapsoTemplate,
   KapsoTemplatesError,
   listApprovedKapsoTemplates,
 } from "../../src/integrations/whatsapp/kapso/kapso-templates.js";
@@ -1722,10 +1723,10 @@ describe("WhatsApp templates", () => {
     ).toBe("Hola Ana, te llamamos el {{2}}.");
   });
 
-  it("cleans values Meta would refuse (newlines, tabs, 4+ spaces)", () => {
-    expect(sanitizeTemplateParameter("  Ana\nMaría\r\nPérez\tGómez  ")).toBe(
-      "Ana María Pérez Gómez",
-    );
+  it("cleans values Meta would refuse (newlines, bare CR, tabs, 4+ spaces)", () => {
+    expect(
+      sanitizeTemplateParameter("  Ana\nMaría\r\nPérez\rSolís\tGómez  "),
+    ).toBe("Ana María Pérez Solís Gómez");
     expect(sanitizeTemplateParameter("a     b   c")).toBe("a b   c");
   });
 
@@ -1820,11 +1821,65 @@ describe("listApprovedKapsoTemplates", () => {
     // Number lookup + 2 pages: the last page has no `next` and is not full.
     expect(fetchImpl).toHaveBeenCalledTimes(3);
     expect(String(fetchImpl.mock.calls[1]![0])).toBe(
-      "https://api.kapso.ai/meta/whatsapp/v24.0/1029384756/message_templates?limit=100",
+      "https://api.kapso.ai/meta/whatsapp/v24.0/1029384756/message_templates?limit=100&status=APPROVED",
     );
     expect(String(fetchImpl.mock.calls[2]![0])).toContain("after=c1");
     for (const [, init] of fetchImpl.mock.calls)
       expect(init?.method ?? "GET").toBe("GET");
+  });
+
+  it("stops on cycling cursors, ignores empty next strings, and deduplicates templates", async () => {
+    const fetchImpl = kapso({
+      "": {
+        data: [template("seguimiento", "es")],
+        paging: { cursors: { after: "c1" }, next: "https://next-1" },
+      },
+      c1: {
+        data: [template("seguimiento", "es"), template("otra", "es")],
+        paging: { cursors: { after: "c2" }, next: "https://next-2" },
+      },
+      c2: {
+        data: [template("otra", "es")],
+        paging: { cursors: { after: "c1" }, next: "https://loop" },
+      },
+    });
+    const templates = await listApprovedKapsoTemplates(
+      options(fetchImpl),
+      "647015955153740",
+    );
+    expect(templates.map((item) => item.name)).toEqual(["otra", "seguimiento"]);
+    // Lookup + 3 pages; cycling back to c1 breaks immediately.
+    expect(fetchImpl).toHaveBeenCalledTimes(4);
+  });
+
+  it("looks up one approved template by exact name and language in a single query", async () => {
+    const fetchImpl = mockFetch((url) => {
+      const parsed = new URL(url);
+      if (parsed.pathname.includes("/phone_numbers/"))
+        return Response.json({ data: { business_account_id: "1029384756" } });
+      expect(parsed.searchParams.get("name")).toBe("seguimiento");
+      expect(parsed.searchParams.get("status")).toBe("APPROVED");
+      return Response.json({
+        data: [
+          template("seguimiento_extra", "es"),
+          template("seguimiento", "es", "PENDING"),
+          template("seguimiento", "es_AR", "APPROVED"),
+        ],
+      });
+    });
+    const found = await findApprovedKapsoTemplate(
+      options(fetchImpl),
+      "647015955153740",
+      { name: "seguimiento", language: "es_AR" },
+    );
+    expect(found).toMatchObject({ name: "seguimiento", language: "es_AR" });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    const missing = await findApprovedKapsoTemplate(
+      options(fetchImpl),
+      "647015955153740",
+      { name: "seguimiento", language: "es" },
+    );
+    expect(missing).toBeNull();
   });
 
   it("stops after 5 pages", async () => {

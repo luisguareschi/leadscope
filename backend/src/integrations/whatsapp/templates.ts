@@ -194,7 +194,7 @@ export function parseMetaTemplate(raw: unknown): WhatsAppTemplate | null {
 /** Meta refuses template parameters with newlines, tabs, or more than 4 spaces in a row (132018). */
 export function sanitizeTemplateParameter(value: string): string {
   return value
-    .replace(/\r?\n|\t/g, " ")
+    .replace(/\r\n|[\r\n\t]/g, " ")
     .replace(/ {4,}/g, " ")
     .trim();
 }
