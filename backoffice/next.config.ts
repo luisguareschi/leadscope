@@ -4,6 +4,9 @@ import type { NextConfig } from "next";
 // Cache Components and partial prefetching only matter for server-rendered data, so they stay off.
 const nextConfig: NextConfig = {
   devIndicators: false,
+  experimental: {
+    agentUpgrade: "security",
+  },
   // Integraciones is a section of Configuración now.
   async redirects() {
     return [
