@@ -3,11 +3,17 @@ import type { AppContext } from "./context.js";
 import { CrmQueue } from "./conversation/crm-queue.js";
 import { syncWithCrmLease } from "./conversation/crm-sync.js";
 import { processThread } from "./conversation/process-thread.js";
+import { dispatchPushEvent } from "./conversation/push-notify.js";
+import { PushQueue } from "./conversation/push-queue.js";
 import { ReplyScheduler } from "./conversation/reply-scheduler.js";
 import {
   createAuthAdmin,
   type AuthAdmin,
 } from "./integrations/auth/auth-admin.js";
+import {
+  createWebPushSender,
+  type PushSender,
+} from "./integrations/push/push-sender.js";
 import {
   createIntegrations,
   type Integrations,
@@ -26,6 +32,7 @@ export type ContextOptions = {
   integrations?: Integrations;
   storage?: FileStorage;
   authAdmin?: AuthAdmin;
+  pushSender?: PushSender;
   logger?: Logger;
   now?: () => Date;
   sleep?: (ms: number) => Promise<void>;
@@ -50,6 +57,7 @@ export function createContext(
     authAdmin:
       options.authAdmin ??
       createAuthAdmin(env, createLoggedFetch(logger, "supabase-auth")),
+    pushSender: options.pushSender ?? createWebPushSender(env),
     logger,
     now: options.now ?? (() => new Date()),
     sleep: options.sleep ?? defaultSleep,
@@ -66,6 +74,9 @@ export function createContext(
   );
   ctx.crm = new CrmQueue(async (threadId) => {
     await syncWithCrmLease(ctx, threadId);
+  }, logger);
+  ctx.push = new PushQueue(async (event) => {
+    await dispatchPushEvent(ctx, event);
   }, logger);
   return ctx;
 }

@@ -291,6 +291,20 @@ export function decideTurn(
     };
   }
 
+  if (input.kind === "unavailable") {
+    return {
+      state: thread.state,
+      stage,
+      fields: current,
+      summary: keptSummary,
+      reply: rules.messages.unavailable,
+      replies: [rules.messages.unavailable],
+      sendFileIds: [],
+      needsHuman: null,
+      crm: null,
+    };
+  }
+
   if (input.kind === "model_failure") {
     return {
       state: thread.state,

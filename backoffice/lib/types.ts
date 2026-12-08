@@ -111,6 +111,25 @@ export type ThreadDetail = {
   thread: Thread;
   fields: LeadField[];
   messages: ChatMessage[];
+  notes: ThreadNote[];
+};
+
+/** An internal note on a thread: only the company's team sees it, never the lead or the assistant. */
+export type ThreadNote = {
+  id: string;
+  body: string;
+  /** `support` when a platform admin wrote it through support access. */
+  author: { email: string; support: boolean };
+  createdAt: string;
+  updatedAt: string;
+};
+
+/** A person corrects the lead's contact or collected items. Null clears a value. */
+export type UpdateThreadLeadInput = {
+  name?: string | null;
+  email?: string | null;
+  callTime?: string | null;
+  collected?: Record<string, string | null>;
 };
 
 export type ChatMessage = {
@@ -123,8 +142,13 @@ export type ChatMessage = {
   /** Why WhatsApp refused it when it was sent. */
   error: string | null;
   sentAt: string;
-  /** Who wrote it in the panel; null for the assistant, templates, and the lead. */
-  sentBy: { email: string; support: boolean } | null;
+  /** Which person wrote it, and where; null for the assistant, templates, and the lead. */
+  sentBy:
+    | { kind: "panel"; email: string; support: boolean }
+    | { kind: "whatsapp_app" }
+    | null;
+  /** Imported from Kapso history; an outbound one was written outside the panel. */
+  imported?: boolean;
 };
 
 export type ThreadsPage = { threads: Thread[]; nextCursor: string | null };
@@ -330,7 +354,12 @@ export type CompanyConfig = {
   businessHours: string;
   collect: CollectItem[];
   forbiddenTopics: { describe: string[] };
-  messages: { fallback: string; needsHuman: string; nonText: string };
+  messages: {
+    fallback: string;
+    needsHuman: string;
+    nonText: string;
+    unavailable: string;
+  };
   maxReplyChars: number;
   llm: {
     model: string;
@@ -447,6 +476,20 @@ export type IntegrationCheckResult = {
 
 export type WhatsappConnectionCheck = IntegrationCheckResult & {
   webhookPath: string;
+};
+
+/** What Sincronizar historial brought in from Kapso. */
+export type WhatsappHistorySyncResult = {
+  conversationsFound: number;
+  threadsCreated: number;
+  threadsUpdated: number;
+  messagesImported: number;
+  messagesSkipped: number;
+  pagesFetched: number;
+  /** Stopped at the page limit while Kapso still had older messages. */
+  truncated: boolean;
+  /** Kapso kept answering 429: only the newest part of the 14 days was imported. */
+  rateLimited: boolean;
 };
 
 export type IntegrationCheckTarget = "hubspot" | "anthropic" | "forms";
@@ -651,4 +694,36 @@ export type TestTurnResponse = {
     outputTokens: number;
     latencyMs: number;
   } | null;
+};
+
+export type PushPreferences = {
+  needsHuman: boolean;
+  handedOff: boolean;
+  pausedReply: boolean;
+  newLead: boolean;
+};
+
+export type PushStatus = {
+  configured: boolean;
+  canSubscribe: boolean;
+  vapidPublicKey: string | null;
+  subscriptionCount: number;
+  subscribedOnThisDevice: boolean;
+  preferences: PushPreferences | null;
+  companyName: string | null;
+};
+
+export type PushSubscriptionInput = {
+  endpoint: string;
+  keys: {
+    p256dh: string;
+    auth: string;
+  };
+  userAgent?: string;
+};
+
+export type PushTestResult = {
+  sent: number;
+  failed: number;
+  removed: number;
 };

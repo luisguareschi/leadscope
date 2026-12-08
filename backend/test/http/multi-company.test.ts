@@ -57,6 +57,7 @@ async function makeThread(companyId: string, name: string) {
       waId: `5989900${String(phones).padStart(4, "0")}`,
       name,
       state: "answer",
+      lastInboundAt: new Date(),
       lastMessageAt: new Date(),
     },
   });

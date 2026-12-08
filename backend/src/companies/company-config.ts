@@ -6,6 +6,10 @@ import {
   type StageConfig,
 } from "../engine/stages.js";
 
+/** Default `messages.unavailable`: what the lead gets when WhatsApp loses their message (Meta 131060). */
+export const DEFAULT_UNAVAILABLE_MESSAGE =
+  "No pude recibir bien tu mensaje anterior. ¿Me lo puedes volver a enviar?";
+
 /** Hard ceiling for any upload. A company's own `knowledge.maxFileBytes` cannot go above it. */
 export const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
 
@@ -141,6 +145,11 @@ const configShape = z.object({
     needsHuman: z.string().min(1),
     /** Sent when the lead only sends audio, images, or stickers. */
     nonText: z.string().min(1),
+    /**
+     * Sent when WhatsApp delivers "message unavailable" (Meta error 131060) instead of
+     * what the lead wrote. Configs from before this field get the default.
+     */
+    unavailable: z.string().min(1).default(DEFAULT_UNAVAILABLE_MESSAGE),
   }),
   maxReplyChars: z.number().int().min(80).max(4096).default(600),
   llm: z

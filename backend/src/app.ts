@@ -9,6 +9,7 @@ import { kapsoWebhookRoutes } from "./features/kapso-webhook/kapso-webhook.route
 import { knowledgeRoutes } from "./features/knowledge/knowledge.routes.js";
 import { meRoutes } from "./features/me/me.routes.js";
 import { metricsRoutes } from "./features/metrics/metrics.routes.js";
+import { pushRoutes } from "./features/push/push.routes.js";
 import { secretsRoutes } from "./features/secrets/secrets.routes.js";
 import { settingsRoutes } from "./features/settings/settings.routes.js";
 import { threadsRoutes } from "./features/threads/threads.routes.js";
@@ -73,6 +74,7 @@ export function createApp(ctx: AppContext): Express {
   backoffice.use(express.json({ limit: "100kb" }));
   backoffice.use(requireSession(ctx));
   backoffice.use("/me", meRoutes(ctx));
+  backoffice.use("/push", pushRoutes(ctx));
   const company = requireCompanyAccess(ctx);
   backoffice.use("/threads", company, threadsRoutes(ctx));
   backoffice.use("/knowledge", company, knowledgeRoutes(ctx));

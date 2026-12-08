@@ -20,7 +20,7 @@ import type {
   TurnInput,
 } from "../engine/types.js";
 import { whatsappMediaKind } from "../features/knowledge/prepare-upload.js";
-import type { Thread } from "../generated/prisma/client.js";
+import type { Prisma, Thread } from "../generated/prisma/client.js";
 import {
   whatsappRecipientFor,
   type Channel,
@@ -31,6 +31,7 @@ import { InvalidModelOutputError } from "../llm/anthropic.js";
 import type { LlmClient, LlmUsageRecord } from "../llm/types.js";
 import { crmRequest } from "./crm-sync.js";
 import { messagePreview } from "./inbound.js";
+import { leadLabelOf } from "./push-notify.js";
 import { isWithinReplyWindow } from "./reply-window.js";
 import { loadSystemPrompt } from "./system-prompt.js";
 import { withThreadLease } from "./thread-lease.js";
@@ -251,6 +252,8 @@ async function askModel(
               type: true,
               body: true,
               sentByEmail: true,
+              imported: true,
+              sentFromWhatsappApp: true,
               mediaFileName: true,
             },
           })
@@ -262,6 +265,8 @@ async function askModel(
       type: msg.type,
       body: msg.body,
       sentByEmail: msg.sentByEmail,
+      imported: msg.imported,
+      sentFromWhatsappApp: msg.sentFromWhatsappApp,
       mediaFileName: msg.mediaFileName,
       image: null,
     }));
@@ -490,6 +495,15 @@ async function runTurn(
       },
     });
     if (company.hubspot.enabled) ctx.crm.schedule(threadId);
+    if (!thread.needsHuman) {
+      ctx.push.enqueue({
+        kind: "needs_human",
+        companyId: company.id,
+        threadId,
+        leadLabel: leadLabelOf(thread),
+        reason: "channel_unavailable",
+      });
+    }
     return "send_failed";
   }
   let lastWaId = pending.at(-1)?.waMessageId;
@@ -510,9 +524,14 @@ async function runTurn(
 
   let decision: TurnDecision;
   for (let recollects = 0; ; recollects += 1) {
+    const fallbackKind: "unavailable" | "non_text" = pending.every(
+      (message) => message.type === "unavailable",
+    )
+      ? "unavailable"
+      : "non_text";
     const { input, usage } = hasUnderstandableInput(pending)
       ? await askModel(ctx, company, thread, pending)
-      : { input: { kind: "non_text" } as TurnInput, usage: null };
+      : { input: { kind: fallbackKind } as TurnInput, usage: null };
     if (usage) usages.push(usage);
     decision = decideTurn(thread, input, rulesFor(company));
 
@@ -633,8 +652,17 @@ async function runTurn(
   const handedOff =
     decision.stage === "to_contact" && thread.stage !== "to_contact";
   const qualifiedAt = pending.at(-1)?.sentAt ?? sentAt;
+  // Only what this turn changed is written, merged into the row as it is now, so a person who
+  // edited the lead's data while the model was answering keeps their edit.
+  const collectedBefore = collectedOf(thread.collected);
+  const collectedChanges = Object.fromEntries(
+    Object.entries(decision.fields.collected).filter(
+      ([key, value]) => collectedBefore[key] !== value,
+    ),
+  );
+  const callTimeChanged = decision.fields.callTime !== thread.callTime;
 
-  await ctx.db.$transaction([
+  const txOps: Prisma.PrismaPromise<unknown>[] = [
     ...attempted.map((bubble) =>
       ctx.db.message.create({
         data: {
@@ -657,13 +685,18 @@ async function runTurn(
     ctx.db.thread.update({
       where: { id: threadId },
       data: {
-        collected: decision.fields.collected,
-        callTime: decision.fields.callTime,
+        ...(callTimeChanged ? { callTime: decision.fields.callTime } : {}),
         summary: decision.summary,
         ...(needsHumanReason ? { needsHuman: true, needsHumanReason } : {}),
         ...(crmAction ? crmRequest(crmAction) : {}),
       },
     }),
+    ...(Object.keys(collectedChanges).length > 0
+      ? [
+          ctx.db
+            .$executeRaw`UPDATE "Thread" SET "collected" = "collected" || ${JSON.stringify(collectedChanges)}::jsonb WHERE "id" = ${threadId}`,
+        ]
+      : []),
     // Conditional so an earlier bubble never clobbers a newer advisor takeover or inbound message.
     ctx.db.thread.updateMany({
       where: {
@@ -675,6 +708,9 @@ async function runTurn(
         lastMessagePreview: messagePreview("text", lastAttempt.body),
       },
     }),
+  ];
+  const stageUpdateIndex = txOps.length;
+  txOps.push(
     // Conditional, so a person who picked a stage during this turn keeps it, with the
     // conversation step that goes with it.
     ctx.db.thread.updateMany({
@@ -706,7 +742,8 @@ async function runTurn(
         ]
       : []),
     ...usageWrites(),
-  ]);
+  );
+  const txResults = await ctx.db.$transaction(txOps);
 
   if (
     !sendError &&
@@ -717,8 +754,28 @@ async function runTurn(
     await sendPublicFiles(ctx, company, thread, channel, decision.sendFileIds);
   }
 
-  // In the background: the next turn of this thread must not wait for HubSpot either.
+  // In the background: the next turn of this thread must not wait for HubSpot or push.
   if (crmAction) ctx.crm.schedule(threadId);
+  const stageUpdate = txResults[stageUpdateIndex] as { count: number };
+  const becameNeedsHuman = Boolean(needsHumanReason) && !thread.needsHuman;
+  const handedOffApplied = handedOff && stageUpdate.count > 0;
+  if (becameNeedsHuman) {
+    ctx.push.enqueue({
+      kind: "needs_human",
+      companyId: company.id,
+      threadId,
+      leadLabel: leadLabelOf(thread),
+      reason: needsHumanReason ?? null,
+    });
+  } else if (handedOffApplied) {
+    ctx.push.enqueue({
+      kind: "handed_off",
+      companyId: company.id,
+      threadId,
+      leadLabel: leadLabelOf(thread),
+      summary: decision.summary,
+    });
+  }
   return sendError ? "send_failed" : "replied";
 }
 

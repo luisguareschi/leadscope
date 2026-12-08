@@ -9,6 +9,7 @@ import {
 } from "../../src/companies/company-secrets.js";
 import type { AppContext } from "../../src/context.js";
 import type { AuthAdmin } from "../../src/integrations/auth/auth-admin.js";
+import type { PushSender } from "../../src/integrations/push/push-sender.js";
 import { createContext } from "../../src/create-context.js";
 import {
   createIntegrations,
@@ -34,7 +35,7 @@ export function testDb(): Db {
 
 export async function resetDb(db: Db = testDb()): Promise<void> {
   await db.$executeRawUnsafe(
-    'TRUNCATE "CompanySettingsVersion", "AdminAuditEntry", "LlmUsage", "Message", "Thread", "KnowledgeFile", "KnowledgeFolder", "Operator", "Company" RESTART IDENTITY CASCADE',
+    'TRUNCATE "PushSubscription", "CompanySettingsVersion", "AdminAuditEntry", "LlmUsage", "ThreadNote", "Message", "Thread", "KnowledgeFile", "KnowledgeFolder", "Operator", "Company" RESTART IDENTITY CASCADE',
   );
 }
 
@@ -142,6 +143,7 @@ export function createTestContext(
   options: {
     integrations?: Partial<Integrations>;
     authAdmin?: AuthAdmin;
+    pushSender?: PushSender;
     logger?: Logger;
     now?: () => Date;
     sleep?: (ms: number) => Promise<void>;
@@ -156,6 +158,7 @@ export function createTestContext(
     db: testDb(),
     integrations: { ...base, ...options.integrations },
     authAdmin: options.authAdmin,
+    pushSender: options.pushSender,
     logger,
     now: options.now,
     sleep: options.sleep ?? (async () => undefined),
@@ -163,10 +166,10 @@ export function createTestContext(
   return Object.assign(ctx, { llm });
 }
 
-/** Waits for queued replies, then for the CRM writes they (and inbound messages) asked for. */
+/** Waits for queued replies, then for the CRM writes and push notifications they asked for. */
 export async function settle(ctx: AppContext): Promise<void> {
   await ctx.replies.drain();
-  await ctx.crm.drain();
+  await Promise.all([ctx.crm.drain(), ctx.push.drain()]);
 }
 
 let messageCounter = 0;

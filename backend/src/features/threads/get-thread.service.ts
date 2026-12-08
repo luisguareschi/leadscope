@@ -3,6 +3,7 @@ import type { AppContext } from "../../context.js";
 import { collectedRows } from "../../conversation/crm-summary.js";
 import { notFound } from "../../lib/http-error.js";
 import { messageSelect, toMessageDto } from "./message-dto.js";
+import { noteSelect, toThreadNoteDto } from "./note-dto.js";
 import {
   threadCompanySelect,
   threadInclude,
@@ -32,6 +33,11 @@ export async function getThread(
     take: MAX_MESSAGES,
     select: messageSelect,
   });
+  const notes = await ctx.db.threadNote.findMany({
+    where: { threadId },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    select: noteSelect,
+  });
   const { company } = thread;
   return {
     thread: toThreadDto(thread),
@@ -41,5 +47,7 @@ export async function getThread(
       parseCompanyConfig(company.config, company.name),
     ),
     messages: messages.reverse().map(toMessageDto),
+    /** Internal notes, oldest first. Only the panel sees them. */
+    notes: notes.map(toThreadNoteDto),
   };
 }

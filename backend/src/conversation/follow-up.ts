@@ -101,6 +101,8 @@ export async function runFollowUpTurn(
             type: true,
             body: true,
             sentByEmail: true,
+            imported: true,
+            sentFromWhatsappApp: true,
             mediaFileName: true,
           },
         }),

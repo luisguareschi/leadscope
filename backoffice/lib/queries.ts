@@ -1,6 +1,8 @@
 "use client";
 
 import {
+  keepPreviousData,
+  type QueryClient,
   useInfiniteQuery,
   useMutation,
   useQuery,
@@ -23,6 +25,7 @@ import type {
   KnowledgeFolder,
   KnowledgeList,
   KnowledgeVisibility,
+  LeadField,
   LeadStage,
   CompaniesList,
   CompanyConfig,
@@ -45,16 +48,23 @@ import type {
   Thread,
   ThreadDetail,
   ThreadFilters,
+  ThreadNote,
   ThreadsPage,
   ThreadsSummary,
   HubspotSettings,
   IntegrationCheckResult,
   IntegrationCheckTarget,
   WhatsappConnectionCheck,
+  WhatsappHistorySyncResult,
   CompaniesMetrics,
   CompanyMetrics,
+  PushPreferences,
+  PushStatus,
+  PushSubscriptionInput,
+  PushTestResult,
   TestTurnRequest,
   TestTurnResponse,
+  UpdateThreadLeadInput,
 } from "./types";
 
 /** Lists refresh every 10 s and an open conversation every 5 s; at this volume polling is enough. */
@@ -295,6 +305,91 @@ export function useFetchBlob() {
     },
     [getToken, email],
   );
+}
+
+/** Applies a write to the open thread right away; the next poll confirms it. */
+function patchThreadDetail(
+  client: QueryClient,
+  id: string,
+  apply: (detail: ThreadDetail) => ThreadDetail,
+) {
+  client.setQueryData<ThreadDetail>(["threads", "detail", id], (detail) =>
+    detail ? apply(detail) : detail,
+  );
+  return client.invalidateQueries({ queryKey: ["threads", "detail", id] });
+}
+
+/** An internal note: the team sees it, the lead and the assistant never do. */
+export function useCreateThreadNote(threadId: string) {
+  const api = useApi();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (body: string) =>
+      api<{ note: ThreadNote }>(`/internal/threads/${threadId}/notes`, {
+        method: "POST",
+        body: JSON.stringify({ body }),
+      }),
+    onSuccess: ({ note }) =>
+      patchThreadDetail(client, threadId, (detail) => ({
+        ...detail,
+        notes: detail.notes.some((item) => item.id === note.id)
+          ? detail.notes.map((item) => (item.id === note.id ? note : item))
+          : [...detail.notes, note],
+      })),
+  });
+}
+
+export function useUpdateThreadNote(threadId: string) {
+  const api = useApi();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ noteId, body }: { noteId: string; body: string }) =>
+      api<{ note: ThreadNote }>(
+        `/internal/threads/${threadId}/notes/${noteId}`,
+        { method: "PATCH", body: JSON.stringify({ body }) },
+      ),
+    onSuccess: ({ note }) =>
+      patchThreadDetail(client, threadId, (detail) => ({
+        ...detail,
+        notes: detail.notes.map((item) => (item.id === note.id ? note : item)),
+      })),
+  });
+}
+
+export function useDeleteThreadNote(threadId: string) {
+  const api = useApi();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (noteId: string) =>
+      api<void>(`/internal/threads/${threadId}/notes/${noteId}`, {
+        method: "DELETE",
+      }),
+    onSuccess: (_data, noteId) =>
+      patchThreadDetail(client, threadId, (detail) => ({
+        ...detail,
+        notes: detail.notes.filter((item) => item.id !== noteId),
+      })),
+  });
+}
+
+/** A person edits the lead's contact or collected items; the list shows the new name and email. */
+export function useUpdateThreadLead(threadId: string) {
+  const api = useApi();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: UpdateThreadLeadInput) =>
+      api<{ thread: Thread; fields: LeadField[] }>(
+        `/internal/threads/${threadId}`,
+        { method: "PATCH", body: JSON.stringify(input) },
+      ),
+    onSuccess: ({ thread, fields }) => {
+      client.setQueryData<ThreadDetail>(
+        ["threads", "detail", threadId],
+        (detail) => (detail ? { ...detail, thread, fields } : detail),
+      );
+      return client.invalidateQueries({ queryKey: ["threads"] });
+    },
+  });
 }
 
 export function useDeleteThread() {
@@ -790,6 +885,25 @@ export function useWhatsappConnectionCheck() {
 }
 
 /**
+ * Imports the number's past conversations from Kapso. Conversaciones and Métricas refresh so the
+ * imported threads show at once.
+ */
+export function useSyncWhatsappHistory() {
+  const api = useApi();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      api<WhatsappHistorySyncResult>("/internal/whatsapp/sync-history", {
+        method: "POST",
+      }),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ["threads"] });
+      void client.invalidateQueries({ queryKey: ["metrics"] });
+    },
+  });
+}
+
+/**
  * Probar conexión for HubSpot, Anthropic, or Formularios. Read-only on the provider's side; the
  * HubSpot one saves the account it finds, so settings and threads refresh for the record link.
  */
@@ -914,5 +1028,73 @@ export function useCompaniesMetrics(
       api<CompaniesMetrics>(
         withQuery("/internal/metrics/companies", { from, to, status }),
       ),
+  });
+}
+
+export function usePushStatus(endpoint: string | null, enabled = true) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["push", "status", endpoint ?? "none"],
+    enabled,
+    placeholderData: keepPreviousData,
+    queryFn: () =>
+      api<PushStatus>(
+        withQuery("/internal/push/status", { endpoint: endpoint ?? undefined }),
+      ),
+  });
+}
+
+export function useRegisterPushSubscription() {
+  const api = useApi();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: PushSubscriptionInput) =>
+      api<{ ok: true; subscriptionCount: number }>(
+        "/internal/push/subscriptions",
+        {
+          method: "POST",
+          body: JSON.stringify(input),
+        },
+      ),
+    onSuccess: () => client.invalidateQueries({ queryKey: ["push"] }),
+  });
+}
+
+export function useDeletePushSubscription() {
+  const api = useApi();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (endpoint: string) =>
+      api<{ ok: true; removed: number }>("/internal/push/subscriptions", {
+        method: "DELETE",
+        body: JSON.stringify({ endpoint }),
+      }),
+    onSuccess: () => client.invalidateQueries({ queryKey: ["push"] }),
+  });
+}
+
+export function useUpdatePushPreferences() {
+  const api = useApi();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (patch: Partial<PushPreferences>) =>
+      api<{ preferences: PushPreferences }>("/internal/push/preferences", {
+        method: "PATCH",
+        body: JSON.stringify(patch),
+      }),
+    onSuccess: () => client.invalidateQueries({ queryKey: ["push"] }),
+  });
+}
+
+export function useSendTestPush() {
+  const api = useApi();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (endpoint?: string) =>
+      api<PushTestResult>("/internal/push/test", {
+        method: "POST",
+        body: JSON.stringify(endpoint ? { endpoint } : {}),
+      }),
+    onSuccess: () => client.invalidateQueries({ queryKey: ["push"] }),
   });
 }

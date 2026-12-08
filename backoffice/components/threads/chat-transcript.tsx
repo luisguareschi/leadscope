@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import {
   BotIcon,
   CheckCheckIcon,
@@ -14,6 +14,7 @@ import {
   LayoutTemplateIcon,
   MapPinIcon,
   MicIcon,
+  SmartphoneIcon,
   StickerIcon,
   UserRoundIcon,
   VideoIcon,
@@ -28,8 +29,9 @@ import { formatDayLabel, formatTime } from "@/lib/format";
 import { useFetchBlob } from "@/lib/queries";
 import { operatorName } from "@/lib/thread-status";
 import { cn } from "@/lib/utils";
-import type { ChatMessage } from "@/lib/types";
+import type { ChatMessage, ThreadNote } from "@/lib/types";
 import { renderWhatsapp } from "@/lib/whatsapp-format";
+import { NoteMarker } from "./thread-note";
 
 const TYPE_META: Record<string, { label: string; icon: React.ReactNode }> = {
   audio: { label: "Audio", icon: <MicIcon /> },
@@ -40,7 +42,26 @@ const TYPE_META: Record<string, { label: string; icon: React.ReactNode }> = {
   location: { label: "Ubicación", icon: <MapPinIcon /> },
   contacts: { label: "Contacto", icon: <ContactIcon /> },
   template: { label: "Plantilla de bienvenida", icon: <LayoutTemplateIcon /> },
+  unavailable: { label: "Mensaje no disponible", icon: <CircleAlertIcon /> },
+  unsupported: { label: "Mensaje no compatible", icon: <CircleAlertIcon /> },
 };
+
+function emptyPlaceholder(
+  message: ChatMessage,
+  hasMeta: boolean,
+): string | null {
+  if (message.body || message.media) return null;
+  if (message.type === "unavailable") {
+    return "WhatsApp no pudo entregar el contenido.";
+  }
+  if (message.type === "unsupported") {
+    return "Formato no compatible con la API de WhatsApp.";
+  }
+  if (message.type === "image") {
+    return message.imported ? null : "No se pudo cargar la imagen.";
+  }
+  return hasMeta ? null : "(sin texto)";
+}
 
 function MessageMedia({
   threadId,
@@ -210,6 +231,7 @@ function Bubble({
       : message.type === "audio" && message.body
         ? { label: "Nota de voz (transcripción)", icon: <MicIcon /> }
         : TYPE_META[message.type];
+  const placeholder = emptyPlaceholder(message, Boolean(meta));
   return (
     <div
       className={cn(
@@ -253,19 +275,21 @@ function Bubble({
             {renderWhatsapp(message.body)}
           </p>
         ) : null}
-        {!message.body && !meta && !message.media ? (
+        {placeholder ? (
           <p
             className={cn(
               "italic",
               right ? "opacity-80" : "text-muted-foreground",
             )}
           >
-            (sin texto)
+            {placeholder}
           </p>
         ) : null}
       </div>
       <div className="flex flex-wrap items-center justify-end gap-x-1 px-1 text-[11px] text-muted-foreground tabular-nums">
-        {outbound ? <Author sentBy={message.sentBy} /> : null}
+        {outbound ? (
+          <Author sentBy={message.sentBy} imported={message.imported} />
+        ) : null}
         {formatTime(message.sentAt)}
         {outbound && showDelivery ? (
           <DeliveryStatus status={message.status} />
@@ -280,13 +304,41 @@ function Bubble({
   );
 }
 
-/** Who wrote an outbound message: the assistant, or the person who sent it from the panel. */
-function Author({ sentBy }: { sentBy: ChatMessage["sentBy"] }) {
+/**
+ * Who wrote an outbound message: the assistant, a person in the panel, someone in the company's
+ * WhatsApp Business App, or (imported from Kapso history) someone outside the panel.
+ */
+function Author({
+  sentBy,
+  imported,
+}: {
+  sentBy: ChatMessage["sentBy"];
+  imported?: boolean;
+}) {
+  if (!sentBy && imported) {
+    return (
+      <span className="inline-flex items-center gap-1">
+        <UserRoundIcon className="size-3" />
+        Enviado fuera del panel ·
+      </span>
+    );
+  }
   if (!sentBy) {
     return (
       <span className="inline-flex items-center gap-1">
         <BotIcon className="size-3" />
         Asistente ·
+      </span>
+    );
+  }
+  if (sentBy.kind === "whatsapp_app") {
+    return (
+      <span
+        className="inline-flex items-center gap-1 font-medium text-foreground/80"
+        title="Enviado desde la app de WhatsApp Business"
+      >
+        <SmartphoneIcon className="size-3" />
+        Enviado desde WhatsApp Business ·
       </span>
     );
   }
@@ -305,9 +357,39 @@ function Author({ sentBy }: { sentBy: ChatMessage["sentBy"] }) {
   );
 }
 
+type TimelineItem =
+  | { kind: "message"; at: string; message: ChatMessage }
+  | { kind: "note"; at: string; note: ThreadNote };
+
+const NO_NOTES: ThreadNote[] = [];
+
+/** Messages and internal notes in the order they happened. */
+function timeline(
+  messages: ChatMessage[],
+  notes: ThreadNote[],
+): TimelineItem[] {
+  const items: TimelineItem[] = [
+    ...messages.map((message) => ({
+      kind: "message" as const,
+      at: message.sentAt,
+      message,
+    })),
+    ...notes.map((note) => ({
+      kind: "note" as const,
+      at: note.createdAt,
+      note,
+    })),
+  ];
+  return items.sort(
+    (a, b) => new Date(a.at).getTime() - new Date(b.at).getTime(),
+  );
+}
+
 export function ChatTranscript({
   threadId,
   messages,
+  notes = NO_NOTES,
+  onNoteOpen,
   after,
   children,
   showDelivery = true,
@@ -315,6 +397,10 @@ export function ChatTranscript({
 }: {
   threadId?: string;
   messages: ChatMessage[];
+  /** Where the team wrote internal notes, as small markers between the messages. */
+  notes?: ThreadNote[];
+  /** Shows a note in the Lead panel when its marker is clicked. */
+  onNoteOpen?: (noteId: string) => void;
   /**
    * Which direction sits on the right. The panel writes as the company, so outbound by default;
    * in the test chat the person plays the lead, so their (inbound) messages go right.
@@ -329,7 +415,8 @@ export function ChatTranscript({
 }) {
   const bottom = useRef<HTMLDivElement>(null);
   const [preview, setPreview] = useState<MediaPreviewItem | null>(null);
-  const count = messages.length;
+  const items = useMemo(() => timeline(messages, notes), [messages, notes]);
+  const count = items.length;
   // A reply can replace "Escribiendo…" in the same render that adds it, leaving the count as is.
   const trailing = Boolean(children);
 
@@ -337,19 +424,20 @@ export function ChatTranscript({
   useEffect(() => {
     const scroller = bottom.current?.closest("[data-chat-scroll]");
     if (scroller) scroller.scrollTop = scroller.scrollHeight;
-  }, [count, trailing]);
+  }, [threadId, count, trailing]);
 
-  const days = messages.map((message) => formatDayLabel(message.sentAt));
+  const days = items.map((item) => formatDayLabel(item.at));
   return (
     <>
       <div className="flex flex-col px-3 pt-2 pb-5 lg:px-5">
-        {messages.map((message, index) => {
+        {items.map((item, index) => {
           const day = days[index]!;
           const showDay = index === 0 || days[index - 1] !== day;
-          const continued =
-            !showDay && messages[index - 1]?.direction === message.direction;
+          const previous = items[index - 1];
+          const key =
+            item.kind === "note" ? `note-${item.note.id}` : item.message.id;
           return (
-            <Fragment key={message.id}>
+            <Fragment key={key}>
               {showDay ? (
                 <div className="mt-5 mb-1 flex justify-center">
                   <span className="rounded-full bg-card px-3 py-1 text-xs font-medium text-muted-foreground ring-1 ring-border/60 dark:bg-secondary dark:ring-0">
@@ -357,15 +445,25 @@ export function ChatTranscript({
                   </span>
                 </div>
               ) : null}
-              <Bubble
-                threadId={threadId}
-                message={message}
-                continued={continued}
-                showDelivery={showDelivery}
-                rightSide={rightSide}
-                onPreview={setPreview}
-              />
-              {after?.(message)}
+              {item.kind === "note" ? (
+                <NoteMarker note={item.note} onOpen={onNoteOpen} />
+              ) : (
+                <>
+                  <Bubble
+                    threadId={threadId}
+                    message={item.message}
+                    continued={
+                      !showDay &&
+                      previous?.kind === "message" &&
+                      previous.message.direction === item.message.direction
+                    }
+                    showDelivery={showDelivery}
+                    rightSide={rightSide}
+                    onPreview={setPreview}
+                  />
+                  {after?.(item.message)}
+                </>
+              )}
             </Fragment>
           );
         })}
