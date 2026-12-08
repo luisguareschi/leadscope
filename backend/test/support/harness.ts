@@ -141,6 +141,7 @@ export type TestContext = AppContext & { llm: ScriptedLlm };
 
 export function createTestContext(
   options: {
+    db?: Db;
     integrations?: Partial<Integrations>;
     authAdmin?: AuthAdmin;
     pushSender?: PushSender;
@@ -155,7 +156,7 @@ export function createTestContext(
   const llm = scriptedLlm();
   const base = createIntegrations(env, { llmFor: () => llm, logger });
   const ctx = createContext(env, {
-    db: testDb(),
+    db: options.db ?? testDb(),
     integrations: { ...base, ...options.integrations },
     authAdmin: options.authAdmin,
     pushSender: options.pushSender,

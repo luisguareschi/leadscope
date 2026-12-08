@@ -28,23 +28,15 @@ export async function getSettings(ctx: AppContext, companyId: string) {
       assistantPausedByEmail: true,
     },
   });
-  const latest = (kind: SettingsKind) =>
-    ctx.db.companySettingsVersion.findFirst({
-      where: { companyId, kind },
-      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-      select: { id: true },
-    });
-  const [
-    configVersion,
-    instructionsVersion,
-    companyNameVersion,
-    phoneNumberIdVersion,
-  ] = await Promise.all([
-    latest(SettingsKind.config),
-    latest(SettingsKind.instructions),
-    latest(SettingsKind.companyName),
-    latest(SettingsKind.whatsappPhoneNumberId),
-  ]);
+  const latestVersions = await ctx.db.companySettingsVersion.findMany({
+    where: { companyId },
+    distinct: ["kind"],
+    orderBy: [{ kind: "asc" }, { createdAt: "desc" }, { id: "desc" }],
+    select: { kind: true, id: true },
+  });
+  const latestByKind = new Map(
+    latestVersions.map((version) => [version.kind, version.id]),
+  );
   const config = parseCompanyConfig(company.config, company.name);
   return {
     config,
@@ -60,10 +52,11 @@ export async function getSettings(ctx: AppContext, companyId: string) {
     assistant: assistantStatusOf(company),
     platformRules: buildPlatformRules(config, company.name),
     currentVersions: {
-      config: configVersion?.id ?? null,
-      instructions: instructionsVersion?.id ?? null,
-      companyName: companyNameVersion?.id ?? null,
-      whatsappPhoneNumberId: phoneNumberIdVersion?.id ?? null,
+      config: latestByKind.get(SettingsKind.config) ?? null,
+      instructions: latestByKind.get(SettingsKind.instructions) ?? null,
+      companyName: latestByKind.get(SettingsKind.companyName) ?? null,
+      whatsappPhoneNumberId:
+        latestByKind.get(SettingsKind.whatsappPhoneNumberId) ?? null,
     },
     limits: { instructionsMaxChars: MAX_INSTRUCTIONS_CHARS },
   };
