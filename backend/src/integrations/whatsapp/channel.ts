@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { TemplateBodyParameter } from "./templates.js";
 
 /**
  * Outbound recipient on WhatsApp: a phone number (`to`, international digits without `+`) or a
@@ -12,6 +13,8 @@ export type SendTextInput = WhatsAppRecipient & { body: string };
 export type SendTemplateInput = WhatsAppRecipient & {
   name: string;
   language: string;
+  /** Values for the body variables, in the template's order. Omitted when it has none. */
+  bodyParameters?: TemplateBodyParameter[];
 };
 
 export type SendMediaInput = WhatsAppRecipient & {
@@ -69,6 +72,8 @@ export type SentFakeMessage = {
   fileName?: string;
   mimeType?: string;
   sizeBytes?: number;
+  /** Template body values, when the template has variables. */
+  parameters?: TemplateBodyParameter[];
   waMessageId: string;
   at: Date;
 };
@@ -98,6 +103,7 @@ export class FakeChannel implements Channel {
       ...(input.recipient ? { recipient: input.recipient } : {}),
       kind: "template",
       body: input.name,
+      ...(input.bodyParameters ? { parameters: input.bodyParameters } : {}),
       waMessageId,
       at: new Date(),
     });

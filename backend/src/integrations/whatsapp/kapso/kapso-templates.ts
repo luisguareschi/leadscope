@@ -1,4 +1,5 @@
 import type { IntegrationCheck } from "../../integration-check.js";
+import { parseMetaTemplate, type WhatsAppTemplate } from "../templates.js";
 import {
   KAPSO_WHATSAPP_API_VERSION,
   kapsoErrorOf,
@@ -28,16 +29,20 @@ const STATUS_TEXT: Record<string, string> = {
   DISABLED: "está desactivada por Meta",
 };
 
-/**
- * Looks the welcome template up in the number's WhatsApp Business Account through Kapso. Only
- * reads: Get phone number (`/platform/v1/whatsapp/phone_numbers/{id}`) gives the account id, then
- * List message templates (`/meta/whatsapp/<v>/{waba}/message_templates?name=`). Nothing is sent.
- */
-export async function checkWelcomeTemplate(
+const MISSING_ACCOUNT =
+  "Kapso no informa la cuenta de WhatsApp Business de este número, así que no se pueden leer sus plantillas.";
+
+type WabaLookup =
+  | { ok: true; wabaId: string }
+  | { ok: false; reason: "unreachable" }
+  | { ok: false; reason: "missing" }
+  | { ok: false; reason: "http"; response: KapsoResponse };
+
+/** Get phone number (`/platform/v1/whatsapp/phone_numbers/{id}`) gives the number's account id. */
+async function resolveWabaId(
   options: KapsoClientOptions,
   phoneNumberId: string,
-  template: { name: string; language: string },
-): Promise<IntegrationCheck> {
+): Promise<WabaLookup> {
   let number: KapsoResponse;
   try {
     number = await kapsoRequest(
@@ -45,30 +50,40 @@ export async function checkWelcomeTemplate(
       `/platform/v1/whatsapp/phone_numbers/${encodeURIComponent(phoneNumberId)}`,
     );
   } catch {
-    return {
-      id: "template",
-      status: "error",
-      label: LABEL,
-      detail: "No se pudo conectar con Kapso.",
-    };
+    return { ok: false, reason: "unreachable" };
   }
-  if (!number.ok)
-    return {
-      id: "template",
-      status: "error",
-      label: LABEL,
-      detail: failure(number, "el número"),
-    };
+  if (!number.ok) return { ok: false, reason: "http", response: number };
   const waba = (number.json as { data?: { business_account_id?: unknown } })
     .data?.business_account_id;
   if (typeof waba !== "string" || !waba)
+    return { ok: false, reason: "missing" };
+  return { ok: true, wabaId: waba };
+}
+
+/**
+ * Looks the welcome template up in the number's WhatsApp Business Account through Kapso. Only
+ * reads: the number's account id, then List message templates
+ * (`/meta/whatsapp/<v>/{waba}/message_templates?name=`). Nothing is sent.
+ */
+export async function checkWelcomeTemplate(
+  options: KapsoClientOptions,
+  phoneNumberId: string,
+  template: { name: string; language: string },
+): Promise<IntegrationCheck> {
+  const lookup = await resolveWabaId(options, phoneNumberId);
+  if (!lookup.ok)
     return {
       id: "template",
       status: "error",
       label: LABEL,
       detail:
-        "Kapso no informa la cuenta de WhatsApp Business de este número, así que no se pueden leer sus plantillas.",
+        lookup.reason === "unreachable"
+          ? "No se pudo conectar con Kapso."
+          : lookup.reason === "missing"
+            ? MISSING_ACCOUNT
+            : failure(lookup.response, "el número"),
     };
+  const waba = lookup.wabaId;
 
   let listed: KapsoResponse;
   try {
@@ -124,4 +139,112 @@ export async function checkWelcomeTemplate(
     label: LABEL,
     detail: `${template.name} (${template.language}) está aprobada en Meta.`,
   };
+}
+
+export type KapsoTemplatesErrorKind =
+  | "unreachable"
+  | "unauthorized"
+  | "not_found"
+  | "rate_limited"
+  | "missing_account"
+  | "api_error";
+
+/** Why Kapso could not list the templates, with a reason in Spanish for the panel. */
+export class KapsoTemplatesError extends Error {
+  constructor(
+    readonly kind: KapsoTemplatesErrorKind,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+function templatesErrorOf(response: KapsoResponse): KapsoTemplatesError {
+  if (response.status === 401)
+    return new KapsoTemplatesError(
+      "unauthorized",
+      "Kapso rechazó la clave de API. Revísala en Configuración → Integraciones → WhatsApp (Kapso).",
+    );
+  if (response.status === 404)
+    return new KapsoTemplatesError(
+      "not_found",
+      "Kapso no encuentra el número de esta empresa. Revisa el Phone number ID en WhatsApp (Kapso).",
+    );
+  if (response.status === 429)
+    return new KapsoTemplatesError(
+      "rate_limited",
+      "Kapso está limitando las consultas. Prueba de nuevo en un minuto.",
+    );
+  return new KapsoTemplatesError(
+    "api_error",
+    `Kapso respondió ${response.status} al pedir las plantillas: ${kapsoErrorOf(response).message}`,
+  );
+}
+
+const TEMPLATES_PAGE_SIZE = 100;
+const MAX_TEMPLATE_PAGES = 5;
+
+type TemplatesPage = {
+  data?: unknown;
+  paging?: { cursors?: { after?: unknown }; next?: unknown };
+};
+
+/**
+ * The number's approved templates, read through Kapso's mirror of Meta's List message templates
+ * (`/meta/whatsapp/<v>/{waba}/message_templates`), up to `MAX_TEMPLATE_PAGES` pages, sorted by
+ * name and language. Only reads. Throws `KapsoTemplatesError`.
+ */
+export async function listApprovedKapsoTemplates(
+  options: KapsoClientOptions,
+  phoneNumberId: string,
+): Promise<WhatsAppTemplate[]> {
+  const lookup = await resolveWabaId(options, phoneNumberId);
+  if (!lookup.ok) {
+    if (lookup.reason === "unreachable")
+      throw new KapsoTemplatesError(
+        "unreachable",
+        "No se pudo conectar con Kapso para leer las plantillas.",
+      );
+    if (lookup.reason === "missing")
+      throw new KapsoTemplatesError("missing_account", MISSING_ACCOUNT);
+    throw templatesErrorOf(lookup.response);
+  }
+
+  const templates: WhatsAppTemplate[] = [];
+  let after: string | null = null;
+  for (let page = 0; page < MAX_TEMPLATE_PAGES; page += 1) {
+    const query = new URLSearchParams({ limit: String(TEMPLATES_PAGE_SIZE) });
+    if (after) query.set("after", after);
+    let response: KapsoResponse;
+    try {
+      response = await kapsoRequest(
+        options,
+        `/meta/whatsapp/${KAPSO_WHATSAPP_API_VERSION}/${encodeURIComponent(lookup.wabaId)}/message_templates?${query}`,
+      );
+    } catch {
+      throw new KapsoTemplatesError(
+        "unreachable",
+        "No se pudo conectar con Kapso para leer las plantillas.",
+      );
+    }
+    if (!response.ok) throw templatesErrorOf(response);
+    const { data, paging } = (response.json ?? {}) as TemplatesPage;
+    const items = Array.isArray(data) ? (data as unknown[]) : [];
+    for (const item of items) {
+      if ((item as { status?: unknown } | null)?.status !== "APPROVED")
+        continue;
+      const template = parseMetaTemplate(item);
+      if (template) templates.push(template);
+    }
+    const next = paging?.cursors?.after;
+    // Meta drops `next` on the last page; a full page without it may still have more.
+    const more =
+      typeof paging?.next === "string" || items.length >= TEMPLATES_PAGE_SIZE;
+    if (typeof next !== "string" || !next || next === after || !more) break;
+    after = next;
+  }
+  return templates.sort(
+    (a, b) =>
+      a.name.localeCompare(b.name) || a.language.localeCompare(b.language),
+  );
 }
