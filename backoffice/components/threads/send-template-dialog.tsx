@@ -28,8 +28,17 @@ import {
   InputGroupInput,
 } from "@/components/ui/input-group";
 import { Label } from "@/components/ui/label";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetFooter,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { useSendTemplate, useWhatsappTemplates } from "@/lib/queries";
 import type { Thread, WhatsAppTemplate } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -119,11 +128,38 @@ export function SendTemplateDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
+  const isMobile = useIsMobile();
   const send = useSendTemplate(thread.id);
   const handleOpenChange = (next: boolean) => {
     if (!next && send.isPending) return;
     onOpenChange(next);
   };
+
+  if (isMobile) {
+    return (
+      <Sheet open={open} onOpenChange={handleOpenChange}>
+        <SheetContent
+          side="bottom"
+          showCloseButton={!send.isPending}
+          className="gap-0 p-0 data-[side=bottom]:max-h-[88dvh] data-[side=bottom]:pb-0"
+        >
+          <div
+            aria-hidden
+            className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-muted-foreground/30"
+          />
+          {open ? (
+            <TemplateSender
+              thread={thread}
+              send={send}
+              isMobile
+              onDone={() => onOpenChange(false)}
+            />
+          ) : null}
+        </SheetContent>
+      </Sheet>
+    );
+  }
+
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
@@ -134,6 +170,7 @@ export function SendTemplateDialog({
           <TemplateSender
             thread={thread}
             send={send}
+            isMobile={false}
             onDone={() => onOpenChange(false)}
           />
         ) : null}
@@ -145,10 +182,12 @@ export function SendTemplateDialog({
 function TemplateSender({
   thread,
   send,
+  isMobile,
   onDone,
 }: {
   thread: Thread;
   send: ReturnType<typeof useSendTemplate>;
+  isMobile: boolean;
   onDone: () => void;
 }) {
   const templates = useWhatsappTemplates(true);
@@ -208,15 +247,27 @@ function TemplateSender({
     );
   };
 
+  const Header = isMobile ? SheetHeader : DialogHeader;
+  const Title = isMobile ? SheetTitle : DialogTitle;
+  const Description = isMobile ? SheetDescription : DialogDescription;
+  const Footer = isMobile ? SheetFooter : DialogFooter;
+
   return (
     <>
-      <DialogHeader className="shrink-0 border-b p-4 pr-12">
-        <DialogTitle>Enviar plantilla</DialogTitle>
-        <DialogDescription>
+      <Header
+        className={cn(
+          "shrink-0 border-b pr-12",
+          isMobile ? "px-4 pt-2.5 pb-3" : "p-4",
+        )}
+      >
+        <Title className={isMobile ? "text-lg leading-tight" : undefined}>
+          Enviar plantilla
+        </Title>
+        <Description>
           Pasadas 24 horas desde el último mensaje del lead, WhatsApp solo
           permite escribirle con una plantilla aprobada por Meta.
-        </DialogDescription>
-      </DialogHeader>
+        </Description>
+      </Header>
       {selected ? (
         <TemplateForm
           thread={thread}
@@ -225,6 +276,7 @@ function TemplateSender({
           onChange={setValues}
           onBack={() => setSelected(null)}
           disabled={send.isPending}
+          isMobile={isMobile}
           onSubmit={submit}
         />
       ) : (
@@ -236,11 +288,18 @@ function TemplateSender({
           loading={templates.isPending}
           refreshing={templates.isFetching}
           error={templates.error}
+          isMobile={isMobile}
           onRefresh={() => void templates.refetch()}
           onPick={pick}
         />
       )}
-      <DialogFooter className="shrink-0 border-t p-3">
+      <Footer
+        className={cn(
+          "mt-0 shrink-0 border-t p-3",
+          isMobile &&
+            "flex-col-reverse gap-2 pb-[max(0.75rem,var(--safe-bottom))]",
+        )}
+      >
         <Button
           type="button"
           variant="outline"
@@ -255,7 +314,7 @@ function TemplateSender({
             Enviar plantilla
           </Button>
         ) : null}
-      </DialogFooter>
+      </Footer>
     </>
   );
 }
@@ -268,6 +327,7 @@ function TemplateList({
   loading,
   refreshing,
   error,
+  isMobile,
   onRefresh,
   onPick,
 }: {
@@ -278,6 +338,7 @@ function TemplateList({
   loading: boolean;
   refreshing: boolean;
   error: Error | null;
+  isMobile: boolean;
   onRefresh: () => void;
   onPick: (template: WhatsAppTemplate) => void;
 }) {
@@ -289,7 +350,7 @@ function TemplateList({
             <SearchIcon />
           </InputGroupAddon>
           <InputGroupInput
-            autoFocus
+            autoFocus={!isMobile}
             placeholder="Buscar por nombre o texto"
             aria-label="Buscar plantilla"
             value={search}
@@ -420,6 +481,7 @@ function TemplateForm({
   onChange,
   onBack,
   disabled,
+  isMobile,
   onSubmit,
 }: {
   thread: Thread;
@@ -428,6 +490,7 @@ function TemplateForm({
   onChange: (values: string[]) => void;
   onBack: () => void;
   disabled: boolean;
+  isMobile: boolean;
   onSubmit: () => void;
 }) {
   const setValue = (index: number, value: string) =>
@@ -503,7 +566,7 @@ function TemplateForm({
                   placeholder={variable.example ?? "Escribe el valor"}
                   maxLength={MAX_VALUE_CHARS}
                   disabled={disabled}
-                  autoFocus={index === 0}
+                  autoFocus={!isMobile && index === 0}
                   autoComplete="off"
                 />
               </div>
