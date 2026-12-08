@@ -507,15 +507,13 @@ function MessagesSection() {
 export function WelcomeTemplatePanel() {
   const { draft, set } = useConfigEditor();
   const templates = useWhatsappTemplates(draft.welcomeEnabled);
-  const eligible = useMemo(
-    () =>
-      (templates.data?.templates ?? []).filter(
-        (template) =>
-          template.variables.length === 0 &&
-          template.unsupportedReason === null,
-      ),
-    [templates.data?.templates],
-  );
+  const eligible = useMemo(() => {
+    if (templates.isError) return [];
+    return (templates.data?.templates ?? []).filter(
+      (template) =>
+        template.variables.length === 0 && template.unsupportedReason === null,
+    );
+  }, [templates.data?.templates, templates.isError]);
   const options = useMemo<SearchableOption[]>(
     () =>
       eligible.map((template) => ({
@@ -539,7 +537,10 @@ export function WelcomeTemplatePanel() {
     if (!picked) return;
     set("templateName", picked.name);
     set("templateLanguage", picked.language);
-    set("templateBody", templatePreviewText(picked).slice(0, 1024));
+    set(
+      "templateBody",
+      [...templatePreviewText(picked)].slice(0, 1024).join(""),
+    );
   };
 
   return (

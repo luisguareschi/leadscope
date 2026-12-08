@@ -247,8 +247,8 @@ function TemplateSender({
     <>
       <Header
         className={cn(
-          "shrink-0 border-b pr-12",
-          isMobile ? "px-4 pt-2.5 pb-3" : "p-4",
+          "shrink-0 border-b",
+          isMobile ? "pt-2.5 pr-14 pb-3 pl-4" : "p-4 pr-12",
         )}
       >
         <Title className={isMobile ? "text-lg leading-tight" : undefined}>

@@ -26,9 +26,10 @@ export function templateStatusMeta(status: string): {
   label: string;
   tone: Tone;
 } {
+  const formatted = status.replace(/_/g, " ");
   return (
     STATUS_META[status] ?? {
-      label: status.charAt(0) + status.slice(1).toLowerCase(),
+      label: formatted.charAt(0) + formatted.slice(1).toLowerCase(),
       tone: "muted",
     }
   );

@@ -29,6 +29,7 @@ import {
 } from "@/lib/whatsapp-templates";
 
 const PLACEHOLDER = /\{\{\s*([A-Za-z0-9_]+)\s*\}\}/g;
+const EMPTY_TEMPLATES: WhatsAppTemplate[] = [];
 
 function highlightPlaceholders(text: string): ReactNode {
   const parts: ReactNode[] = [];
@@ -64,12 +65,13 @@ function TemplateRow({ template }: { template: WhatsAppTemplate }) {
   const status = templateStatusMeta(template.status);
   const count = template.variables.length;
   const blocked =
-    template.status === "APPROVED" && template.unsupportedReason !== null;
+    (template.status === "APPROVED" || template.status === "PENDING") &&
+    template.unsupportedReason !== null;
 
   return (
     <div className="flex flex-col gap-2 px-5 py-4">
       <div className="flex flex-wrap items-center gap-1.5">
-        <span className="font-mono text-[13px] font-medium">
+        <span className="min-w-0 font-mono text-[13px] font-medium break-all">
           {template.name}
         </span>
         <Badge variant="outline" className="h-5 px-2 text-[11px]">
@@ -119,7 +121,7 @@ function TemplateRow({ template }: { template: WhatsAppTemplate }) {
 export function WhatsappTemplatesPanel() {
   const query = useWhatsappTemplates(true, { includeAll: true });
   const [search, setSearch] = useState("");
-  const all = query.data?.templates ?? [];
+  const all = query.data?.templates ?? EMPTY_TEMPLATES;
   const normalized = search.trim().toLocaleLowerCase("es");
   const visible = useMemo(
     () =>
@@ -222,7 +224,7 @@ export function WhatsappTemplatesPanel() {
               <span>{query.error.message}</span>
             </div>
           ) : null}
-          {all.length > 4 ? (
+          {all.length > 4 || search.length > 0 ? (
             <div className="px-5 py-3">
               <InputGroup className="max-w-sm">
                 <InputGroupAddon>
