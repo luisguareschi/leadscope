@@ -698,6 +698,8 @@ export function LeadDetails({
   fields,
   notes,
   className,
+  headerClassName = "max-lg:hidden",
+  headerActions,
 }: {
   thread: Thread;
   /** The company's items with the lead's values, from the thread view. */
@@ -705,6 +707,8 @@ export function LeadDetails({
   /** The team's internal notes, oldest first (as the API returns them). */
   notes: ThreadNote[];
   className?: string;
+  headerClassName?: string;
+  headerActions?: ReactNode;
 }) {
   // What needs action goes first; a HubSpot that is fine is reference, at the end.
   // HubSpot off for the company: no status, no link.
@@ -715,8 +719,9 @@ export function LeadDetails({
     // Below lg the thread view's Lead tab already names this panel.
     <Panel
       title="Lead"
+      actions={headerActions}
       className={cn("flex min-h-0 flex-col", className)}
-      headerClassName="max-lg:hidden"
+      headerClassName={headerClassName}
     >
       <div className="min-h-0 flex-1 divide-y overflow-y-auto">
         <AssistantGroup thread={thread} />

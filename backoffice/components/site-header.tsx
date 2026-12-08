@@ -16,6 +16,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { isThreadDetailPath } from "@/lib/nav-items";
 import { useMe } from "@/lib/queries";
 import { cn } from "cn";
 
@@ -71,6 +72,8 @@ export function SiteHeader({ className }: { className?: string }) {
   const supportAccess = me.data?.supportAccess === true;
   const title = titleFor(pathname, me.data?.platformAdmin === true);
 
+  const isThreadDetail = isThreadDetailPath(pathname);
+
   return (
     <header
       className={cn(
@@ -78,7 +81,12 @@ export function SiteHeader({ className }: { className?: string }) {
         className,
       )}
     >
-      <div className="mx-auto grid min-h-14 w-full max-w-350 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-4 md:h-(--header-height) lg:px-6">
+      <div
+        className={cn(
+          "mx-auto grid min-h-14 w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-4 md:h-(--header-height)",
+          isThreadDetail ? "lg:px-4" : "max-w-350 lg:px-6",
+        )}
+      >
         <div className="flex min-w-0 flex-col justify-center py-1.5 md:py-0">
           <div className="flex min-w-0 items-center gap-0.5">
             <h1 className="truncate font-heading text-[22px] leading-tight font-medium tracking-tight lg:text-2xl">
