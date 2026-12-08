@@ -60,7 +60,6 @@ type VariantStyle = {
   filterBar: string;
   filterRowGap: string;
   searchSize: ThreadsSearchSize;
-  searchPlaceholder: string;
   filterButton: string;
   filterButtonDot: string;
   pillButtonSize: "xs" | "sm";
@@ -95,7 +94,6 @@ const VARIANT_STYLES: Record<CompactThreadListVariant, VariantStyle> = {
     filterBar: "gap-2 px-2.5 pt-2.5 pb-2",
     filterRowGap: "gap-1.5",
     searchSize: "compact",
-    searchPlaceholder: "Buscar...",
     filterButton: "size-8",
     filterButtonDot: "top-1 right-1",
     pillButtonSize: "xs",
@@ -130,7 +128,6 @@ const VARIANT_STYLES: Record<CompactThreadListVariant, VariantStyle> = {
     filterBar: "gap-2.5 px-4 pt-3 pb-2.5",
     filterRowGap: "gap-2",
     searchSize: "mobile",
-    searchPlaceholder: "Buscar por nombre, usuario o teléfono",
     filterButton: "size-9.5",
     filterButtonDot: "top-1.5 right-1.5",
     pillButtonSize: "sm",
@@ -245,7 +242,7 @@ export function CompactThreadFilterBar({
           search={search}
           onSearch={(next) => onChangeFilters({ search: next })}
           size={styles.searchSize}
-          placeholder={styles.searchPlaceholder}
+          placeholder="Buscar..."
           className="min-w-0 flex-1"
         />
 

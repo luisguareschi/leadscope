@@ -220,19 +220,19 @@ function ThreadView() {
         {mobileBack}
         {thread ? (
           <>
-            <LeadAvatar
-              thread={thread}
-              className="size-10 [--avatar-ring:var(--background)] max-sm:hidden"
-            />
-            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <div className="flex min-w-0 flex-1 items-center gap-3">
+              <LeadAvatar
+                thread={thread}
+                className="size-10 [--avatar-ring:var(--background)]"
+              />
+              <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                 <h2 className="truncate font-heading text-lg leading-tight font-semibold tracking-tight">
                   {thread.name ?? formatLeadContact(thread)}
                 </h2>
+                <p className="truncate text-[13px] text-muted-foreground tabular-nums">
+                  {headerSubtitle(thread)}
+                </p>
               </div>
-              <p className="truncate text-[13px] text-muted-foreground tabular-nums">
-                {headerSubtitle(thread)}
-              </p>
             </div>
             <ThreadActions thread={thread} returnHref={backHref} />
             <div className="flex w-full flex-wrap items-center gap-1.5">
