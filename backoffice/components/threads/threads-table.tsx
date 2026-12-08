@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { cn } from "cn";
 import { useRouter } from "next/navigation";
-import { ClockIcon, MessagesSquareIcon, SearchXIcon } from "lucide-react";
+import { MessagesSquareIcon, SearchXIcon } from "lucide-react";
 import {
   Empty,
   EmptyDescription,
@@ -22,8 +22,12 @@ import {
 } from "@/components/ui/table";
 import { formatRelative, formatWaiting } from "@/lib/format";
 import { threadLeadSubtitle, threadLeadTitle } from "@/lib/thread-filters";
-import type { Thread } from "@/lib/types";
+import type { StageConfig, Thread } from "@/lib/types";
 import { AssigneePicker } from "./assignee-picker";
+import {
+  CompactThreadRow,
+  CompactThreadRowSkeleton,
+} from "./compact-thread-list";
 import { LeadAvatar } from "./lead-avatar";
 import { CrmIndicator } from "./crm-indicator";
 import { StagePicker } from "./stage-picker";
@@ -37,6 +41,8 @@ export function ThreadsTable({
   filtered,
   queue,
   filterQuery = "",
+  stages,
+  myEmail,
 }: {
   threads: Thread[];
   loading: boolean;
@@ -44,6 +50,8 @@ export function ThreadsTable({
   /** Por contactar: the last column is how long each lead has waited. */
   queue: boolean;
   filterQuery?: string;
+  stages?: StageConfig[];
+  myEmail?: string | null;
 }) {
   if (!loading && threads.length === 0) {
     return (
@@ -66,7 +74,7 @@ export function ThreadsTable({
   }
 
   return (
-    // One child for the Panel's divide-y: the table from lg up, stacked rows below.
+    // One child for the Panel's divide-y: the table from lg up, compact rows below.
     <div>
       <div className="px-2 pt-1 pb-2 max-lg:hidden">
         <DesktopTable
@@ -76,114 +84,24 @@ export function ThreadsTable({
           filterQuery={filterQuery}
         />
       </div>
-      <ul className="divide-y lg:hidden">
-        {loading
-          ? Array.from({ length: 6 }, (_, index) => (
-              <ThreadRowSkeleton key={index} />
-            ))
-          : threads.map((thread) => (
-              <ThreadRow
-                key={thread.id}
-                thread={thread}
-                queue={queue}
-                filterQuery={filterQuery}
-              />
-            ))}
+      <ul className="divide-y divide-border/60 lg:hidden">
+        {loading ? (
+          <CompactThreadRowSkeleton variant="mobile" count={6} />
+        ) : (
+          threads.map((thread) => (
+            <CompactThreadRow
+              key={thread.id}
+              variant="mobile"
+              thread={thread}
+              href={`/threads/${encodeURIComponent(thread.id)}${filterQuery}`}
+              queue={queue}
+              stages={stages}
+              myEmail={myEmail}
+            />
+          ))
+        )}
       </ul>
     </div>
-  );
-}
-
-function ThreadRowSkeleton() {
-  return (
-    <li className="flex gap-3 px-4 py-3.5">
-      <Skeleton className="size-10 shrink-0 rounded-full" />
-      <div className="flex min-w-0 flex-1 flex-col gap-2">
-        <div className="flex justify-between gap-3">
-          <Skeleton className="h-3.5 w-32" />
-          <Skeleton className="h-3 w-12" />
-        </div>
-        <Skeleton className="h-3 w-24" />
-        <Skeleton className="h-3 w-full" />
-        <div className="flex gap-2">
-          <Skeleton className="h-6 w-24 rounded-full" />
-          <Skeleton className="h-6 w-24 rounded-full" />
-        </div>
-      </div>
-    </li>
-  );
-}
-
-/** Below lg: the same columns as the table, stacked; the whole row opens the thread. */
-function ThreadRow({
-  thread,
-  queue,
-  filterQuery,
-}: {
-  thread: Thread;
-  queue: boolean;
-  filterQuery: string;
-}) {
-  const href = `/threads/${encodeURIComponent(thread.id)}${filterQuery}`;
-  return (
-    <li className="relative flex gap-3 px-4 py-3.5 has-[a[data-row-link]:active]:bg-accent">
-      <LeadAvatar thread={thread} className="size-10" />
-      <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <Link
-            href={href}
-            data-row-link
-            className="truncate text-sm font-medium outline-none after:absolute after:inset-0 focus-visible:underline"
-          >
-            {threadLeadTitle(thread)}
-          </Link>
-          <span
-            className="ml-auto inline-flex shrink-0 items-center gap-1 pl-2 text-xs text-muted-foreground tabular-nums"
-            title={
-              queue ? "Esperando desde que pasó a Por contactar" : undefined
-            }
-          >
-            {queue ? <ClockIcon className="size-3" /> : null}
-            {queue
-              ? formatWaiting(thread.handedOffAt)
-              : formatRelative(thread.lastMessageAt)}
-          </span>
-        </div>
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="truncate text-xs text-muted-foreground tabular-nums">
-            {threadLeadSubtitle(thread)}
-          </span>
-          <WroteAgainBadge thread={thread} />
-        </div>
-        {thread.lastMessagePreview ? (
-          <p className="truncate text-[13px] text-muted-foreground">
-            {thread.lastMessagePreview}
-          </p>
-        ) : null}
-        {/*
-          Two groups: stage and assistant, then assignee and HubSpot. Side by side when they fit;
-          otherwise the second group wraps under the first, flush left. The compact pickers' negative
-          margin lines their text up with the rows above. The pickers sit above the row's link, so
-          their taps do not open the thread.
-        */}
-        <div className="mt-0.5 flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-0.5">
-          <div className="flex max-w-full min-w-0 items-center gap-1.5">
-            <span className="relative z-10 flex min-w-0 [&>button]:max-w-[calc(100%+0.5rem)] max-md:[&>button]:max-w-[calc(100%+0.625rem)]">
-              <StagePicker thread={thread} size="compact" />
-            </span>
-            <BotBadge activity={thread.botActivity} />
-          </div>
-          <div className="flex max-w-full min-w-0 items-center gap-1">
-            <span className="relative z-10 flex min-w-0 [&>button]:max-w-[calc(100%+0.5rem)] max-md:[&>button]:max-w-[calc(100%+0.625rem)]">
-              <AssigneePicker thread={thread} size="compact" />
-            </span>
-            {thread.crm && thread.crm.status !== "none" ? (
-              <CrmIndicator crm={thread.crm} />
-            ) : null}
-          </div>
-        </div>
-      </div>
-    </li>
   );
 }
 
