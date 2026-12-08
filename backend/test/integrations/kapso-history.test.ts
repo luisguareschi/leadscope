@@ -594,6 +594,50 @@ describe("fetchKapsoMessageHistory", () => {
     });
   });
 
+  it("normalizes interactive nfm_reply forms and ad referral", async () => {
+    const kapso = kapsoPages([
+      {
+        data: [
+          item({
+            id: "wamid.flow.hist",
+            type: "interactive",
+            text: undefined,
+            interactive: {
+              type: "nfm_reply",
+              nfm_reply: {
+                name: "flow",
+                body: "Sent",
+                response_json: JSON.stringify({
+                  flow_token: "secret",
+                  screen_0_Nombre_0: "Ana",
+                  screen_0_Presupuesto_total_USD_1: "180.000",
+                }),
+              },
+            },
+            referral: {
+              source_type: "ad",
+              headline: "Altamira Libertad",
+            },
+          }),
+        ],
+      },
+    ]);
+    const result = await fetchHistory(kapso.fetchImpl);
+    expect(result.messages).toMatchObject([
+      {
+        waMessageId: "wamid.flow.hist",
+        type: "text",
+        body: [
+          "Formulario de WhatsApp:",
+          "- Nombre: Ana",
+          "- Presupuesto total USD: 180.000",
+          "",
+          "[Anuncio: Altamira Libertad]",
+        ].join("\n"),
+      },
+    ]);
+  });
+
   it("rejects a page that is not Kapso's list shape", async () => {
     const fetchImpl = vi.fn(async () =>
       Response.json({ messages: [] }),

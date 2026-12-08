@@ -340,6 +340,329 @@ describe("parseKapsoWebhook", () => {
     });
   });
 
+  it("formats interactive nfm_reply submissions with readable fields and omits internal/empty keys", () => {
+    const flowPayload = receivedEvent({
+      id: "wamid.flow.1",
+      type: "interactive",
+      text: undefined,
+      interactive: {
+        type: "nfm_reply",
+        extra_interactive_field: "ignored",
+        nfm_reply: {
+          name: "flow",
+          body: "Sent",
+          extra_nfm_field: 42,
+          response_json: JSON.stringify({
+            flow_token: "unused-token-123",
+            screen_0_Nombre_0: "  Sofía Pérez ",
+            screen_0_Correo_electrónico_1: "sofia@example.com",
+            screen_0_Presupuesto_total_USD_2: 150000,
+            screen_0_época_de_compra_3: "2027",
+            opcion_1: "screen_0_valor_crudo_0",
+            tipologias: ["1 dormitorio", "2 dormitorios", ""],
+            financiacion: true,
+            acepta_visita: false,
+            cocheras: 0,
+            detalles: {
+              FLOW_TOKEN: "nested-secret",
+              moneda: "USD",
+              terraza: true,
+            },
+            vacio: "   ",
+            nulo: null,
+            lista_vacia: ["", null],
+          }),
+        },
+      },
+    });
+
+    expect(parseKapsoWebhook(RECEIVED, flowPayload).messages[0]).toMatchObject({
+      type: "text",
+      body: [
+        "Formulario de WhatsApp:",
+        "- Nombre: Sofía Pérez",
+        "- Correo electrónico: sofia@example.com",
+        "- Presupuesto total USD: 150000",
+        "- Época de compra: 2027",
+        "- Opcion 1: screen_0_valor_crudo_0",
+        "- Tipologias: 1 dormitorio, 2 dormitorios",
+        "- Financiacion: Sí",
+        "- Acepta visita: No",
+        "- Cocheras: 0",
+        "- Detalles: Moneda: USD, Terraza: Sí",
+      ].join("\n"),
+    });
+
+    const objectJsonPayload = receivedEvent({
+      id: "wamid.flow.obj",
+      type: "interactive",
+      text: undefined,
+      interactive: {
+        type: "nfm_reply",
+        nfm_reply: {
+          body: "Sent",
+          response_json: {
+            flow_token: "tok",
+            proyecto: "Altamira Libertad",
+          },
+        },
+      },
+    });
+    expect(
+      parseKapsoWebhook(RECEIVED, objectJsonPayload).messages[0],
+    ).toMatchObject({
+      type: "text",
+      body: "Formulario de WhatsApp:\n- Proyecto: Altamira Libertad",
+    });
+  });
+
+  it("handles malformed, token-only, missing response_json, and kapso.flow_response fallbacks", () => {
+    const malformed = receivedEvent({
+      id: "wamid.flow.bad",
+      type: "interactive",
+      text: undefined,
+      interactive: {
+        type: "nfm_reply",
+        nfm_reply: {
+          name: "flow",
+          body: "Sent",
+          response_json: "{not valid json",
+        },
+      },
+      kapso: {
+        direction: "inbound",
+        origin: "cloud_api",
+        flow_response: { ignored_when_malformed: "yes" },
+      },
+    });
+    expect(parseKapsoWebhook(RECEIVED, malformed).messages[0]).toMatchObject({
+      type: "text",
+      body: "Sent",
+    });
+
+    const nonObjectJson = receivedEvent({
+      id: "wamid.flow.array",
+      type: "interactive",
+      text: undefined,
+      interactive: {
+        type: "nfm_reply",
+        nfm_reply: {
+          body: "Enviado",
+          response_json: "[1, 2, 3]",
+        },
+      },
+    });
+    expect(
+      parseKapsoWebhook(RECEIVED, nonObjectJson).messages[0],
+    ).toMatchObject({
+      type: "text",
+      body: "Enviado",
+    });
+
+    const tokenOnly = receivedEvent({
+      id: "wamid.flow.tokenonly",
+      type: "interactive",
+      text: undefined,
+      interactive: {
+        type: "nfm_reply",
+        nfm_reply: {
+          body: "Sent",
+          response_json: JSON.stringify({ flow_token: "only-token" }),
+        },
+      },
+    });
+    expect(parseKapsoWebhook(RECEIVED, tokenOnly).messages[0]).toMatchObject({
+      type: "text",
+      body: "Sent",
+    });
+
+    const withoutJson = receivedEvent({
+      id: "wamid.flow.nojson",
+      type: "interactive",
+      text: undefined,
+      interactive: {
+        type: "nfm_reply",
+        nfm_reply: {
+          body: "Formulario enviado",
+        },
+      },
+      kapso: {
+        direction: "inbound",
+        origin: "cloud_api",
+        flow_response: ["unexpected-shape"],
+      },
+    });
+    expect(parseKapsoWebhook(RECEIVED, withoutJson).messages[0]).toMatchObject({
+      type: "text",
+      body: "Formulario enviado",
+    });
+
+    const fromKapsoFlowResponse = receivedEvent({
+      id: "wamid.flow.kapso",
+      type: "interactive",
+      text: undefined,
+      interactive: {
+        type: "nfm_reply",
+        nfm_reply: {
+          body: "Sent",
+        },
+      },
+      kapso: {
+        direction: "inbound",
+        origin: "cloud_api",
+        flow_response: {
+          flow_token: "secret",
+          screen_0_Nombre_0: "Lucas",
+          presupuesto_USD: "120000",
+        },
+      },
+    });
+    expect(
+      parseKapsoWebhook(RECEIVED, fromKapsoFlowResponse).messages[0],
+    ).toMatchObject({
+      type: "text",
+      body: [
+        "Formulario de WhatsApp:",
+        "- Nombre: Lucas",
+        "- Presupuesto USD: 120000",
+      ].join("\n"),
+    });
+  });
+
+  it("appends Click-to-WhatsApp referral context to text and nfm_reply messages, but never to audio or image", () => {
+    const headlineOnly = receivedEvent({
+      id: "wamid.ref.1",
+      text: { body: "Hola, quiero info" },
+      referral: {
+        source_type: "ad",
+        source_id: "123456",
+        source_url: "https://fb.me/ad",
+        headline: "Altamira Libertad",
+        ctwa_clid: "abc",
+      },
+    });
+    expect(parseKapsoWebhook(RECEIVED, headlineOnly).messages[0]).toMatchObject(
+      {
+        type: "text",
+        body: "Hola, quiero info\n\n[Anuncio: Altamira Libertad]",
+      },
+    );
+
+    const longBody = "A".repeat(250);
+    const headlineAndBody = receivedEvent({
+      id: "wamid.ref.2",
+      text: { body: "Buenos días" },
+      referral: {
+        source_type: "ad",
+        headline: "  Altamira\n  Libertad  ",
+        body: `  ${longBody}  `,
+      },
+    });
+    const parsedHeadlineAndBody = parseKapsoWebhook(RECEIVED, headlineAndBody)
+      .messages[0]!;
+    expect(parsedHeadlineAndBody.body).toBe(
+      `Buenos días\n\n[Anuncio: Altamira Libertad - ${"A".repeat(239)}…]`,
+    );
+
+    const duplicateHeadlineBody = receivedEvent({
+      id: "wamid.ref.3",
+      text: { body: "Info" },
+      referral: {
+        source_type: "ad",
+        headline: "Altamira Libertad",
+        body: "altamira   libertad",
+      },
+    });
+    expect(
+      parseKapsoWebhook(RECEIVED, duplicateHeadlineBody).messages[0]?.body,
+    ).toBe("Info\n\n[Anuncio: Altamira Libertad]");
+
+    const postReferral = receivedEvent({
+      id: "wamid.ref.4",
+      text: { body: "Hola" },
+      referral: {
+        source_type: "post",
+        headline: "Avance de obra",
+        body: "Torre Pocitos",
+      },
+    });
+    expect(parseKapsoWebhook(RECEIVED, postReferral).messages[0]?.body).toBe(
+      "Hola\n\n[Publicación: Avance de obra - Torre Pocitos]",
+    );
+
+    const nfmWithReferral = receivedEvent({
+      id: "wamid.ref.5",
+      type: "interactive",
+      text: undefined,
+      interactive: {
+        type: "nfm_reply",
+        nfm_reply: {
+          body: "Sent",
+          response_json: JSON.stringify({
+            flow_token: "unused",
+            screen_0_Nombre_0: "Ana",
+          }),
+        },
+      },
+      referral: {
+        source_type: "ad",
+        headline: "Altamira Libertad",
+      },
+    });
+    expect(parseKapsoWebhook(RECEIVED, nfmWithReferral).messages[0]).toEqual(
+      expect.objectContaining({
+        type: "text",
+        body: "Formulario de WhatsApp:\n- Nombre: Ana\n\n[Anuncio: Altamira Libertad]",
+      }),
+    );
+
+    const audioWithReferral = receivedEvent({
+      id: "wamid.ref.audio",
+      type: "audio",
+      text: undefined,
+      audio: { id: "aud-ref" },
+      referral: {
+        source_type: "ad",
+        headline: "Altamira Libertad",
+      },
+    });
+    expect(
+      parseKapsoWebhook(RECEIVED, audioWithReferral).messages[0],
+    ).toMatchObject({
+      type: "audio",
+      body: "",
+    });
+
+    const imageWithReferral = receivedEvent({
+      id: "wamid.ref.image",
+      type: "image",
+      text: undefined,
+      image: { id: "img-ref", caption: "Consulta" },
+      referral: {
+        source_type: "ad",
+        headline: "Altamira Libertad",
+      },
+    });
+    expect(
+      parseKapsoWebhook(RECEIVED, imageWithReferral).messages[0],
+    ).toMatchObject({
+      type: "image",
+      body: "Consulta",
+    });
+
+    const malformedReferral = receivedEvent({
+      id: "wamid.ref.bad",
+      text: { body: "Hola igual" },
+      referral: "unexpected-shape",
+    });
+    expect(
+      parseKapsoWebhook(RECEIVED, malformedReferral).messages[0],
+    ).toMatchObject({
+      type: "text",
+      body: "Hola igual",
+    });
+  });
+
   it("classifies Meta error 131060 unsupported messages as unavailable and keeps other unsupported errors as unsupported", () => {
     const unavailable = receivedEvent({
       id: "wamid.unavail",

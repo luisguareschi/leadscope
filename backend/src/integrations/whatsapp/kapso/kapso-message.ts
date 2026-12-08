@@ -28,6 +28,7 @@ export const kapsoExtensionSchema = z
     parent_business_scoped_user_id: z.string().nullish(),
     username: z.string().nullish(),
     transcript: transcriptSchema,
+    flow_response: z.unknown().optional(),
     /** Plain text Kapso adds to some messages, such as Business App echoes. */
     // Optional extras: an unexpected shape here must never make Kapso's message unreadable.
     content: z.string().nullish().catch(undefined),
@@ -80,10 +81,42 @@ export const kapsoMessageSchema = z
     button: z.object({ text: z.string() }).optional(),
     interactive: z
       .object({
-        button_reply: z.object({ title: z.string() }).optional(),
-        list_reply: z.object({ title: z.string() }).optional(),
+        type: z.string().nullish().catch(undefined),
+        button_reply: z
+          .object({ title: z.string().nullish().catch(undefined) })
+          .loose()
+          .nullish()
+          .catch(undefined),
+        list_reply: z
+          .object({ title: z.string().nullish().catch(undefined) })
+          .loose()
+          .nullish()
+          .catch(undefined),
+        nfm_reply: z
+          .object({
+            response_json: z
+              .union([z.string(), z.record(z.string(), z.unknown())])
+              .nullish()
+              .catch(undefined),
+            body: z.string().nullish().catch(undefined),
+            name: z.string().nullish().catch(undefined),
+          })
+          .loose()
+          .nullish()
+          .catch(undefined),
       })
-      .optional(),
+      .loose()
+      .nullish()
+      .catch(undefined),
+    referral: z
+      .object({
+        source_type: z.string().nullish().catch(undefined),
+        headline: z.string().nullish().catch(undefined),
+        body: z.string().nullish().catch(undefined),
+      })
+      .loose()
+      .nullish()
+      .catch(undefined),
     audio: z
       .object({
         id: z.string().optional(),
@@ -122,6 +155,9 @@ export const kapsoMessageSchema = z
   .loose();
 
 type KapsoMessage = z.infer<typeof kapsoMessageSchema>;
+type KapsoInteractive = KapsoMessage["interactive"];
+type KapsoNfmReply = NonNullable<NonNullable<KapsoInteractive>["nfm_reply"]>;
+type KapsoReferral = KapsoMessage["referral"];
 
 /** The fields `kapsoMessageContent` reads, so a schema that extends `kapsoMessageSchema` fits. */
 export type KapsoMessageContentInput = Pick<
@@ -130,11 +166,172 @@ export type KapsoMessageContentInput = Pick<
 > & {
   errors?: KapsoMessage["errors"];
   document?: KapsoMessage["document"];
+  referral?: KapsoMessage["referral"];
   kapso?: Pick<
     NonNullable<KapsoMessage["kapso"]>,
-    "transcript" | "content" | "media_url" | "media_data"
+    | "direction"
+    | "transcript"
+    | "content"
+    | "flow_response"
+    | "media_url"
+    | "media_data"
   >;
 };
+
+const INTERNAL_FLOW_KEYS = new Set(["flow_token"]);
+const MAX_REFERRAL_BODY_CHARS = 240;
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isInternalFlowKey(key: string): boolean {
+  return INTERNAL_FLOW_KEYS.has(key.trim().toLowerCase());
+}
+
+function collapseWhitespace(value: string | null | undefined): string | null {
+  const cleaned = cleanText(value);
+  return cleaned ? cleaned.replace(/\s+/g, " ") : null;
+}
+
+function formatFlowFieldLabel(key: string): string {
+  const raw = key.trim();
+  if (!raw) return "";
+  let label = raw;
+  const flowBuilderMatch = /^screen_\d+_(.+)$/i.exec(raw);
+  if (flowBuilderMatch) {
+    const afterScreen = flowBuilderMatch[1]!;
+    const withoutIndex = afterScreen.replace(/_\d+$/, "");
+    label = withoutIndex.replace(/_+/g, " ").trim()
+      ? withoutIndex
+      : afterScreen;
+  }
+  const normalized = label.replace(/_+/g, " ").replace(/\s+/g, " ").trim();
+  if (!normalized) return raw;
+  return normalized.replace(/^\p{Ll}/u, (char) => char.toUpperCase());
+}
+
+function formatFlowFieldValue(value: unknown, depth = 0): string | null {
+  if (typeof value === "string") return value.trim() || null;
+  if (typeof value === "number") {
+    return Number.isFinite(value) ? String(value) : null;
+  }
+  if (typeof value === "boolean") return value ? "Sí" : "No";
+  if (Array.isArray(value) && depth < 3) {
+    const items = value
+      .map((item) => formatFlowFieldValue(item, depth + 1))
+      .filter((item): item is string => item !== null);
+    return items.length > 0 ? items.join(", ") : null;
+  }
+  if (isPlainObject(value) && depth < 3) {
+    const entries: string[] = [];
+    for (const [entryKey, entryValue] of Object.entries(value)) {
+      if (isInternalFlowKey(entryKey)) continue;
+      const formatted = formatFlowFieldValue(entryValue, depth + 1);
+      if (formatted === null) continue;
+      const label = formatFlowFieldLabel(entryKey);
+      if (!label) continue;
+      entries.push(`${label}: ${formatted}`);
+    }
+    return entries.length > 0 ? entries.join(", ") : null;
+  }
+  return null;
+}
+
+function parseNfmFields(
+  nfmReply: KapsoNfmReply | null | undefined,
+  kapsoFlowResponse: unknown,
+): Record<string, unknown> | null {
+  const raw = nfmReply?.response_json;
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (trimmed) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed);
+        return isPlainObject(parsed) ? parsed : null;
+      } catch {
+        return null;
+      }
+    }
+  } else if (isPlainObject(raw)) {
+    return raw;
+  }
+  return isPlainObject(kapsoFlowResponse) ? kapsoFlowResponse : null;
+}
+
+function formatNfmReply(
+  nfmReply: KapsoNfmReply | null | undefined,
+  kapsoFlowResponse: unknown,
+): string {
+  const fields = parseNfmFields(nfmReply, kapsoFlowResponse);
+  if (fields) {
+    const lines: string[] = [];
+    for (const [key, value] of Object.entries(fields)) {
+      if (isInternalFlowKey(key)) continue;
+      const formatted = formatFlowFieldValue(value);
+      if (formatted === null) continue;
+      const label = formatFlowFieldLabel(key);
+      if (!label) continue;
+      lines.push(`- ${label}: ${formatted}`);
+    }
+    if (lines.length > 0) {
+      return `Formulario de WhatsApp:\n${lines.join("\n")}`;
+    }
+  }
+  return nfmReply?.body?.trim() ?? "";
+}
+
+function formatInteractiveBody(
+  interactive: KapsoInteractive,
+  kapsoFlowResponse: unknown,
+): string {
+  const buttonTitle = cleanText(interactive?.button_reply?.title);
+  if (buttonTitle) return buttonTitle;
+  const listTitle = cleanText(interactive?.list_reply?.title);
+  if (listTitle) return listTitle;
+  if (
+    interactive?.nfm_reply ||
+    interactive?.type === "nfm_reply" ||
+    isPlainObject(kapsoFlowResponse)
+  ) {
+    return formatNfmReply(interactive?.nfm_reply, kapsoFlowResponse);
+  }
+  return "";
+}
+
+function formatReferralContext(referral: KapsoReferral): string | null {
+  const headline = collapseWhitespace(referral?.headline);
+  const rawBody = collapseWhitespace(referral?.body);
+  const bodyChars = rawBody ? Array.from(rawBody) : null;
+  const body =
+    bodyChars && bodyChars.length > MAX_REFERRAL_BODY_CHARS
+      ? `${bodyChars
+          .slice(0, MAX_REFERRAL_BODY_CHARS - 1)
+          .join("")
+          .trimEnd()}…`
+      : rawBody;
+  const parts: string[] = [];
+  if (headline) parts.push(headline);
+  if (
+    body &&
+    (!headline || rawBody!.toLowerCase() !== headline.toLowerCase())
+  ) {
+    parts.push(body);
+  }
+  if (parts.length === 0) return null;
+  const label =
+    referral?.source_type?.trim().toLowerCase() === "post"
+      ? "Publicación"
+      : "Anuncio";
+  return `[${label}: ${parts.join(" - ")}]`;
+}
+
+function appendReferralContext(body: string, referral: KapsoReferral): string {
+  const referralLine = formatReferralContext(referral);
+  if (!referralLine) return body;
+  const trimmed = body.trim();
+  return trimmed ? `${trimmed}\n\n${referralLine}` : referralLine;
+}
 
 /** Message types that never trigger a reply, and that history sync does not import. */
 export const IGNORED_TYPES = new Set([
@@ -156,6 +353,8 @@ export type KapsoMessageContent = {
 export function kapsoMessageContent(
   message: KapsoMessageContentInput,
 ): KapsoMessageContent {
+  const referral =
+    message.kapso?.direction === "outbound" ? undefined : message.referral;
   const mediaUrl =
     message.kapso?.media_url ?? message.kapso?.media_data?.url ?? null;
   const mediaFileName =
@@ -164,7 +363,10 @@ export function kapsoMessageContent(
     case "text":
       return {
         type: "text",
-        body: message.text?.body ?? message.kapso?.content ?? "",
+        body: appendReferralContext(
+          message.text?.body ?? message.kapso?.content ?? "",
+          referral,
+        ),
         mediaUrl: null,
         mediaId: null,
         mediaMimeType: null,
@@ -173,7 +375,7 @@ export function kapsoMessageContent(
     case "button":
       return {
         type: "text",
-        body: message.button?.text ?? "",
+        body: appendReferralContext(message.button?.text ?? "", referral),
         mediaUrl: null,
         mediaId: null,
         mediaMimeType: null,
@@ -182,10 +384,13 @@ export function kapsoMessageContent(
     case "interactive":
       return {
         type: "text",
-        body:
-          message.interactive?.button_reply?.title ??
-          message.interactive?.list_reply?.title ??
-          "",
+        body: appendReferralContext(
+          formatInteractiveBody(
+            message.interactive,
+            message.kapso?.flow_response,
+          ),
+          referral,
+        ),
         mediaUrl: null,
         mediaId: null,
         mediaMimeType: null,
