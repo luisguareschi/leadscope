@@ -29,13 +29,15 @@ import {
   useThreads,
   useThreadsSummary,
 } from "@/lib/queries";
+import { BOT_FILTERS, isBotFilter, stageFiltersFor } from "@/lib/thread-status";
 import {
-  BOT_FILTERS,
-  isBotFilter,
-  isStageFilter,
-  stageFiltersFor,
-} from "@/lib/thread-status";
-import type { BotFilter, StageFilter, ThreadsSummary } from "@/lib/types";
+  buildThreadFilterQuery,
+  hasActiveThreadFilters,
+  parseThreadUrlFilters,
+  updateThreadFilterParams,
+  type ThreadUrlFilters,
+} from "@/lib/thread-filters";
+import type { StageFilter, ThreadsSummary } from "@/lib/types";
 
 function countFor(
   counts: ThreadsSummary | undefined,
@@ -53,21 +55,13 @@ function ThreadsView() {
   const settings = useSettings();
   const companyStages = settings.data?.config.stages;
   const stageFilters = stageFiltersFor(companyStages);
-  const rawStage = params.get("stage");
-  const rawBot = params.get("bot");
-  const stage: StageFilter =
-    companyStages === undefined &&
-    rawStage &&
-    /^[a-zA-Z][a-zA-Z0-9_]{0,39}$/.test(rawStage)
-      ? rawStage
-      : isStageFilter(rawStage, companyStages)
-        ? rawStage
-        : "all";
-  const bot: BotFilter = isBotFilter(rawBot) ? rawBot : "all";
   // A platform admin in support access has no operator row here, so nothing is "theirs".
   const canBeAssigned = me.data ? !me.data.supportAccess : false;
-  const mine = canBeAssigned && params.get("mine") === "1";
-  const search = params.get("q") ?? "";
+  const filters = parseThreadUrlFilters(params, {
+    companyStages,
+    canBeAssigned,
+  });
+  const { stage, bot, mine, search } = filters;
 
   const summary = useThreadsSummary();
   const threads = useThreads({
@@ -77,32 +71,13 @@ function ThreadsView() {
     search,
   });
 
-  const setParams = (next: {
-    stage?: StageFilter;
-    bot?: BotFilter;
-    mine?: boolean;
-    q?: string;
-  }) => {
-    const updated = new URLSearchParams(params);
-    const values = {
-      stage: next.stage ?? stage,
-      bot: next.bot ?? bot,
-      mine: next.mine ?? mine,
-      q: next.q ?? search,
-    };
-    for (const key of ["stage", "bot"] as const) {
-      if (values[key] === "all") updated.delete(key);
-      else updated.set(key, values[key]);
-    }
-    if (values.mine) updated.set("mine", "1");
-    else updated.delete("mine");
-    if (values.q) updated.set("q", values.q);
-    else updated.delete("q");
-    const query = updated.toString();
+  const setParams = (next: Partial<ThreadUrlFilters>) => {
+    const query = updateThreadFilterParams(params, next, filters);
     router.replace(query ? `${pathname}?${query}` : pathname, {
       scroll: false,
     });
   };
+  const filterQuery = buildThreadFilterQuery(filters);
 
   // The strip scrolls sideways once it overflows: keep the chosen stage in view, even from a link.
   const stageStrip = useRef<HTMLDivElement>(null);
@@ -128,7 +103,10 @@ function ThreadsView() {
 
   return (
     <div className="@container/content flex flex-col gap-4 px-4 lg:px-6">
-      <ThreadsSearch search={search} onSearch={(q) => setParams({ q })} />
+      <ThreadsSearch
+        search={search}
+        onSearch={(q) => setParams({ search: q })}
+      />
 
       <PushOptInBanner />
 
@@ -281,10 +259,9 @@ function ThreadsView() {
             <ThreadsTable
               threads={rows}
               loading={threads.isPending}
-              filtered={
-                stage !== "all" || bot !== "all" || mine || Boolean(search)
-              }
+              filtered={hasActiveThreadFilters(filters)}
               queue={stage === "to_contact"}
+              filterQuery={filterQuery}
             />
             {threads.hasNextPage ? (
               <div className="flex justify-center pt-1 pb-4">
