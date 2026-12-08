@@ -277,7 +277,26 @@ export function createKapsoChannel(options: KapsoChannelOptions): Channel {
         recipient_type: "individual",
         ...targetFields(input),
         type: "template",
-        template: { name: input.name, language: { code: input.language } },
+        template: {
+          name: input.name,
+          language: { code: input.language },
+          ...(input.bodyParameters?.length
+            ? {
+                components: [
+                  {
+                    type: "body",
+                    parameters: input.bodyParameters.map((parameter) => ({
+                      type: "text",
+                      ...(parameter.parameterName
+                        ? { parameter_name: parameter.parameterName }
+                        : {}),
+                      text: parameter.text,
+                    })),
+                  },
+                ],
+              }
+            : {}),
+        },
       });
       return { waMessageId: messageIdOf(json) };
     },

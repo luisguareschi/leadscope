@@ -230,7 +230,10 @@ function Bubble({
       ? null
       : message.type === "audio" && message.body
         ? { label: "Nota de voz (transcripción)", icon: <MicIcon /> }
-        : TYPE_META[message.type];
+        : // Only the automatic form welcome is sent by nobody; a person sent the rest.
+          message.type === "template" && (message.sentBy || message.imported)
+          ? { label: "Plantilla", icon: <LayoutTemplateIcon /> }
+          : TYPE_META[message.type];
   const placeholder = emptyPlaceholder(message, Boolean(meta));
   return (
     <div

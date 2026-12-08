@@ -37,7 +37,7 @@ export function toMessageDto(message: MessageRow) {
           fileName: mediaFileName ?? null,
         }
       : null,
-    /** Which person wrote it, and where. Null for the assistant, templates, and the lead. */
+    /** Which person wrote it, and where. Null for the assistant, automatic templates, and the lead. */
     sentBy: sentByEmail
       ? { kind: "panel" as const, email: sentByEmail, support: sentBySupport }
       : sentFromWhatsappApp

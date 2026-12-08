@@ -142,7 +142,7 @@ export type ChatMessage = {
   /** Why WhatsApp refused it when it was sent. */
   error: string | null;
   sentAt: string;
-  /** Which person wrote it, and where; null for the assistant, templates, and the lead. */
+  /** Which person wrote it, and where; null for the assistant, automatic templates, and the lead. */
   sentBy:
     | { kind: "panel"; email: string; support: boolean }
     | { kind: "whatsapp_app" }
@@ -476,6 +476,30 @@ export type IntegrationCheckResult = {
 
 export type WhatsappConnectionCheck = IntegrationCheckResult & {
   webhookPath: string;
+};
+
+/** One body variable of a WhatsApp template: `{{1}}` or `{{first_name}}`. */
+export type TemplateVariable = {
+  key: string;
+  named: boolean;
+  /** Meta's sample value from the template submission. */
+  example: string | null;
+};
+
+/** A WhatsApp template of the company's number. */
+export type WhatsAppTemplate = {
+  name: string;
+  language: string;
+  /** Meta's approval status: APPROVED, PENDING, PAUSED, REJECTED, or DISABLED. */
+  status: string;
+  /** Meta's category: MARKETING, UTILITY, or AUTHENTICATION. */
+  category: string;
+  headerText: string | null;
+  bodyText: string;
+  footerText: string | null;
+  variables: TemplateVariable[];
+  /** Why the panel cannot send it; null when it can. */
+  unsupportedReason: string | null;
 };
 
 /** What Sincronizar historial brought in from Kapso. */

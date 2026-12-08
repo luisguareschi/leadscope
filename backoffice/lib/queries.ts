@@ -56,6 +56,7 @@ import type {
   IntegrationCheckTarget,
   WhatsappConnectionCheck,
   WhatsappHistorySyncResult,
+  WhatsAppTemplate,
   CompaniesMetrics,
   CompanyMetrics,
   PushPreferences,
@@ -280,6 +281,62 @@ export function useSendMessage(id: string) {
       );
     },
     onSuccess: () => client.invalidateQueries({ queryKey: ["threads"] }),
+  });
+}
+
+/**
+ * Templates of the company's WhatsApp number, read from Kapso when asked for. Defaults to
+ * approved templates; pass `includeAll: true` in Configuración to see pending or rejected ones.
+ */
+export function useWhatsappTemplates(
+  enabled: boolean,
+  options?: { includeAll?: boolean },
+) {
+  const api = useApi();
+  const includeAll = Boolean(options?.includeAll);
+  return useQuery({
+    queryKey: ["whatsapp", "templates", includeAll ? "all" : "approved"],
+    queryFn: () =>
+      api<{ templates: WhatsAppTemplate[] }>(
+        includeAll
+          ? "/internal/whatsapp/templates?includeAll=true"
+          : "/internal/whatsapp/templates",
+      ),
+    enabled,
+    staleTime: 60_000,
+    retry: false,
+  });
+}
+
+export type SendTemplateInput = {
+  name: string;
+  language: string;
+  parameters: string[];
+};
+
+/** Sends an approved template to the lead, even after the 24-hour window. Pauses the assistant. */
+export function useSendTemplate(id: string) {
+  const api = useApi();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: SendTemplateInput) =>
+      api<{ thread: Thread; message: ChatMessage }>(
+        `/internal/threads/${id}/templates`,
+        { method: "POST", body: JSON.stringify(input) },
+      ),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ["metrics"] });
+      return client.invalidateQueries({ queryKey: ["threads"] });
+    },
+    onError: (error) => {
+      if (
+        error instanceof ApiError &&
+        (error.code === "template_not_found" ||
+          error.code === "template_unsupported")
+      ) {
+        void client.invalidateQueries({ queryKey: ["whatsapp", "templates"] });
+      }
+    },
   });
 }
 
@@ -604,6 +661,9 @@ function refreshSecrets(
     void client.invalidateQueries({ queryKey: ["settings"] });
     void client.invalidateQueries({ queryKey: ["threads"] });
   }
+  if (name === "kapsoApiKey") {
+    void client.invalidateQueries({ queryKey: ["whatsapp", "templates"] });
+  }
   return client.invalidateQueries({ queryKey: ["secrets"] });
 }
 
@@ -810,6 +870,7 @@ function useSettingsMutation<T>(
       // The company's name also shows in the sidebar, the support bar, and Empresas.
       void client.invalidateQueries({ queryKey: ["me"] });
       void client.invalidateQueries({ queryKey: ["companies"] });
+      void client.invalidateQueries({ queryKey: ["whatsapp", "templates"] });
       return client.invalidateQueries({ queryKey: ["settings"] });
     },
   });

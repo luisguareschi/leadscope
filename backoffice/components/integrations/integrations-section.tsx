@@ -5,6 +5,7 @@ import { AnthropicSection } from "@/components/integrations/anthropic-section";
 import { FormsSection } from "@/components/integrations/forms-section";
 import { HubspotSection } from "@/components/integrations/hubspot-section";
 import { WhatsappSetupCard } from "@/components/integrations/whatsapp-setup-card";
+import { WhatsappTemplatesPanel } from "@/components/integrations/whatsapp-templates-panel";
 import { Section } from "@/components/panel";
 import type { IntegrationSectionId } from "@/components/settings/sections";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -18,6 +19,7 @@ function WhatsappSection({ companyName }: { companyName?: string }) {
       description={`Número de WhatsApp de ${companyName ?? "la empresa"} conectado al asistente.`}
     >
       <WhatsappSetupCard secrets={query.data?.secrets} />
+      <WhatsappTemplatesPanel />
     </Section>
   );
 }

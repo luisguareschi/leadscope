@@ -10,10 +10,22 @@ import {
 } from "../../src/integrations/whatsapp/kapso/kapso-channel.js";
 import { checkKapsoConnection } from "../../src/integrations/whatsapp/kapso/kapso-connection.js";
 import {
+  findApprovedKapsoTemplate,
+  KapsoTemplatesError,
+  listApprovedKapsoTemplates,
+} from "../../src/integrations/whatsapp/kapso/kapso-templates.js";
+import {
   isValidKapsoSignature,
   signKapsoWebhook,
 } from "../../src/integrations/whatsapp/kapso/kapso-signature.js";
 import { parseKapsoWebhook } from "../../src/integrations/whatsapp/kapso/kapso-webhook.js";
+import {
+  buildTemplateBodyParameters,
+  parseMetaTemplate,
+  renderTemplateText,
+  sanitizeTemplateParameter,
+  TemplateParameterError,
+} from "../../src/integrations/whatsapp/templates.js";
 
 const RECEIVED = "whatsapp.message.received";
 
@@ -1057,6 +1069,74 @@ describe("Kapso channel", () => {
     });
   });
 
+  it("sends positional body parameters as Meta's body component", async () => {
+    const fetchImpl = mockFetch();
+    await channelWith(fetchImpl).sendTemplate({
+      to: "59899111222",
+      name: "recordatorio_cita",
+      language: "es",
+      bodyParameters: [{ text: "Ana" }, { text: "martes a las 10:00" }],
+    });
+    expect(callOf(fetchImpl).body).toEqual({
+      messaging_product: "whatsapp",
+      recipient_type: "individual",
+      to: "59899111222",
+      type: "template",
+      template: {
+        name: "recordatorio_cita",
+        language: { code: "es" },
+        components: [
+          {
+            type: "body",
+            parameters: [
+              { type: "text", text: "Ana" },
+              { type: "text", text: "martes a las 10:00" },
+            ],
+          },
+        ],
+      },
+    });
+  });
+
+  it("names each parameter for templates with named variables", async () => {
+    const fetchImpl = mockFetch();
+    await channelWith(fetchImpl).sendTemplate({
+      recipient: "CO.1602439504987482",
+      name: "saludo",
+      language: "es_AR",
+      bodyParameters: [{ text: "Ana", parameterName: "first_name" }],
+    });
+    expect(callOf(fetchImpl).body).toMatchObject({
+      recipient: "CO.1602439504987482",
+      template: {
+        name: "saludo",
+        language: { code: "es_AR" },
+        components: [
+          {
+            type: "body",
+            parameters: [
+              { type: "text", parameter_name: "first_name", text: "Ana" },
+            ],
+          },
+        ],
+      },
+    });
+  });
+
+  it("leaves components out when the parameter list is empty", async () => {
+    const fetchImpl = mockFetch();
+    await channelWith(fetchImpl).sendTemplate({
+      to: "59899111222",
+      name: "retomar_conversacion",
+      language: "es",
+      bodyParameters: [],
+    });
+    expect(callOf(fetchImpl).body.template).toEqual({
+      name: "retomar_conversacion",
+      language: { code: "es" },
+    });
+  });
+
   it("marks as read with the typing indicator and never fails a turn for it", async () => {
     const fetchImpl = mockFetch(() => Response.json({}, { status: 500 }));
     await expect(
@@ -1477,5 +1557,410 @@ describe("Kapso connection check", () => {
     expect(checks.map((check) => check.status)).toEqual(["warning", "warning"]);
     expect(checks[0]!.detail).toContain("verificación de Meta");
     expect(checks[1]!.detail).toContain("whatsapp.message.delivered");
+  });
+});
+
+describe("WhatsApp templates", () => {
+  const body = (text: string, example?: Record<string, unknown>) => ({
+    type: "BODY",
+    text,
+    ...(example ? { example } : {}),
+  });
+
+  it("reads a positional template with a static header and footer", () => {
+    expect(
+      parseMetaTemplate({
+        name: "seguimiento",
+        language: "es",
+        status: "APPROVED",
+        category: "MARKETING",
+        parameter_format: "POSITIONAL",
+        components: [
+          { type: "HEADER", format: "TEXT", text: "Novedades" },
+          body("Hola {{1}}, te escribe {{2}}. {{1}}, ¿seguimos?", {
+            body_text: [["Ana", "Altamira"]],
+          }),
+          { type: "FOOTER", text: "Responde para continuar." },
+          {
+            type: "BUTTONS",
+            buttons: [
+              { type: "QUICK_REPLY", text: "Sí" },
+              { type: "URL", text: "Ver", url: "https://altamira.uy/" },
+              { type: "PHONE_NUMBER", text: "Llamar", phone_number: "+598" },
+            ],
+          },
+        ],
+      }),
+    ).toEqual({
+      name: "seguimiento",
+      language: "es",
+      status: "APPROVED",
+      category: "MARKETING",
+      headerText: "Novedades",
+      bodyText: "Hola {{1}}, te escribe {{2}}. {{1}}, ¿seguimos?",
+      footerText: "Responde para continuar.",
+      variables: [
+        { key: "1", named: false, example: "Ana" },
+        { key: "2", named: false, example: "Altamira" },
+      ],
+      unsupportedReason: null,
+    });
+  });
+
+  it("orders positional variables by number, as Meta reads them", () => {
+    const template = parseMetaTemplate({
+      name: "orden",
+      language: "es",
+      components: [body("El {{2}} te llama {{1}}.")],
+    });
+    expect(template?.variables.map((variable) => variable.key)).toEqual([
+      "1",
+      "2",
+    ]);
+  });
+
+  it("reads named variables with their examples", () => {
+    const template = parseMetaTemplate({
+      name: "saludo",
+      language: "es_AR",
+      category: "UTILITY",
+      parameter_format: "NAMED",
+      components: [
+        body("Hola {{first_name}}, tu asesor es {{advisor}}.", {
+          body_text_named_params: [
+            { param_name: "advisor", example: "Vicky" },
+            { param_name: "first_name", example: "Ana" },
+          ],
+        }),
+      ],
+    });
+    expect(template).toMatchObject({
+      headerText: null,
+      footerText: null,
+      variables: [
+        { key: "first_name", named: true, example: "Ana" },
+        { key: "advisor", named: true, example: "Vicky" },
+      ],
+      unsupportedReason: null,
+    });
+  });
+
+  it("returns null without a name, language, or body text", () => {
+    expect(
+      parseMetaTemplate({ language: "es", components: [body("x")] }),
+    ).toBeNull();
+    expect(
+      parseMetaTemplate({ name: "a", components: [body("x")] }),
+    ).toBeNull();
+    expect(
+      parseMetaTemplate({
+        name: "a",
+        language: "es",
+        components: [{ type: "HEADER", format: "TEXT", text: "x" }],
+      }),
+    ).toBeNull();
+    expect(parseMetaTemplate("nope")).toBeNull();
+  });
+
+  it("explains templates the panel cannot send with body text alone", () => {
+    const reasonOf = (components: unknown[]) =>
+      parseMetaTemplate({
+        name: "x",
+        language: "es",
+        components: [body("Hola {{1}}"), ...components],
+      })?.unsupportedReason;
+    expect(reasonOf([{ type: "HEADER", format: "IMAGE" }])).toContain(
+      "una imagen en el encabezado",
+    );
+    expect(reasonOf([{ type: "HEADER", format: "DOCUMENT" }])).toContain(
+      "un documento",
+    );
+    expect(
+      reasonOf([{ type: "HEADER", format: "TEXT", text: "Hola {{1}}" }]),
+    ).toContain("encabezado de la plantilla tiene una variable");
+    expect(
+      reasonOf([
+        {
+          type: "BUTTONS",
+          buttons: [
+            { type: "URL", text: "Ver", url: "https://altamira.uy/{{1}}" },
+          ],
+        },
+      ]),
+    ).toContain("enlace con variable");
+    expect(
+      reasonOf([{ type: "BUTTONS", buttons: [{ type: "COPY_CODE" }] }]),
+    ).toContain("necesita datos al enviarla");
+    expect(
+      reasonOf([
+        { type: "BUTTONS", buttons: [{ type: "FLOW", text: "Abrir" }] },
+      ]),
+    ).toContain("necesita datos al enviarla");
+    expect(reasonOf([{ type: "CAROUSEL", cards: [] }])).toContain("carrusel");
+    expect(reasonOf([{ type: "LIMITED_TIME_OFFER" }])).toContain(
+      "tiempo limitado",
+    );
+    expect(reasonOf([])).toBeNull();
+  });
+
+  it("renders header, body with its values, and footer", () => {
+    const template = {
+      headerText: "Novedades",
+      bodyText: "Hola {{1}}, te llamamos el {{2}}.",
+      footerText: "Altamira",
+      variables: [
+        { key: "1", named: false, example: null },
+        { key: "2", named: false, example: null },
+      ],
+    };
+    expect(renderTemplateText(template, ["Ana", "martes"])).toBe(
+      "Novedades\n\nHola Ana, te llamamos el martes.\n\nAltamira",
+    );
+    // A value still missing keeps its placeholder.
+    expect(
+      renderTemplateText({ ...template, headerText: null, footerText: null }, [
+        "Ana",
+      ]),
+    ).toBe("Hola Ana, te llamamos el {{2}}.");
+  });
+
+  it("cleans values Meta would refuse (newlines, bare CR, tabs, 4+ spaces)", () => {
+    expect(
+      sanitizeTemplateParameter("  Ana\nMaría\r\nPérez\rSolís\tGómez  "),
+    ).toBe("Ana María Pérez Solís Gómez");
+    expect(sanitizeTemplateParameter("a     b   c")).toBe("a b   c");
+  });
+
+  it("builds Meta's body parameters and validates them", () => {
+    const positional = [
+      { key: "1", named: false, example: null },
+      { key: "2", named: false, example: null },
+    ];
+    expect(
+      buildTemplateBodyParameters(positional, ["Ana\n", " martes\t10 "]),
+    ).toEqual([{ text: "Ana" }, { text: "martes 10" }]);
+    expect(
+      buildTemplateBodyParameters(
+        [{ key: "first_name", named: true, example: null }],
+        ["Ana"],
+      ),
+    ).toEqual([{ text: "Ana", parameterName: "first_name" }]);
+    expect(buildTemplateBodyParameters([], [])).toBeUndefined();
+
+    expect(() => buildTemplateBodyParameters(positional, ["Ana"])).toThrow(
+      new TemplateParameterError(
+        "La plantilla tiene 2 variables y llegaron 1.",
+      ),
+    );
+    expect(() => buildTemplateBodyParameters([], ["x"])).toThrow(
+      TemplateParameterError,
+    );
+    expect(() =>
+      buildTemplateBodyParameters(positional, ["Ana", " \n "]),
+    ).toThrow("Completa la variable {{2}}.");
+    expect(() =>
+      buildTemplateBodyParameters(positional, ["Ana", "x".repeat(1025)]),
+    ).toThrow("supera los 1024 caracteres");
+  });
+});
+
+describe("listApprovedKapsoTemplates", () => {
+  const options = (fetchImpl: ReturnType<typeof mockFetch>) => ({
+    apiKey: "kapso-key",
+    fetchImpl,
+  });
+  const template = (name: string, language: string, status = "APPROVED") => ({
+    name,
+    language,
+    status,
+    category: "MARKETING",
+    components: [{ type: "BODY", text: `Hola desde ${name}` }],
+  });
+  const kapso = (pages: Record<string, unknown>) =>
+    mockFetch((url) => {
+      const parsed = new URL(url);
+      if (
+        parsed.pathname ===
+        "/platform/v1/whatsapp/phone_numbers/647015955153740"
+      )
+        return Response.json({ data: { business_account_id: "1029384756" } });
+      if (
+        parsed.pathname === "/meta/whatsapp/v24.0/1029384756/message_templates"
+      )
+        return Response.json(pages[parsed.searchParams.get("after") ?? ""]);
+      return Response.json({}, { status: 500 });
+    });
+
+  it("follows the pages, keeps only approved templates, and sorts them", async () => {
+    const fetchImpl = kapso({
+      "": {
+        data: [
+          template("seguimiento", "es"),
+          template("pendiente", "es", "PENDING"),
+          template("bienvenida", "es_AR"),
+        ],
+        paging: { cursors: { after: "c1" }, next: "https://next" },
+      },
+      c1: {
+        data: [
+          template("bienvenida", "es"),
+          template("rechazada", "es", "REJECTED"),
+          { name: "sin_cuerpo", language: "es", status: "APPROVED" },
+        ],
+        paging: { cursors: { before: "c1", after: "c2" } },
+      },
+    });
+    const templates = await listApprovedKapsoTemplates(
+      options(fetchImpl),
+      "647015955153740",
+    );
+    expect(templates.map((item) => [item.name, item.language])).toEqual([
+      ["bienvenida", "es"],
+      ["bienvenida", "es_AR"],
+      ["seguimiento", "es"],
+    ]);
+    // Number lookup + 2 pages: the last page has no `next` and is not full.
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+    expect(String(fetchImpl.mock.calls[1]![0])).toBe(
+      "https://api.kapso.ai/meta/whatsapp/v24.0/1029384756/message_templates?limit=100&status=APPROVED",
+    );
+    expect(String(fetchImpl.mock.calls[2]![0])).toContain("after=c1");
+    for (const [, init] of fetchImpl.mock.calls)
+      expect(init?.method ?? "GET").toBe("GET");
+  });
+
+  it("stops on cycling cursors, ignores empty next strings, and deduplicates templates", async () => {
+    const fetchImpl = kapso({
+      "": {
+        data: [template("seguimiento", "es")],
+        paging: { cursors: { after: "c1" }, next: "https://next-1" },
+      },
+      c1: {
+        data: [template("seguimiento", "es"), template("otra", "es")],
+        paging: { cursors: { after: "c2" }, next: "https://next-2" },
+      },
+      c2: {
+        data: [template("otra", "es")],
+        paging: { cursors: { after: "c1" }, next: "https://loop" },
+      },
+    });
+    const templates = await listApprovedKapsoTemplates(
+      options(fetchImpl),
+      "647015955153740",
+    );
+    expect(templates.map((item) => item.name)).toEqual(["otra", "seguimiento"]);
+    // Lookup + 3 pages; cycling back to c1 breaks immediately.
+    expect(fetchImpl).toHaveBeenCalledTimes(4);
+  });
+
+  it("looks up one approved template by exact name and language in a single query", async () => {
+    const fetchImpl = mockFetch((url) => {
+      const parsed = new URL(url);
+      if (parsed.pathname.includes("/phone_numbers/"))
+        return Response.json({ data: { business_account_id: "1029384756" } });
+      expect(parsed.searchParams.get("name")).toBe("seguimiento");
+      expect(parsed.searchParams.get("status")).toBe("APPROVED");
+      return Response.json({
+        data: [
+          template("seguimiento_extra", "es"),
+          template("seguimiento", "es", "PENDING"),
+          template("seguimiento", "es_AR", "APPROVED"),
+        ],
+      });
+    });
+    const found = await findApprovedKapsoTemplate(
+      options(fetchImpl),
+      "647015955153740",
+      { name: "seguimiento", language: "es_AR" },
+    );
+    expect(found).toMatchObject({ name: "seguimiento", language: "es_AR" });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    const missing = await findApprovedKapsoTemplate(
+      options(fetchImpl),
+      "647015955153740",
+      { name: "seguimiento", language: "es" },
+    );
+    expect(missing).toBeNull();
+  });
+
+  it("includes pending and rejected templates when includeAll is true, ordered approved first", async () => {
+    const fetchImpl = kapso({
+      "": {
+        data: [
+          template("z_rechazada", "es", "REJECTED"),
+          template("a_pendiente", "es", "PENDING"),
+          template("b_aprobada", "es", "APPROVED"),
+        ],
+      },
+    });
+    const templates = await listApprovedKapsoTemplates(
+      options(fetchImpl),
+      "647015955153740",
+      { includeAll: true },
+    );
+    expect(templates.map((item) => [item.name, item.status])).toEqual([
+      ["b_aprobada", "APPROVED"],
+      ["a_pendiente", "PENDING"],
+      ["z_rechazada", "REJECTED"],
+    ]);
+    expect(String(fetchImpl.mock.calls[1]![0])).toBe(
+      "https://api.kapso.ai/meta/whatsapp/v24.0/1029384756/message_templates?limit=100",
+    );
+  });
+
+  it("stops after 5 pages", async () => {
+    const fetchImpl = mockFetch((url) =>
+      url.includes("/phone_numbers/")
+        ? Response.json({ data: { business_account_id: "1029384756" } })
+        : Response.json({
+            data: [template(`t${Math.random()}`, "es")],
+            paging: {
+              cursors: { after: `c${Math.random()}` },
+              next: "https://next",
+            },
+          }),
+    );
+    const templates = await listApprovedKapsoTemplates(
+      options(fetchImpl),
+      "647015955153740",
+    );
+    expect(templates).toHaveLength(5);
+    expect(fetchImpl).toHaveBeenCalledTimes(6);
+  });
+
+  it("maps Kapso failures to reasons in Spanish", async () => {
+    const failing = (status: number, on: "number" | "templates") =>
+      mockFetch((url) =>
+        on === "number" || !url.includes("/phone_numbers/")
+          ? Response.json({ error: { message: "nope" } }, { status })
+          : Response.json({ data: { business_account_id: "1029384756" } }),
+      );
+    const cases: Array<[ReturnType<typeof mockFetch>, string, string]> = [
+      [failing(401, "number"), "unauthorized", "clave de API"],
+      [failing(404, "number"), "not_found", "Phone number ID"],
+      [failing(429, "templates"), "rate_limited", "limitando"],
+      [failing(500, "templates"), "api_error", "Kapso respondió 500"],
+      [
+        mockFetch(() => Response.json({ data: {} })),
+        "missing_account",
+        "cuenta de WhatsApp Business",
+      ],
+      [
+        mockFetch(() => {
+          throw new TypeError("fetch failed");
+        }),
+        "unreachable",
+        "No se pudo conectar con Kapso",
+      ],
+    ];
+    for (const [fetchImpl, kind, message] of cases) {
+      const error = await listApprovedKapsoTemplates(
+        options(fetchImpl),
+        "647015955153740",
+      ).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(KapsoTemplatesError);
+      expect(error).toMatchObject({ kind });
+      expect((error as Error).message).toContain(message);
+    }
   });
 });
