@@ -15,6 +15,8 @@ export type TemplateVariable = {
 export type WhatsAppTemplate = {
   name: string;
   language: string;
+  /** Meta's approval status: `APPROVED`, `PENDING`, `REJECTED`, `PAUSED`, or `DISABLED`. */
+  status: string;
   /** Meta's category: `MARKETING`, `UTILITY`, or `AUTHENTICATION`. */
   category: string;
   headerText: string | null;
@@ -178,6 +180,7 @@ export function parseMetaTemplate(raw: unknown): WhatsAppTemplate | null {
   return {
     name,
     language,
+    status: upper(item.status) || "APPROVED",
     category: upper(item.category) || "MARKETING",
     headerText: header && headerFormat === "TEXT" ? text(header.text) : null,
     bodyText,
@@ -257,6 +260,7 @@ export const FAKE_WHATSAPP_TEMPLATES: WhatsAppTemplate[] = [
   {
     name: "recordatorio_cita",
     language: "es",
+    status: "APPROVED",
     category: "UTILITY",
     headerText: null,
     bodyText:
@@ -271,6 +275,7 @@ export const FAKE_WHATSAPP_TEMPLATES: WhatsAppTemplate[] = [
   {
     name: "retomar_conversacion",
     language: "es",
+    status: "APPROVED",
     category: "MARKETING",
     headerText: null,
     bodyText:
@@ -282,11 +287,42 @@ export const FAKE_WHATSAPP_TEMPLATES: WhatsAppTemplate[] = [
   {
     name: "seguimiento_consulta",
     language: "es",
+    status: "APPROVED",
     category: "MARKETING",
     headerText: "Novedades para ti",
     bodyText:
       "Hola {{1}}, tenemos novedades sobre lo que consultaste. ¿Te gustaría que un asesor te contacte?",
     footerText: "Responde a este mensaje para continuar.",
+    variables: [{ key: "1", named: false, example: "Ana" }],
+    unsupportedReason: null,
+  },
+];
+
+/** Sample templates including non-approved and unsupported examples for Configuración in dev. */
+export const FAKE_ALL_WHATSAPP_TEMPLATES: WhatsAppTemplate[] = [
+  ...FAKE_WHATSAPP_TEMPLATES,
+  {
+    name: "brochure_proyecto",
+    language: "es",
+    status: "APPROVED",
+    category: "MARKETING",
+    headerText: null,
+    bodyText:
+      "Hola {{1}}, aquí tienes la presentación actualizada del proyecto.",
+    footerText: null,
+    variables: [{ key: "1", named: false, example: "Ana" }],
+    unsupportedReason:
+      "La plantilla lleva una imagen en el encabezado. Desde el panel solo se pueden enviar plantillas de texto.",
+  },
+  {
+    name: "reactivacion_48h",
+    language: "es",
+    status: "PENDING",
+    category: "MARKETING",
+    headerText: null,
+    bodyText:
+      "Hola {{1}}, ¿quedó alguna duda sobre las opciones que vimos? Si quieres, lo retomamos por aquí.",
+    footerText: null,
     variables: [{ key: "1", named: false, example: "Ana" }],
     unsupportedReason: null,
   },

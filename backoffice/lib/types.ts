@@ -486,10 +486,12 @@ export type TemplateVariable = {
   example: string | null;
 };
 
-/** An approved WhatsApp template of the company's number. */
+/** A WhatsApp template of the company's number. */
 export type WhatsAppTemplate = {
   name: string;
   language: string;
+  /** Meta's approval status: APPROVED, PENDING, PAUSED, REJECTED, or DISABLED. */
+  status: string;
   /** Meta's category: MARKETING, UTILITY, or AUTHENTICATION. */
   category: string;
   headerText: string | null;

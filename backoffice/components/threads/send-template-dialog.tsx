@@ -43,6 +43,10 @@ import { useSendTemplate, useWhatsappTemplates } from "@/lib/queries";
 import type { Thread, WhatsAppTemplate } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { renderWhatsapp } from "@/lib/whatsapp-format";
+import {
+  templateCategoryLabel as categoryLabel,
+  templateKey,
+} from "@/lib/whatsapp-templates";
 
 /** Meta's limit for one body value, as the backend enforces it. */
 const MAX_VALUE_CHARS = 1024;
@@ -52,25 +56,12 @@ const FORM_ID = "send-template-form";
 
 const PLACEHOLDER = /\{\{\s*([A-Za-z0-9_]+)\s*\}\}/g;
 
-const CATEGORY_LABELS: Record<string, string> = {
-  MARKETING: "Marketing",
-  UTILITY: "Utilidad",
-  AUTHENTICATION: "Autenticación",
-};
-
-const categoryLabel = (category: string) =>
-  CATEGORY_LABELS[category] ??
-  category.charAt(0) + category.slice(1).toLowerCase();
-
 /** What the backend sends to Meta: no newlines, tabs, or runs of 4+ spaces. */
 const clean = (value: string) =>
   value
     .replace(/\r\n|[\r\n\t]/g, " ")
     .replace(/ {4,}/g, " ")
     .trim();
-
-const templateKey = (template: WhatsAppTemplate) =>
-  `${template.name}:${template.language}`;
 
 /**
  * The body with its values; filled variables are substituted before WhatsApp formatting runs so

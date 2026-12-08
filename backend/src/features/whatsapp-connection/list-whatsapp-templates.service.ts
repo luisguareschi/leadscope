@@ -10,6 +10,7 @@ import {
   type KapsoTemplatesErrorKind,
 } from "../../integrations/whatsapp/kapso/kapso-templates.js";
 import {
+  FAKE_ALL_WHATSAPP_TEMPLATES,
   FAKE_WHATSAPP_TEMPLATES,
   type WhatsAppTemplate,
 } from "../../integrations/whatsapp/templates.js";
@@ -45,6 +46,7 @@ async function runKapsoTemplates<T>(work: () => Promise<T>): Promise<T> {
 export async function listWhatsappTemplates(
   ctx: AppContext,
   companyId: string,
+  { includeAll = false }: { includeAll?: boolean } = {},
 ): Promise<WhatsAppTemplate[]> {
   const company = await loadCompanyById(ctx.db, companyId, ctx.encryptionKey);
   const { kapsoApiKey } = company.secrets;
@@ -53,10 +55,12 @@ export async function listWhatsappTemplates(
       listApprovedKapsoTemplates(
         { apiKey: kapsoApiKey, fetchImpl: ctx.integrations.kapsoFetch },
         company.whatsappPhoneNumberId!,
+        { includeAll },
       ),
     );
   }
-  if (ctx.env.ALLOW_FAKE_INTEGRATIONS) return FAKE_WHATSAPP_TEMPLATES;
+  if (ctx.env.ALLOW_FAKE_INTEGRATIONS)
+    return includeAll ? FAKE_ALL_WHATSAPP_TEMPLATES : FAKE_WHATSAPP_TEMPLATES;
   throw badRequest(
     "WhatsApp no está configurado para esta empresa.",
     "whatsapp_not_configured",

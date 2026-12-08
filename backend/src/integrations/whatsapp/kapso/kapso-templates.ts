@@ -205,14 +205,26 @@ async function resolveWabaOrThrow(
   throw templatesErrorOf(lookup.response);
 }
 
+const STATUS_ORDER: Record<string, number> = {
+  APPROVED: 0,
+  PENDING: 1,
+  PAUSED: 2,
+  REJECTED: 3,
+  DISABLED: 4,
+};
+
+const statusRank = (status: string): number => STATUS_ORDER[status] ?? 5;
+
 /**
- * The number's approved templates, read through Kapso's mirror of Meta's List message templates
- * (`/meta/whatsapp/<v>/{waba}/message_templates?status=APPROVED`), up to `MAX_TEMPLATE_PAGES`
- * pages, sorted by name and language. Only reads. Throws `KapsoTemplatesError`.
+ * The number's templates, read through Kapso's mirror of Meta's List message templates
+ * (`/meta/whatsapp/<v>/{waba}/message_templates`), up to `MAX_TEMPLATE_PAGES` pages. Defaults to
+ * `status=APPROVED`; set `includeAll` to include pending, paused, rejected, and disabled templates
+ * for Configuración. Only reads. Throws `KapsoTemplatesError`.
  */
 export async function listApprovedKapsoTemplates(
   options: KapsoClientOptions,
   phoneNumberId: string,
+  { includeAll = false }: { includeAll?: boolean } = {},
 ): Promise<WhatsAppTemplate[]> {
   const wabaId = await resolveWabaOrThrow(options, phoneNumberId);
   const byKey = new Map<string, WhatsAppTemplate>();
@@ -221,7 +233,7 @@ export async function listApprovedKapsoTemplates(
   for (let page = 0; page < MAX_TEMPLATE_PAGES; page += 1) {
     const query = new URLSearchParams({
       limit: String(TEMPLATES_PAGE_SIZE),
-      status: "APPROVED",
+      ...(includeAll ? {} : { status: "APPROVED" }),
     });
     if (after) query.set("after", after);
     let response: KapsoResponse;
@@ -240,7 +252,10 @@ export async function listApprovedKapsoTemplates(
     const { data, paging } = (response.json ?? {}) as TemplatesPage;
     const items = Array.isArray(data) ? (data as unknown[]) : [];
     for (const item of items) {
-      if ((item as { status?: unknown } | null)?.status !== "APPROVED")
+      if (
+        !includeAll &&
+        (item as { status?: unknown } | null)?.status !== "APPROVED"
+      )
         continue;
       const template = parseMetaTemplate(item);
       if (template)
@@ -258,7 +273,9 @@ export async function listApprovedKapsoTemplates(
   }
   return [...byKey.values()].sort(
     (a, b) =>
-      a.name.localeCompare(b.name) || a.language.localeCompare(b.language),
+      statusRank(a.status) - statusRank(b.status) ||
+      a.name.localeCompare(b.name) ||
+      a.language.localeCompare(b.language),
   );
 }
 

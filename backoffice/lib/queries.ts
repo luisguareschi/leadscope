@@ -284,13 +284,24 @@ export function useSendMessage(id: string) {
   });
 }
 
-/** The approved templates of the company's WhatsApp number, read from Kapso when asked for. */
-export function useWhatsappTemplates(enabled: boolean) {
+/**
+ * Templates of the company's WhatsApp number, read from Kapso when asked for. Defaults to
+ * approved templates; pass `includeAll: true` in Configuración to see pending or rejected ones.
+ */
+export function useWhatsappTemplates(
+  enabled: boolean,
+  options?: { includeAll?: boolean },
+) {
   const api = useApi();
+  const includeAll = Boolean(options?.includeAll);
   return useQuery({
-    queryKey: ["whatsapp", "templates"],
+    queryKey: ["whatsapp", "templates", includeAll ? "all" : "approved"],
     queryFn: () =>
-      api<{ templates: WhatsAppTemplate[] }>("/internal/whatsapp/templates"),
+      api<{ templates: WhatsAppTemplate[] }>(
+        includeAll
+          ? "/internal/whatsapp/templates?includeAll=true"
+          : "/internal/whatsapp/templates",
+      ),
     enabled,
     staleTime: 60_000,
     retry: false,

@@ -7,7 +7,10 @@ import {
   type Channel,
 } from "../../src/integrations/whatsapp/channel.js";
 import { createKapsoChannel } from "../../src/integrations/whatsapp/kapso/kapso-channel.js";
-import { FAKE_WHATSAPP_TEMPLATES } from "../../src/integrations/whatsapp/templates.js";
+import {
+  FAKE_ALL_WHATSAPP_TEMPLATES,
+  FAKE_WHATSAPP_TEMPLATES,
+} from "../../src/integrations/whatsapp/templates.js";
 import {
   createCompany,
   createTestContext,
@@ -187,6 +190,7 @@ describe("GET /internal/whatsapp/templates", () => {
       {
         name: "promo_foto",
         language: "es",
+        status: "APPROVED",
         category: "MARKETING",
         headerText: null,
         bodyText: "Mira el nuevo proyecto.",
@@ -197,6 +201,7 @@ describe("GET /internal/whatsapp/templates", () => {
       {
         name: "recordatorio",
         language: "es",
+        status: "APPROVED",
         category: "UTILITY",
         headerText: null,
         bodyText: "Hola {{1}}, te llamamos el {{2}}.",
@@ -210,6 +215,31 @@ describe("GET /internal/whatsapp/templates", () => {
     ]);
     const headers = new Headers(kapsoFetch.mock.calls[0]![1]?.headers);
     expect(headers.get("X-API-Key")).toBe("kapso-key");
+  });
+
+  it("includes non-approved templates when includeAll=true is requested", async () => {
+    const fakeAll = await request(app)
+      .get("/internal/whatsapp/templates?includeAll=true")
+      .set(asAna)
+      .expect(200);
+    expect(fakeAll.body).toEqual({ templates: FAKE_ALL_WHATSAPP_TEMPLATES });
+
+    const kapsoFetch = kapsoApi();
+    await useKapso(kapsoFetch as typeof fetch);
+    const response = await request(app)
+      .get("/internal/whatsapp/templates?includeAll=true")
+      .set(asAna)
+      .expect(200);
+    expect(
+      response.body.templates.map((item: { name: string; status: string }) => [
+        item.name,
+        item.status,
+      ]),
+    ).toEqual([
+      ["promo_foto", "APPROVED"],
+      ["recordatorio", "APPROVED"],
+      ["en_revision", "PENDING"],
+    ]);
   });
 
   it("explains Kapso's refusals", async () => {

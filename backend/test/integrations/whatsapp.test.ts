@@ -1594,6 +1594,7 @@ describe("WhatsApp templates", () => {
     ).toEqual({
       name: "seguimiento",
       language: "es",
+      status: "APPROVED",
       category: "MARKETING",
       headerText: "Novedades",
       bodyText: "Hola {{1}}, te escribe {{2}}. {{1}}, ¿seguimos?",
@@ -1880,6 +1881,31 @@ describe("listApprovedKapsoTemplates", () => {
       { name: "seguimiento", language: "es" },
     );
     expect(missing).toBeNull();
+  });
+
+  it("includes pending and rejected templates when includeAll is true, ordered approved first", async () => {
+    const fetchImpl = kapso({
+      "": {
+        data: [
+          template("z_rechazada", "es", "REJECTED"),
+          template("a_pendiente", "es", "PENDING"),
+          template("b_aprobada", "es", "APPROVED"),
+        ],
+      },
+    });
+    const templates = await listApprovedKapsoTemplates(
+      options(fetchImpl),
+      "647015955153740",
+      { includeAll: true },
+    );
+    expect(templates.map((item) => [item.name, item.status])).toEqual([
+      ["b_aprobada", "APPROVED"],
+      ["a_pendiente", "PENDING"],
+      ["z_rechazada", "REJECTED"],
+    ]);
+    expect(String(fetchImpl.mock.calls[1]![0])).toBe(
+      "https://api.kapso.ai/meta/whatsapp/v24.0/1029384756/message_templates?limit=100",
+    );
   });
 
   it("stops after 5 pages", async () => {

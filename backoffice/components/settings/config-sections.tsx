@@ -18,7 +18,17 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { formatNumber } from "@/lib/format";
-import { useMe, useSettings, useSettingsOptions } from "@/lib/queries";
+import {
+  useMe,
+  useSettings,
+  useSettingsOptions,
+  useWhatsappTemplates,
+} from "@/lib/queries";
+import {
+  templateCategoryLabel,
+  templateKey,
+  templatePreviewText,
+} from "@/lib/whatsapp-templates";
 import type { ConfigDraft } from "./config-draft";
 import { useConfigEditor } from "./config-editor";
 import { CollectEditor } from "./collect-editor";
@@ -496,6 +506,42 @@ function MessagesSection() {
 /** Formularios: the welcome a form lead gets. Fields of the config draft. */
 export function WelcomeTemplatePanel() {
   const { draft, set } = useConfigEditor();
+  const templates = useWhatsappTemplates(draft.welcomeEnabled);
+  const eligible = useMemo(
+    () =>
+      (templates.data?.templates ?? []).filter(
+        (template) =>
+          template.variables.length === 0 &&
+          template.unsupportedReason === null,
+      ),
+    [templates.data?.templates],
+  );
+  const options = useMemo<SearchableOption[]>(
+    () =>
+      eligible.map((template) => ({
+        value: templateKey(template),
+        label: template.name,
+        detail: `${template.language} · ${templateCategoryLabel(template.category)}`,
+      })),
+    [eligible],
+  );
+  const selectedKey = useMemo(() => {
+    const match = eligible.find(
+      (template) =>
+        template.name === draft.templateName.trim() &&
+        template.language === draft.templateLanguage.trim(),
+    );
+    return match ? templateKey(match) : "";
+  }, [eligible, draft.templateName, draft.templateLanguage]);
+
+  const applyTemplate = (key: string) => {
+    const picked = eligible.find((template) => templateKey(template) === key);
+    if (!picked) return;
+    set("templateName", picked.name);
+    set("templateLanguage", picked.language);
+    set("templateBody", templatePreviewText(picked).slice(0, 1024));
+  };
+
   return (
     <Panel
       title="Bienvenida a leads de formulario"
@@ -511,6 +557,22 @@ export function WelcomeTemplatePanel() {
     >
       {draft.welcomeEnabled ? (
         <>
+          {options.length > 0 ? (
+            <FieldRow
+              label="Elegir de WhatsApp"
+              hint="Completa automáticamente nombre, idioma y texto desde las plantillas aprobadas sin variables."
+              htmlFor="welcome-template-picker"
+            >
+              <SearchableSelect
+                id="welcome-template-picker"
+                value={selectedKey}
+                onValueChange={applyTemplate}
+                options={options}
+                placeholder="Selecciona una plantilla aprobada…"
+                mono
+              />
+            </FieldRow>
+          ) : null}
           <TextRow
             name="templateName"
             label="Plantilla"
