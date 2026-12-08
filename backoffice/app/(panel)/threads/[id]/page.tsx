@@ -1,15 +1,19 @@
 "use client";
 
 import Link from "next/link";
-import { useParams } from "next/navigation";
-import { useState } from "react";
-import { ArrowLeftIcon } from "lucide-react";
+import { useParams, useSearchParams } from "next/navigation";
+import { Suspense } from "react";
+import {
+  ArrowLeftIcon,
+  PanelRightCloseIcon,
+  PanelRightOpenIcon,
+  XIcon,
+} from "lucide-react";
 import { cn } from "cn";
 import { Panel, StatusDot, StatusPill, type Tone } from "@/components/panel";
 import { ChatTranscript } from "@/components/threads/chat-transcript";
 import { LeadAvatar } from "@/components/threads/lead-avatar";
 import { LeadDetails } from "@/components/threads/lead-details";
-import { revealNote } from "@/components/threads/thread-note";
 import { MessageComposer } from "@/components/threads/message-composer";
 import {
   BotBadge,
@@ -17,8 +21,10 @@ import {
   WroteAgainBadge,
 } from "@/components/threads/status-badge";
 import { ThreadActions } from "@/components/threads/thread-actions";
+import { revealNote } from "@/components/threads/thread-note";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
@@ -26,16 +32,17 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { useLeadPane, type MobileView } from "@/hooks/use-lead-pane";
 import { ApiError } from "@/lib/api";
 import {
   formatDayLabel,
   formatLeadContact,
-  formatNumber,
   formatPhone,
   formatTime,
   formatUsername,
 } from "@/lib/format";
-import { useMe, useThread } from "@/lib/queries";
+import { useMe, useSettings, useThread } from "@/lib/queries";
+import { parseThreadUrlFilters, threadsIndexHref } from "@/lib/thread-filters";
 import type { Thread } from "@/lib/types";
 
 function windowClosed(closesAt: Thread["replyWindowClosesAt"]): boolean {
@@ -44,10 +51,13 @@ function windowClosed(closesAt: Thread["replyWindowClosesAt"]): boolean {
 
 function ReplyWindow({
   closesAt,
+  variant = "pill",
 }: {
   closesAt: Thread["replyWindowClosesAt"];
+  variant?: "pill" | "inline";
 }) {
   const closed = windowClosed(closesAt);
+  const tone: Tone = closed ? "muted" : "ok";
   let label = "Ventana de 24 h cerrada";
   if (!closed && closesAt) {
     const day = formatDayLabel(closesAt);
@@ -57,7 +67,14 @@ function ReplyWindow({
   return (
     <Tooltip>
       <TooltipTrigger render={<span className="inline-flex" />}>
-        <StatusPill tone={closed ? "muted" : "ok"}>{label}</StatusPill>
+        {variant === "inline" ? (
+          <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+            <StatusDot tone={tone} className="size-1.5" />
+            {label}
+          </span>
+        ) : (
+          <StatusPill tone={tone}>{label}</StatusPill>
+        )}
       </TooltipTrigger>
       <TooltipContent className="max-w-64">
         WhatsApp permite responder durante 24 horas desde el último mensaje del
@@ -66,8 +83,6 @@ function ReplyWindow({
     </Tooltip>
   );
 }
-
-type MobileView = "chat" | "lead";
 
 function headerSubtitle(thread: Thread): string {
   const parts: string[] = [];
@@ -84,7 +99,7 @@ function headerSubtitle(thread: Thread): string {
   return parts.join(" · ");
 }
 
-/** The Lead tab's dot below lg: the panel has something to act on. */
+/** The Lead tab's and button's dot: the panel has something to act on. */
 function attentionTone(thread: Thread | undefined): Tone | null {
   if (!thread) return null;
   if (thread.crm?.status === "failed") return "error";
@@ -92,30 +107,41 @@ function attentionTone(thread: Thread | undefined): Tone | null {
   return null;
 }
 
-function conversationDescription(messages: number, notes: number): string {
-  const messageCount =
-    messages === 1 ? "1 mensaje" : `${formatNumber(messages)} mensajes`;
-  if (notes === 0) return messageCount;
-  const noteCount = notes === 1 ? "1 nota" : `${formatNumber(notes)} notas`;
-  return `${messageCount} · ${noteCount}`;
-}
-
-export default function ThreadPage() {
+function ThreadView() {
   const { id } = useParams<{ id: string }>();
+  const params = useSearchParams();
   const query = useThread(id);
   const me = useMe();
-  const [view, setView] = useState<MobileView>("chat");
+  const settings = useSettings();
+  const {
+    containerRef,
+    mode,
+    mobileView,
+    setMobileView,
+    isLeadVisible,
+    toggleLead,
+    openLead,
+    closeSheet,
+  } = useLeadPane();
+
+  const canBeAssigned = me.data ? !me.data.supportAccess : false;
+  const filters = parseThreadUrlFilters(params, {
+    companyStages: settings.data?.config.stages,
+    canBeAssigned,
+  });
+  const backHref = threadsIndexHref(filters);
+
   // Below lg this page hides the site header, and with it the company-wide pause button.
   const companyPaused = me.data?.company?.assistantPaused === true;
 
-  const back = (
+  const mobileBack = (
     <Button
       variant="ghost"
       size="icon-sm"
       className="max-lg:-ml-1.5 max-lg:size-10"
       aria-label="Volver a Conversaciones"
       nativeButton={false}
-      render={<Link href="/threads" />}
+      render={<Link href={backHref} />}
     >
       <ArrowLeftIcon />
     </Button>
@@ -125,8 +151,8 @@ export default function ThreadPage() {
     const missing =
       query.error instanceof ApiError && query.error.status === 404;
     return (
-      <div className="flex flex-col gap-4 px-4 max-lg:px-3 max-lg:pt-[max(0.5rem,var(--header-safe-top))] lg:px-6">
-        <div>{back}</div>
+      <div className="flex flex-col gap-4 px-4 max-lg:px-3 max-lg:pt-[max(0.5rem,var(--header-safe-top))] lg:px-0">
+        <div className="lg:hidden">{mobileBack}</div>
         <Alert variant={missing ? "default" : "destructive"}>
           <AlertTitle>
             {missing
@@ -144,12 +170,54 @@ export default function ThreadPage() {
   const data = query.data;
   const thread = data?.thread;
   const attention = attentionTone(thread);
+  const leadDockedVisible = mode === "docked" && isLeadVisible;
+
+  const leadPanelCloseButton = (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            className="text-muted-foreground"
+            aria-label="Ocultar panel del lead"
+            onClick={mode === "sheet" ? closeSheet : toggleLead}
+          />
+        }
+      >
+        {mode === "sheet" ? <XIcon /> : <PanelRightCloseIcon />}
+      </TooltipTrigger>
+      <TooltipContent side="bottom">Ocultar panel del lead</TooltipContent>
+    </Tooltip>
+  );
+
+  const renderLeadContent = (options: {
+    className?: string;
+    headerClassName?: string;
+    showClose?: boolean;
+  }) =>
+    thread && data ? (
+      <LeadDetails
+        thread={thread}
+        fields={data.fields}
+        notes={data.notes}
+        className={options.className}
+        headerClassName={options.headerClassName}
+        headerActions={options.showClose ? leadPanelCloseButton : undefined}
+      />
+    ) : (
+      <Skeleton className={cn("h-full w-full rounded-xl", options.className)} />
+    );
+
   return (
     // Fills the panel's scroll area exactly: each column scrolls inside itself, never the page.
     // Below lg there is no site header above, so this page clears the notch itself.
-    <div className="@container/content flex min-h-0 flex-1 flex-col gap-2.5 pt-[max(0.5rem,var(--header-safe-top))] lg:gap-4 lg:px-6 lg:pt-0">
-      <header className="flex flex-wrap items-center gap-x-2 gap-y-1.5 max-lg:px-3 lg:gap-x-3 lg:gap-y-2">
-        {back}
+    <div
+      ref={containerRef}
+      className="@container/content flex min-h-0 flex-1 flex-col gap-2.5 pt-[max(0.5rem,var(--header-safe-top))] lg:gap-0 lg:pt-0"
+    >
+      <header className="flex flex-wrap items-center gap-x-2 gap-y-1.5 px-3 lg:hidden">
+        {mobileBack}
         {thread ? (
           <>
             <LeadAvatar
@@ -158,21 +226,16 @@ export default function ThreadPage() {
             />
             <div className="flex min-w-0 flex-1 flex-col gap-0.5">
               <div className="flex min-w-0 flex-wrap items-center gap-2">
-                <h2 className="truncate font-heading text-lg leading-tight font-semibold tracking-tight lg:text-xl">
+                <h2 className="truncate font-heading text-lg leading-tight font-semibold tracking-tight">
                   {thread.name ?? formatLeadContact(thread)}
                 </h2>
-                <span className="contents max-lg:hidden">
-                  <StageBadge stage={thread.stage} />
-                  <BotBadge activity={thread.botActivity} />
-                  <WroteAgainBadge thread={thread} />
-                </span>
               </div>
               <p className="truncate text-[13px] text-muted-foreground tabular-nums">
                 {headerSubtitle(thread)}
               </p>
             </div>
-            <ThreadActions thread={thread} />
-            <div className="flex w-full flex-wrap items-center gap-1.5 lg:hidden">
+            <ThreadActions thread={thread} returnHref={backHref} />
+            <div className="flex w-full flex-wrap items-center gap-1.5">
               {companyPaused ? (
                 <StatusPill
                   tone="error"
@@ -198,9 +261,9 @@ export default function ThreadPage() {
       </header>
 
       <Tabs
-        value={view}
-        onValueChange={(value) => setView(value as MobileView)}
-        className="max-lg:px-3 lg:hidden"
+        value={mobileView}
+        onValueChange={(value) => setMobileView(value as MobileView)}
+        className="px-3 lg:hidden"
       >
         <TabsList className="w-full">
           <TabsTrigger value="chat">Conversación</TabsTrigger>
@@ -217,29 +280,111 @@ export default function ThreadPage() {
         </TabsList>
       </Tabs>
 
-      {/*
-        Below md the shell is exactly one screen, so the row takes what is left. From md the shell
-        only has a max height: a basis taller than any screen makes the row shrink to fit it.
-      */}
-      <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(0,1fr)] gap-4 md:flex-[1_1_100svh] lg:grid-cols-2">
+      <div className="flex min-h-0 flex-1 gap-3">
         <Panel
           className={cn(
-            "flex min-h-0 flex-col max-lg:rounded-none max-lg:border-t max-lg:border-border/70 max-lg:ring-0",
-            view !== "chat" && "max-lg:hidden",
+            "flex min-h-0 min-w-0 flex-1 flex-col max-lg:rounded-none max-lg:border-t max-lg:border-border/70 max-lg:ring-0",
+            mobileView !== "chat" && "max-lg:hidden",
           )}
-          headerClassName="max-lg:hidden"
-          title="Conversación"
-          description={
-            data
-              ? conversationDescription(data.messages.length, data.notes.length)
-              : undefined
-          }
-          actions={
-            thread ? (
-              <ReplyWindow closesAt={thread.replyWindowClosesAt} />
-            ) : null
-          }
         >
+          <div className="hidden flex-col gap-2 px-4 py-3 lg:flex">
+            {thread ? (
+              <>
+                <div className="flex min-w-0 items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={toggleLead}
+                    aria-expanded={isLeadVisible}
+                    title={
+                      isLeadVisible
+                        ? "Ocultar datos del lead"
+                        : "Mostrar datos del lead"
+                    }
+                    className="-mx-1.5 -my-1 flex min-w-0 flex-1 items-center gap-3 rounded-lg px-1.5 py-1 text-left transition-colors outline-none hover:bg-muted/70 hover:[--avatar-ring:var(--muted)] focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <LeadAvatar thread={thread} className="size-9.5" />
+                    <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                      <span className="truncate font-heading text-[15px] leading-tight font-semibold tracking-tight">
+                        {thread.name ?? formatLeadContact(thread)}
+                      </span>
+                      <span className="truncate text-xs text-muted-foreground tabular-nums">
+                        {headerSubtitle(thread)}
+                      </span>
+                    </span>
+                  </button>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <ThreadActions thread={thread} returnHref={backHref} />
+                    {leadDockedVisible ? null : (
+                      <>
+                        <span
+                          aria-hidden
+                          className="mx-0.5 h-4 w-px bg-border/70"
+                        />
+                        <Tooltip>
+                          <TooltipTrigger
+                            render={
+                              <Button
+                                variant="ghost"
+                                size="icon-sm"
+                                className="relative text-muted-foreground hover:text-foreground"
+                                aria-expanded={isLeadVisible}
+                                aria-label={
+                                  isLeadVisible
+                                    ? "Ocultar datos del lead"
+                                    : "Mostrar datos del lead"
+                                }
+                                onClick={toggleLead}
+                              />
+                            }
+                          >
+                            <PanelRightOpenIcon />
+                            {attention && !isLeadVisible ? (
+                              <StatusDot
+                                tone={attention}
+                                className="absolute top-1 right-1 size-1.5"
+                              />
+                            ) : null}
+                          </TooltipTrigger>
+                          <TooltipContent side="bottom">
+                            {isLeadVisible
+                              ? "Ocultar datos del lead"
+                              : "Mostrar datos del lead"}
+                          </TooltipContent>
+                        </Tooltip>
+                      </>
+                    )}
+                  </div>
+                </div>
+                {leadDockedVisible ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <ReplyWindow
+                      closesAt={thread.replyWindowClosesAt}
+                      variant="inline"
+                    />
+                    <WroteAgainBadge thread={thread} />
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <StageBadge stage={thread.stage} />
+                    <BotBadge activity={thread.botActivity} />
+                    <WroteAgainBadge thread={thread} />
+                    <div className="ml-auto">
+                      <ReplyWindow closesAt={thread.replyWindowClosesAt} />
+                    </div>
+                  </div>
+                )}
+              </>
+            ) : (
+              <div className="flex items-center gap-3 py-0.5">
+                <Skeleton className="size-9.5 rounded-full" />
+                <div className="flex flex-col gap-1.5">
+                  <Skeleton className="h-4 w-44" />
+                  <Skeleton className="h-3 w-32" />
+                </div>
+              </div>
+            )}
+          </div>
+
           <div
             data-chat-scroll
             className="min-h-0 flex-1 overflow-y-auto bg-muted/70 dark:bg-black/25"
@@ -250,7 +395,7 @@ export default function ThreadPage() {
                 messages={data.messages}
                 notes={data.notes}
                 onNoteOpen={(noteId) => {
-                  setView("lead");
+                  openLead();
                   revealNote(noteId);
                 }}
               />
@@ -264,25 +409,55 @@ export default function ThreadPage() {
           </div>
           {thread ? <MessageComposer key={thread.id} thread={thread} /> : null}
         </Panel>
-        {thread && data ? (
-          <LeadDetails
-            thread={thread}
-            fields={data.fields}
-            notes={data.notes}
-            className={cn(
-              "max-lg:mx-3 max-lg:mb-[max(1rem,var(--safe-bottom))]",
-              view !== "lead" && "max-lg:hidden",
-            )}
-          />
-        ) : (
-          <Skeleton
-            className={cn(
-              "h-full w-full rounded-xl max-lg:mx-3 max-lg:mb-[max(1rem,var(--safe-bottom))] max-lg:w-auto",
-              view !== "lead" && "max-lg:hidden",
-            )}
-          />
-        )}
+
+        {mode === "docked" && isLeadVisible
+          ? renderLeadContent({
+              className: "w-80 shrink-0 max-lg:hidden 2xl:w-88",
+              headerClassName: "px-4 py-3",
+              showClose: true,
+            })
+          : null}
+
+        {mode === "tabs"
+          ? renderLeadContent({
+              className: cn(
+                "flex-1 max-lg:mx-3 max-lg:mb-[max(1rem,var(--safe-bottom))] lg:hidden",
+                mobileView !== "lead" && "max-lg:hidden",
+              ),
+              headerClassName: "max-lg:hidden",
+            })
+          : null}
       </div>
+
+      {mode === "sheet" ? (
+        <Sheet
+          open={isLeadVisible}
+          onOpenChange={(open) => {
+            if (!open) closeSheet();
+          }}
+        >
+          <SheetContent
+            side="right"
+            showCloseButton={false}
+            className="w-full max-w-sm gap-0 p-0"
+          >
+            <SheetTitle className="sr-only">Lead</SheetTitle>
+            {renderLeadContent({
+              className: "h-full rounded-none ring-0",
+              headerClassName: "flex px-4 py-3",
+              showClose: true,
+            })}
+          </SheetContent>
+        </Sheet>
+      ) : null}
     </div>
+  );
+}
+
+export default function ThreadPage() {
+  return (
+    <Suspense fallback={null}>
+      <ThreadView />
+    </Suspense>
   );
 }

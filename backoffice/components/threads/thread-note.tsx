@@ -61,22 +61,27 @@ const noteElementId = (noteId: string) => `thread-note-${noteId}`;
  * (below lg it sits on its own tab).
  */
 export function revealNote(noteId: string) {
-  // Two frames: a Lead tab that was just shown has laid out by then.
-  requestAnimationFrame(() =>
-    requestAnimationFrame(() => {
-      const element = document.getElementById(noteElementId(noteId));
-      if (!element) return;
-      const smooth = !window.matchMedia("(prefers-reduced-motion: reduce)")
-        .matches;
-      element.scrollIntoView({
-        block: "center",
-        behavior: smooth ? "smooth" : "auto",
-      });
-      // A brief tint that fades out (the card's transition), never a border that reads as editing.
-      element.dataset.highlight = "true";
-      window.setTimeout(() => delete element.dataset.highlight, 1200);
-    }),
-  );
+  let attempts = 0;
+  const findAndScroll = () => {
+    const element = document.getElementById(noteElementId(noteId));
+    if (!element) {
+      if (attempts < 8) {
+        attempts += 1;
+        requestAnimationFrame(findAndScroll);
+      }
+      return;
+    }
+    const smooth = !window.matchMedia("(prefers-reduced-motion: reduce)")
+      .matches;
+    element.scrollIntoView({
+      block: "center",
+      behavior: smooth ? "smooth" : "auto",
+    });
+    // A brief tint that fades out (the card's transition), never a border that reads as editing.
+    element.dataset.highlight = "true";
+    window.setTimeout(() => delete element.dataset.highlight, 1200);
+  };
+  requestAnimationFrame(() => requestAnimationFrame(findAndScroll));
 }
 
 /** Where a note was written in the conversation; the note itself lives in the Lead panel. */

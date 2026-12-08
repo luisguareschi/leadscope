@@ -20,12 +20,8 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import {
-  formatPhone,
-  formatRelative,
-  formatUsername,
-  formatWaiting,
-} from "@/lib/format";
+import { formatRelative, formatWaiting } from "@/lib/format";
+import { threadLeadSubtitle, threadLeadTitle } from "@/lib/thread-filters";
 import type { Thread } from "@/lib/types";
 import { AssigneePicker } from "./assignee-picker";
 import { LeadAvatar } from "./lead-avatar";
@@ -35,30 +31,19 @@ import { BotBadge, ColumnHelp, WroteAgainBadge } from "./status-badge";
 
 const HEAD = "h-10 text-xs font-medium text-muted-foreground";
 
-function leadTitle(thread: Thread): string {
-  if (thread.name) return thread.name;
-  if (thread.username) return formatUsername(thread.username);
-  return "Sin nombre";
-}
-
-function leadSubtitle(thread: Thread): string {
-  if (thread.phone) return formatPhone(thread.phone);
-  if (thread.name && thread.username) return formatUsername(thread.username);
-  if (thread.username) return "Sin teléfono";
-  return thread.bsuid ?? "Sin teléfono";
-}
-
 export function ThreadsTable({
   threads,
   loading,
   filtered,
   queue,
+  filterQuery = "",
 }: {
   threads: Thread[];
   loading: boolean;
   filtered: boolean;
   /** Por contactar: the last column is how long each lead has waited. */
   queue: boolean;
+  filterQuery?: string;
 }) {
   if (!loading && threads.length === 0) {
     return (
@@ -84,7 +69,12 @@ export function ThreadsTable({
     // One child for the Panel's divide-y: the table from lg up, stacked rows below.
     <div>
       <div className="px-2 pt-1 pb-2 max-lg:hidden">
-        <DesktopTable threads={threads} loading={loading} queue={queue} />
+        <DesktopTable
+          threads={threads}
+          loading={loading}
+          queue={queue}
+          filterQuery={filterQuery}
+        />
       </div>
       <ul className="divide-y lg:hidden">
         {loading
@@ -92,7 +82,12 @@ export function ThreadsTable({
               <ThreadRowSkeleton key={index} />
             ))
           : threads.map((thread) => (
-              <ThreadRow key={thread.id} thread={thread} queue={queue} />
+              <ThreadRow
+                key={thread.id}
+                thread={thread}
+                queue={queue}
+                filterQuery={filterQuery}
+              />
             ))}
       </ul>
     </div>
@@ -120,18 +115,27 @@ function ThreadRowSkeleton() {
 }
 
 /** Below lg: the same columns as the table, stacked; the whole row opens the thread. */
-function ThreadRow({ thread, queue }: { thread: Thread; queue: boolean }) {
+function ThreadRow({
+  thread,
+  queue,
+  filterQuery,
+}: {
+  thread: Thread;
+  queue: boolean;
+  filterQuery: string;
+}) {
+  const href = `/threads/${encodeURIComponent(thread.id)}${filterQuery}`;
   return (
     <li className="relative flex gap-3 px-4 py-3.5 has-[a[data-row-link]:active]:bg-accent">
       <LeadAvatar thread={thread} className="size-10" />
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <div className="flex min-w-0 items-center gap-1.5">
           <Link
-            href={`/threads/${thread.id}`}
+            href={href}
             data-row-link
             className="truncate text-sm font-medium outline-none after:absolute after:inset-0 focus-visible:underline"
           >
-            {leadTitle(thread)}
+            {threadLeadTitle(thread)}
           </Link>
           <span
             className="ml-auto inline-flex shrink-0 items-center gap-1 pl-2 text-xs text-muted-foreground tabular-nums"
@@ -147,7 +151,7 @@ function ThreadRow({ thread, queue }: { thread: Thread; queue: boolean }) {
         </div>
         <div className="flex min-w-0 items-center gap-2">
           <span className="truncate text-xs text-muted-foreground tabular-nums">
-            {leadSubtitle(thread)}
+            {threadLeadSubtitle(thread)}
           </span>
           <WroteAgainBadge thread={thread} />
         </div>
@@ -187,10 +191,12 @@ function DesktopTable({
   threads,
   loading,
   queue,
+  filterQuery,
 }: {
   threads: Thread[];
   loading: boolean;
   queue: boolean;
+  filterQuery: string;
 }) {
   const router = useRouter();
   // A company with HubSpot off gets no HubSpot status on its threads, so the column goes.
@@ -257,64 +263,68 @@ function DesktopTable({
                 </TableCell>
               </TableRow>
             ))
-          : threads.map((thread, index) => (
-              <TableRow
-                key={thread.id}
-                className={cn(
-                  "cursor-pointer",
-                  index % 2 === 0 && "[--avatar-ring:var(--muted)] *:bg-muted",
-                )}
-                onClick={() => router.push(`/threads/${thread.id}`)}
-              >
-                <TableCell className="pl-3">
-                  <div className="flex min-w-0 items-center gap-3">
-                    <LeadAvatar thread={thread} className="size-10" />
-                    <div className="flex min-w-0 flex-col gap-0.5">
-                      <div className="flex min-w-0 items-center gap-1.5">
-                        <Link
-                          href={`/threads/${thread.id}`}
-                          className="truncate text-sm font-medium outline-none hover:underline focus-visible:underline"
-                          onClick={(event) => event.stopPropagation()}
-                        >
-                          {leadTitle(thread)}
-                        </Link>
-                        <WroteAgainBadge thread={thread} />
+          : threads.map((thread, index) => {
+              const href = `/threads/${encodeURIComponent(thread.id)}${filterQuery}`;
+              return (
+                <TableRow
+                  key={thread.id}
+                  className={cn(
+                    "cursor-pointer",
+                    index % 2 === 0 &&
+                      "[--avatar-ring:var(--muted)] *:bg-muted",
+                  )}
+                  onClick={() => router.push(href)}
+                >
+                  <TableCell className="pl-3">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <LeadAvatar thread={thread} className="size-10" />
+                      <div className="flex min-w-0 flex-col gap-0.5">
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          <Link
+                            href={href}
+                            className="truncate text-sm font-medium outline-none hover:underline focus-visible:underline"
+                            onClick={(event) => event.stopPropagation()}
+                          >
+                            {threadLeadTitle(thread)}
+                          </Link>
+                          <WroteAgainBadge thread={thread} />
+                        </div>
+                        <span className="truncate text-xs text-muted-foreground tabular-nums">
+                          {threadLeadSubtitle(thread)}
+                        </span>
                       </div>
-                      <span className="truncate text-xs text-muted-foreground tabular-nums">
-                        {leadSubtitle(thread)}
-                      </span>
                     </div>
-                  </div>
-                </TableCell>
-                <TableCell onClick={(event) => event.stopPropagation()}>
-                  <StagePicker thread={thread} size="compact" />
-                </TableCell>
-                <TableCell>
-                  <BotBadge activity={thread.botActivity} />
-                </TableCell>
-                <TableCell className="hidden @5xl/content:table-cell">
-                  <p className="truncate text-muted-foreground">
-                    {thread.lastMessagePreview ?? "—"}
-                  </p>
-                </TableCell>
-                <TableCell onClick={(event) => event.stopPropagation()}>
-                  <AssigneePicker thread={thread} size="compact" />
-                </TableCell>
-                {hubspot ? (
-                  <TableCell
-                    className="text-center"
-                    onClick={(event) => event.stopPropagation()}
-                  >
-                    {thread.crm ? <CrmIndicator crm={thread.crm} /> : null}
                   </TableCell>
-                ) : null}
-                <TableCell className="pr-3 text-right text-xs text-muted-foreground tabular-nums">
-                  {queue
-                    ? formatWaiting(thread.handedOffAt)
-                    : formatRelative(thread.lastMessageAt)}
-                </TableCell>
-              </TableRow>
-            ))}
+                  <TableCell onClick={(event) => event.stopPropagation()}>
+                    <StagePicker thread={thread} size="compact" />
+                  </TableCell>
+                  <TableCell>
+                    <BotBadge activity={thread.botActivity} />
+                  </TableCell>
+                  <TableCell className="hidden @5xl/content:table-cell">
+                    <p className="truncate text-muted-foreground">
+                      {thread.lastMessagePreview ?? "—"}
+                    </p>
+                  </TableCell>
+                  <TableCell onClick={(event) => event.stopPropagation()}>
+                    <AssigneePicker thread={thread} size="compact" />
+                  </TableCell>
+                  {hubspot ? (
+                    <TableCell
+                      className="text-center"
+                      onClick={(event) => event.stopPropagation()}
+                    >
+                      {thread.crm ? <CrmIndicator crm={thread.crm} /> : null}
+                    </TableCell>
+                  ) : null}
+                  <TableCell className="pr-3 text-right text-xs text-muted-foreground tabular-nums">
+                    {queue
+                      ? formatWaiting(thread.handedOffAt)
+                      : formatRelative(thread.lastMessageAt)}
+                  </TableCell>
+                </TableRow>
+              );
+            })}
       </TableBody>
     </Table>
   );

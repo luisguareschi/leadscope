@@ -1,7 +1,14 @@
 "use client";
 
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { SearchIcon } from "lucide-react";
+import { cn } from "cn";
 import {
   InputGroup,
   InputGroupAddon,
@@ -18,9 +25,15 @@ const isMac = () => /Mac|iPhone|iPad/.test(navigator.platform);
 export function ThreadsSearch({
   search,
   onSearch,
+  compact = false,
+  placeholder = "Buscar por nombre, usuario o teléfono",
+  className,
 }: {
   search: string;
   onSearch: (q: string) => void;
+  compact?: boolean;
+  placeholder?: string;
+  className?: string;
 }) {
   const [value, setValue] = useState(search);
   const [synced, setSynced] = useState(search);
@@ -33,18 +46,23 @@ export function ThreadsSearch({
     if (value.trim() !== search) setValue(search);
   }
 
+  const commitSearch = useEffectEvent((next: string) => {
+    if (next !== search) onSearch(next);
+  });
+
   useEffect(() => {
     const timer = setTimeout(() => {
-      const next = value.trim();
-      if (next !== search) onSearch(next);
+      commitSearch(value.trim());
     }, 300);
     return () => clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [value]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        if (document.querySelector('[role="dialog"], [role="alertdialog"]')) {
+          return;
+        }
         event.preventDefault();
         input.current?.focus();
         input.current?.select();
@@ -55,31 +73,48 @@ export function ThreadsSearch({
   }, []);
 
   return (
-    <form role="search" onSubmit={(event) => event.preventDefault()}>
-      <InputGroup className="h-10 rounded-full bg-card ring-1 ring-border/60 dark:bg-secondary dark:ring-0">
+    <form
+      role="search"
+      className={className}
+      onSubmit={(event) => event.preventDefault()}
+    >
+      <InputGroup
+        className={cn(
+          "rounded-full",
+          compact
+            ? "h-8.5 bg-muted/60 ring-1 ring-border/50 dark:bg-secondary/80 dark:ring-0"
+            : "h-10 bg-card ring-1 ring-border/60 dark:bg-secondary dark:ring-0",
+        )}
+      >
         <InputGroupAddon>
-          <SearchIcon />
+          <SearchIcon className={compact ? "size-3.5" : undefined} />
         </InputGroupAddon>
         <InputGroupInput
           ref={input}
           type="search"
-          placeholder="Buscar por nombre, usuario o teléfono"
+          placeholder={placeholder}
           aria-label="Buscar conversaciones por nombre, usuario o teléfono"
           value={value}
           onChange={(event) => setValue(event.target.value)}
           onKeyDown={(event) => {
             if (event.key === "Escape") {
               setValue("");
+              if (search !== "") onSearch("");
               event.currentTarget.blur();
             }
           }}
-          className="[&::-webkit-search-cancel-button]:hidden"
+          className={cn(
+            "[&::-webkit-search-cancel-button]:hidden",
+            compact && "text-[13px]",
+          )}
         />
-        <InputGroupAddon align="inline-end" className="max-lg:hidden">
-          <kbd className="flex h-5 items-center gap-0.5 rounded-md bg-background/70 px-1.5 font-sans text-[11px] font-medium text-muted-foreground dark:bg-white/8">
-            {mac ? "⌘" : "Ctrl"} K
-          </kbd>
-        </InputGroupAddon>
+        {compact ? null : (
+          <InputGroupAddon align="inline-end" className="max-lg:hidden">
+            <kbd className="flex h-5 items-center gap-0.5 rounded-md bg-background/70 px-1.5 font-sans text-[11px] font-medium text-muted-foreground dark:bg-white/8">
+              {mac ? "⌘" : "Ctrl"} K
+            </kbd>
+          </InputGroupAddon>
+        )}
       </InputGroup>
     </form>
   );

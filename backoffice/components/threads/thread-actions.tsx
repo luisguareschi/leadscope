@@ -36,7 +36,13 @@ import { useDeleteThread } from "@/lib/queries";
 import type { Thread } from "@/lib/types";
 import { useThreadActionWithToast } from "./use-thread-action";
 
-export function ThreadActions({ thread }: { thread: Thread }) {
+export function ThreadActions({
+  thread,
+  returnHref = "/threads",
+}: {
+  thread: Thread;
+  returnHref?: string;
+}) {
   const router = useRouter();
   const { run, pending } = useThreadActionWithToast(thread.id);
   const remove = useDeleteThread();
@@ -128,7 +134,7 @@ export function ThreadActions({ thread }: { thread: Thread }) {
                 remove.mutate(thread.id, {
                   onSuccess: () => {
                     toast.success("Conversación eliminada.");
-                    router.replace("/threads");
+                    router.replace(returnHref);
                   },
                   onError: (error) => toast.error(error.message),
                 })
