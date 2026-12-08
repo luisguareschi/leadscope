@@ -16,6 +16,7 @@ import { pauseThreadController } from "./pause-thread.controller.js";
 import { resumeThreadController } from "./resume-thread.controller.js";
 import { retryCrmSyncController } from "./retry-crm-sync.controller.js";
 import { sendMessageController } from "./send-message.controller.js";
+import { sendTemplateController } from "./send-template.controller.js";
 import { takeThreadController } from "./take-thread.controller.js";
 import { updateThreadLeadController } from "./update-thread-lead.controller.js";
 import { updateThreadNoteController } from "./update-thread-note.controller.js";
@@ -47,6 +48,7 @@ export function threadsRoutes(ctx: AppContext): Router {
   router.post("/:id/assign", assignThreadController(ctx));
   router.post("/:id/stage", changeStageController(ctx));
   router.post("/:id/messages", optionalFileUpload, sendMessageController(ctx));
+  router.post("/:id/templates", sendTemplateController(ctx));
   router.post("/:id/notes", createThreadNoteController(ctx));
   router.patch("/:id/notes/:noteId", updateThreadNoteController(ctx));
   router.delete("/:id/notes/:noteId", deleteThreadNoteController(ctx));

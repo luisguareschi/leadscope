@@ -4,7 +4,6 @@ import type { AppContext } from "../../context.js";
 import { messagePreview } from "../../conversation/inbound.js";
 import { isWithinReplyWindow } from "../../conversation/reply-window.js";
 import type { CompanyAccess } from "../../http/company-access.js";
-import { MissingIntegrationError } from "../../integrations/registry.js";
 import { whatsappRecipientFor } from "../../integrations/whatsapp/channel.js";
 import {
   badRequest,
@@ -17,6 +16,10 @@ import {
   whatsappMediaKind,
   type UploadedFile,
 } from "../knowledge/prepare-upload.js";
+import {
+  manualSendErrorOf,
+  takeOverThreadForManualSend,
+} from "./manual-send.js";
 import { messageSelect, toMessageDto } from "./message-dto.js";
 import { findThreadDto } from "./thread-dto.js";
 
@@ -144,31 +147,7 @@ export async function sendManualMessage(
     };
   }
 
-  // Before sending, so a bot turn that is answering right now drops its reply instead of
-  // sending it after this one.
-  await ctx.db.$transaction([
-    ctx.db.thread.update({
-      where: { id: threadId },
-      data: {
-        paused: true,
-        pausedAt: thread.paused ? thread.pausedAt : now,
-        needsHuman: false,
-        needsHumanReason: null,
-      },
-    }),
-    ...(operatorId
-      ? [
-          ctx.db.thread.updateMany({
-            where: { id: threadId, assignedToId: null },
-            data: { assignedToId: operatorId, assignedAt: now },
-          }),
-        ]
-      : []),
-    ctx.db.message.updateMany({
-      where: { threadId, direction: "inbound", handledAt: null },
-      data: { handledAt: now },
-    }),
-  ]);
+  await takeOverThreadForManualSend(ctx, thread, operatorId, now);
 
   let waMessageId: string | null = null;
   let error: string | null = null;
@@ -192,13 +171,7 @@ export async function sendManualMessage(
       }));
     }
   } catch (cause) {
-    error =
-      cause instanceof MissingIntegrationError
-        ? "WhatsApp no está configurado para esta empresa."
-        : (cause instanceof Error ? cause.message : String(cause)).slice(
-            0,
-            500,
-          );
+    error = manualSendErrorOf(cause);
     ctx.logger.error(
       { err: cause, threadId, companyId },
       "manual whatsapp send failed",
