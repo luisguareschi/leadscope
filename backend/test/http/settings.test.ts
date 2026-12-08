@@ -1,3 +1,4 @@
+import { PrismaPg } from "@prisma/adapter-pg";
 import request from "supertest";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../../src/app.js";
@@ -5,6 +6,7 @@ import { parseCompanyConfig } from "../../src/companies/company-config.js";
 import { recordInboundMessage } from "../../src/conversation/inbound.js";
 import { processThread } from "../../src/conversation/process-thread.js";
 import { buildPlatformRules } from "../../src/engine/prompt.js";
+import { PrismaClient } from "../../src/generated/prisma/client.js";
 import {
   createCompany,
   createTestContext,
@@ -13,6 +15,7 @@ import {
   testDb,
   type TestContext,
 } from "../support/harness.js";
+import { TEST_DATABASE_URL } from "../support/test-env.js";
 
 const db = testDb();
 let now: Date;
@@ -610,6 +613,105 @@ describe("company settings", () => {
     await processThread(ctx, recorded.threadId);
     expect(ctx.llm.calls).toHaveLength(1);
     expect(ctx.llm.calls[0]?.system).toBe(prompt.body.system);
+  });
+
+  it("returns each kind's latest version id in one CompanySettingsVersion query, including tie-breaks and missing kinds", async () => {
+    const config = await currentConfig(operator);
+    const newestConfig = await db.companySettingsVersion.create({
+      data: {
+        companyId: altamiraId,
+        kind: "config",
+        config,
+        createdAt: new Date("2026-10-12T16:00:00Z"),
+      },
+    });
+    const tieAt = new Date("2026-10-12T16:05:00Z");
+    await db.companySettingsVersion.createMany({
+      data: [
+        {
+          id: "v_tie_a",
+          companyId: altamiraId,
+          kind: "instructions",
+          instructions: "A",
+          createdAt: tieAt,
+        },
+        {
+          id: "v_tie_z",
+          companyId: altamiraId,
+          kind: "instructions",
+          instructions: "Z",
+          createdAt: tieAt,
+        },
+      ],
+    });
+    const newestName = await db.companySettingsVersion.create({
+      data: {
+        companyId: altamiraId,
+        kind: "companyName",
+        companyName: "Altamira Nuevo",
+        createdAt: new Date("2026-10-12T16:10:00Z"),
+      },
+    });
+    await db.companySettingsVersion.deleteMany({
+      where: { companyId: altamiraId, kind: "whatsappPhoneNumberId" },
+    });
+    await db.companySettingsVersion.create({
+      data: {
+        companyId: otraId,
+        kind: "whatsappPhoneNumberId",
+        whatsappPhoneNumberId: "999999999999999",
+        createdAt: new Date("2026-10-12T17:00:00Z"),
+      },
+    });
+
+    const queries: string[] = [];
+    const loggedDb = new PrismaClient({
+      adapter: new PrismaPg({ connectionString: TEST_DATABASE_URL }),
+      log: [{ emit: "event", level: "query" }],
+    });
+    loggedDb.$on("query", (event) => {
+      queries.push(event.query);
+    });
+
+    try {
+      const loggedApp = createApp(createTestContext({ db: loggedDb }));
+      const response = await request(loggedApp)
+        .get("/internal/settings")
+        .set(operator)
+        .expect(200);
+
+      expect(response.body.currentVersions).toEqual({
+        config: newestConfig.id,
+        instructions: "v_tie_z",
+        companyName: newestName.id,
+        whatsappPhoneNumberId: null,
+      });
+
+      const versionQueries = queries.filter((sql) =>
+        sql.includes('"CompanySettingsVersion"'),
+      );
+      expect(versionQueries).toHaveLength(1);
+    } finally {
+      await loggedDb.$disconnect();
+    }
+
+    const listed = await request(app)
+      .get("/internal/settings/versions")
+      .set(operator)
+      .expect(200);
+    const currentFromList = Object.fromEntries(
+      listed.body.versions
+        .filter((version: { current: boolean }) => version.current)
+        .map((version: { kind: string; id: string }) => [
+          version.kind,
+          version.id,
+        ]),
+    );
+    expect(currentFromList).toEqual({
+      config: newestConfig.id,
+      instructions: "v_tie_z",
+      companyName: newestName.id,
+    });
   });
 });
 
