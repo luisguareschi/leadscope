@@ -42,6 +42,18 @@ describe("sentFilesAfterReplyIndex", () => {
         "Mirá https://altamira.uy/p?id=1 ¿Te gusta?",
       ]),
     ).toBe(0);
+    expect(
+      sentFilesAfterReplyIndex([
+        "Te paso el brochure.",
+        "¿Ya viste https://altamira.uy/proyectos?",
+      ]),
+    ).toBe(0);
+    expect(
+      sentFilesAfterReplyIndex([
+        "Te paso el brochure.",
+        "Did you check https://altamira.uy/proyectos?",
+      ]),
+    ).toBe(0);
   });
 });
 

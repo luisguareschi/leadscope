@@ -4,7 +4,9 @@ export type OutboundStep<TFile> =
 
 /** A `?` inside a link (a query string) does not make a bubble a question. */
 function hasQuestion(text: string): boolean {
-  return text.replace(/https?:\/\/\S+/gi, "").includes("?");
+  return /[¿?]/.test(
+    text.replace(/https?:\/\/[^\s]*?(?=[?!.,;:)"'\]>]*(?:\s|$))/gi, ""),
+  );
 }
 
 /**

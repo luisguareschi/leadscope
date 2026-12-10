@@ -556,11 +556,29 @@ describe("the panel's test chat (Probar asistente)", () => {
   ])(
     "says which bubble the files follow, as on WhatsApp, when the turn $turn",
     async ({ replies, after }) => {
-      ctx.llm.push({ replies });
+      const brochure = await db.knowledgeFile.create({
+        data: {
+          companyId,
+          name: "Brochure.pdf",
+          nameKey: "brochure.pdf",
+          format: "pdf",
+          mimeType: "application/pdf",
+          sizeBytes: 100,
+          sha256: "b1",
+          text: "Brochure",
+          charCount: 8,
+          visibility: "public",
+          storagePath: `${companyId}/brochure.pdf`,
+        },
+      });
+      ctx.llm.push({ replies, sendFileIds: [brochure.id] });
       const response = await turn({
         messages: [{ role: "lead", body: "Pásame el brochure" }],
       }).expect(200);
       expect(response.body.replies).toEqual(replies);
+      expect(response.body.sentFiles).toEqual([
+        { id: brochure.id, path: "Brochure.pdf", format: "pdf" },
+      ]);
       expect(response.body.sentFilesAfterIndex).toBe(after);
     },
   );

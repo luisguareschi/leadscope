@@ -582,6 +582,45 @@ describe("public files before the closing question", () => {
       expect(thread.lastMessagePreview).toBe("¿Es para vivir o para invertir?");
     },
   );
+
+  it("keeps a sent file and flags needsHuman when the closing question fails to send", async () => {
+    const channel = new FakeChannel();
+    const originalSendText = channel.sendText.bind(channel);
+    let textCalls = 0;
+    channel.sendText = async (input) => {
+      textCalls += 1;
+      if (textCalls === 2) throw new ChannelError("rate limited", 429, 429);
+      return originalSendText(input);
+    };
+    ctx = createTestContext({
+      now: () => now,
+      integrations: { channelFor: () => channel },
+    });
+    const pdf = await publicPdf();
+    const threadId = await leadWrites("Pásame el brochure");
+    ctx.llm.push({
+      replies: ["Aquí tienes el brochure.", "¿Es para vivir o para invertir?"],
+      sendFileIds: [pdf.id],
+    });
+
+    await expect(processThread(ctx, threadId)).resolves.toBe("send_failed");
+
+    expect(sends(channel)).toEqual([
+      "Aquí tienes el brochure.",
+      "[document] Brochure.pdf",
+    ]);
+    const stored = await outbound(threadId);
+    expect(stored.map((m) => [m.type, m.status])).toEqual([
+      ["text", "sent"],
+      ["document", "sent"],
+      ["text", "failed"],
+    ]);
+    const thread = await db.thread.findUniqueOrThrow({
+      where: { id: threadId },
+    });
+    expect(thread.needsHuman).toBe(true);
+    expect(thread.needsHumanReason).toContain("send_failed");
+  });
 });
 
 describe("automatic 24h follow-ups, no_response sweep, and CRM consistency (LUI-17, LUI-18, LUI-20)", () => {
