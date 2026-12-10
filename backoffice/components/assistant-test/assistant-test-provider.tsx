@@ -130,6 +130,15 @@ export function AssistantTestProvider({ children }: { children: ReactNode }) {
         const parts = response.replies?.length
           ? response.replies
           : [response.reply];
+        // The files show under the bubble WhatsApp sends them after: before a closing question.
+        const raw = response.sentFilesAfterIndex;
+        const fileAnchorIndex =
+          raw !== undefined &&
+          Number.isInteger(raw) &&
+          raw >= 0 &&
+          raw < parts.length
+            ? raw
+            : parts.length - 1;
         const assistantMessages: TestChatMessage[] = parts.map(
           (part, index) => {
             const isLast = index === parts.length - 1;
@@ -138,11 +147,13 @@ export function AssistantTestProvider({ children }: { children: ReactNode }) {
               role: "assistant",
               body: part,
               sentAt,
+              ...(index === fileAnchorIndex && response.sentFiles.length > 0
+                ? { sentFiles: response.sentFiles }
+                : {}),
               ...(isLast
                 ? {
                     modelReply: response.modelReply,
                     stoppedReason: response.stoppedReason,
-                    sentFiles: response.sentFiles,
                   }
                 : {}),
             };
