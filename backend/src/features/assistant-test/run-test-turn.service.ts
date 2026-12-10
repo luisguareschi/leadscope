@@ -8,6 +8,7 @@ import { callModel } from "../../conversation/process-thread.js";
 import { loadSystemPrompt } from "../../conversation/system-prompt.js";
 import { rulesFor } from "../../conversation/turn-rules.js";
 import { buildChatTurns } from "../../engine/history.js";
+import { sentFilesAfterReplyIndex } from "../../engine/outbound-order.js";
 import type { PromptThread } from "../../engine/prompt.js";
 import { decideTurn } from "../../engine/turn.js";
 import type {
@@ -50,6 +51,8 @@ export type TestTurnResponse = {
   modelReply: string | null;
   /** Public files from Conocimiento that the assistant would send on this turn. */
   sentFiles: Array<{ id: string; path: string; format: string }>;
+  /** Index in `replies` of the bubble the files go out right after, as on WhatsApp. */
+  sentFilesAfterIndex: number;
   lead: TestLead;
   model: {
     intent: Intent;
@@ -183,6 +186,7 @@ export async function runTestTurn(
     replies: decision.replies,
     modelReply,
     sentFiles,
+    sentFilesAfterIndex: sentFilesAfterReplyIndex(decision.replies),
     lead: {
       state: decision.state,
       stage: decision.stage,

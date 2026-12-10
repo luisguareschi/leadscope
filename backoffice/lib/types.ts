@@ -703,6 +703,8 @@ export type TestTurnResponse = {
   modelReply: string | null;
   /** Public files from Conocimiento that the assistant would send on this turn. */
   sentFiles: Array<{ id: string; path: string; format: string }>;
+  /** Index in `replies` of the bubble the files go out right after, as on WhatsApp. */
+  sentFilesAfterIndex?: number;
   lead: TestLead;
   model: {
     intent: "continue" | "qualified" | "not_interested" | "disqualified";

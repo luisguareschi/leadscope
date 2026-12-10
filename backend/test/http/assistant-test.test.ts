@@ -532,4 +532,36 @@ describe("the panel's test chat (Probar asistente)", () => {
       "Hola, soy Sofía.\n\nTenemos unidades de 2 dormitorios desde USD 120.000.\n\n¿Es para vivir o invertir?",
     );
   });
+
+  it.each([
+    {
+      turn: "ends on a question",
+      replies: [
+        "Hola, soy Sofía.",
+        "Aquí tienes el brochure.",
+        "¿Es para vivir?",
+      ],
+      after: 1,
+    },
+    {
+      turn: "does not end on a question",
+      replies: ["Hola, soy Sofía.", "Aquí tienes el brochure."],
+      after: 1,
+    },
+    {
+      turn: "is a single bubble",
+      replies: ["Aquí tienes el brochure, ¿es para vivir?"],
+      after: 0,
+    },
+  ])(
+    "says which bubble the files follow, as on WhatsApp, when the turn $turn",
+    async ({ replies, after }) => {
+      ctx.llm.push({ replies });
+      const response = await turn({
+        messages: [{ role: "lead", body: "Pásame el brochure" }],
+      }).expect(200);
+      expect(response.body.replies).toEqual(replies);
+      expect(response.body.sentFilesAfterIndex).toBe(after);
+    },
+  );
 });
