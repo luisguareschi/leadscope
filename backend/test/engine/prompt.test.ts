@@ -350,6 +350,19 @@ describe("file descriptions and document priority", () => {
     expect(section).not.toContain("Never share or mention internal");
   });
 
+  it("tells the model a file goes out this turn, before a closing question", () => {
+    const section = formatSendableFiles([
+      { id: "file-1", path: "Brochure.pdf", format: "pdf", description: null },
+    ]);
+    expect(section).toContain(
+      "Every file in sendFileIds is sent automatically in this same turn",
+    );
+    expect(section).toContain("never as an offer to send it later");
+    expect(section).toContain(
+      "put that question alone in the last item of replies, so the file arrives before it",
+    );
+  });
+
   it("lets specific price or availability lists override newer general brochures", () => {
     const rules = buildPlatformRules(config, COMPANY);
     expect(rules).toContain(

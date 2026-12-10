@@ -6,6 +6,7 @@ import {
   type HistoryMessage,
   type ImageAttachment,
 } from "../engine/history.js";
+import { orderOutboundSteps } from "../engine/outbound-order.js";
 import {
   buildTurnContext,
   type KnowledgeDocument,
@@ -53,6 +54,9 @@ const MAX_IMAGES_PER_TURN = 3;
 export function interMessageDelayMs(nextBody: string): number {
   return Math.min(1_400, Math.max(500, 350 + nextBody.length * 8));
 }
+
+/** Pause after a file, so WhatsApp shows it before the next send lands. */
+export const POST_MEDIA_DELAY_MS = 1_500;
 
 function sameCollected(a: Collected, b: Collected): boolean {
   const keys = Object.keys(a);
@@ -312,81 +316,39 @@ async function askModel(
   }
 }
 
-/** Sends public KnowledgeFiles requested by the model via `sendFileIds`. Internal files are never sent. */
-async function sendPublicFiles(
+type PublicFile = {
+  id: string;
+  name: string;
+  mimeType: string;
+  storagePath: string;
+};
+
+/**
+ * The public KnowledgeFiles the model asked to send via `sendFileIds`, in its order. Internal
+ * files, and files of another company, are never sent.
+ */
+async function loadPublicFiles(
   ctx: AppContext,
-  company: LoadedCompany,
-  thread: Thread,
-  channel: Channel,
+  companyId: string,
   fileIds: string[],
-): Promise<void> {
-  if (fileIds.length === 0) return;
+): Promise<PublicFile[]> {
+  if (fileIds.length === 0) return [];
   const rows = await ctx.db.knowledgeFile.findMany({
     where: {
       id: { in: fileIds },
-      companyId: company.id,
+      companyId,
       visibility: "public",
       storagePath: { not: null },
     },
-    select: {
-      id: true,
-      name: true,
-      mimeType: true,
-      storagePath: true,
-    },
+    select: { id: true, name: true, mimeType: true, storagePath: true },
   });
   const byId = new Map(rows.map((row) => [row.id, row]));
-  for (const id of fileIds) {
+  return fileIds.flatMap((id) => {
     const file = byId.get(id);
-    if (!file?.storagePath) continue;
-    let kind: "image" | "document" = whatsappMediaKind(file.mimeType, 0);
-    let waMessageId: string | null = null;
-    let sendError: string | null = null;
-    try {
-      const stored = await ctx.storage.download(file.storagePath);
-      const mimeType = file.mimeType || stored.contentType;
-      kind = whatsappMediaKind(mimeType, stored.data.length);
-      ({ waMessageId } = await channel.sendMedia({
-        ...whatsappRecipientFor(thread),
-        kind,
-        data: stored.data,
-        mimeType,
-        fileName: file.name,
-      }));
-    } catch (error) {
-      sendError = error instanceof Error ? error.message : String(error);
-      ctx.logger.error(
-        { err: error, threadId: thread.id, companyId: company.id, fileId: id },
-        "failed to send public knowledge file",
-      );
-    }
-    const sentAt = ctx.now();
-    await ctx.db.$transaction([
-      ctx.db.message.create({
-        data: {
-          companyId: company.id,
-          threadId: thread.id,
-          direction: "outbound",
-          type: kind,
-          body: "",
-          mediaPath: file.storagePath,
-          mediaMimeType: file.mimeType,
-          mediaFileName: file.name,
-          waMessageId,
-          status: sendError ? "failed" : "sent",
-          error: sendError?.slice(0, 500) ?? null,
-          sentAt,
-        },
-      }),
-      ctx.db.thread.update({
-        where: { id: thread.id },
-        data: {
-          lastMessageAt: sentAt,
-          lastMessagePreview: messagePreview(kind, file.name),
-        },
-      }),
-    ]);
-  }
+    return file?.storagePath
+      ? [{ ...file, storagePath: file.storagePath }]
+      : [];
+  });
 }
 
 /** How many times a turn may drop its unsent reply to answer messages that arrived meanwhile. */
@@ -565,22 +527,50 @@ async function runTurn(
     }
   }
 
-  type AttemptedBubble = {
-    body: string;
+  const publicFiles = await loadPublicFiles(
+    ctx,
+    company.id,
+    decision.sendFileIds,
+  );
+  const steps = orderOutboundSteps(decision.replies, publicFiles);
+
+  type Attempt = {
     waMessageId: string | null;
     status: "sent" | "failed";
     error: string | null;
     sentAt: Date;
   };
-  const attempted: AttemptedBubble[] = [];
+  type AttemptedStep =
+    | (Attempt & { kind: "text"; body: string })
+    | (Attempt & {
+        kind: "file";
+        mediaKind: "image" | "document";
+        mediaPath: string;
+        mediaMimeType: string | null;
+        mediaFileName: string;
+      });
+  const attempted: AttemptedStep[] = [];
   let sendError: string | null = null;
-  let interruptedByPause = false;
-  let interruptedByInbound = false;
-  let lastBubbleTimeMs = 0;
+  let lastSentAtMs = 0;
+  // Strictly monotonic, so `orderBy: { sentAt: "asc" }` keeps the send order even when a frozen
+  // clock returns the same instant.
+  const nextSentAt = () => {
+    const nowMs = ctx.now().getTime();
+    lastSentAtMs = nowMs <= lastSentAtMs ? lastSentAtMs + 1 : nowMs;
+    return new Date(lastSentAtMs);
+  };
 
-  for (const [index, body] of decision.replies.entries()) {
+  for (const [index, step] of steps.entries()) {
     if (index > 0) {
-      await ctx.sleep(interMessageDelayMs(body));
+      const afterFile = steps[index - 1]!.kind === "file";
+      const delayMs = afterFile
+        ? step.kind === "text"
+          ? Math.max(POST_MEDIA_DELAY_MS, interMessageDelayMs(step.body))
+          : POST_MEDIA_DELAY_MS
+        : interMessageDelayMs(
+            step.kind === "text" ? step.body : step.file.name,
+          );
+      await ctx.sleep(delayMs);
       const midCheck = await ctx.db.thread.findUnique({
         where: { id: threadId },
         select: {
@@ -591,51 +581,76 @@ async function runTurn(
       if (!midCheck) {
         return "silenced";
       }
-      if (midCheck.paused || midCheck.company.assistantPaused) {
-        interruptedByPause = true;
-        break;
-      }
+      if (midCheck.paused || midCheck.company.assistantPaused) break;
       // The lead wrote again: the rest of this reply is stale. The new message stays unhandled,
       // so the next turn answers it with everything sent so far.
-      if (await hasNewerInbound(ctx, threadId, pendingIds)) {
-        interruptedByInbound = true;
+      if (await hasNewerInbound(ctx, threadId, pendingIds)) break;
+    }
+
+    if (step.kind === "text") {
+      let waMessageId: string | null = null;
+      let bubbleError: string | null = null;
+      try {
+        ({ waMessageId } = await channel.sendText({
+          ...whatsappRecipientFor(thread),
+          body: step.body,
+        }));
+      } catch (error) {
+        bubbleError = error instanceof Error ? error.message : String(error);
+        ctx.logger.error(
+          { err: error, threadId, companyId: company.id, stepIndex: index },
+          "whatsapp send failed",
+        );
+      }
+      attempted.push({
+        kind: "text",
+        body: step.body,
+        waMessageId,
+        status: bubbleError ? "failed" : "sent",
+        error: bubbleError?.slice(0, 500) ?? null,
+        sentAt: nextSentAt(),
+      });
+      if (bubbleError) {
+        sendError = bubbleError;
         break;
       }
+      continue;
     }
 
+    // A file that fails is recorded as failed, and the turn goes on: the lead still gets the rest.
+    const { file } = step;
+    let mediaKind = whatsappMediaKind(file.mimeType, 0);
     let waMessageId: string | null = null;
-    let bubbleError: string | null = null;
+    let fileError: string | null = null;
     try {
-      ({ waMessageId } = await channel.sendText({
+      const stored = await ctx.storage.download(file.storagePath);
+      const mimeType = file.mimeType || stored.contentType;
+      mediaKind = whatsappMediaKind(mimeType, stored.data.length);
+      ({ waMessageId } = await channel.sendMedia({
         ...whatsappRecipientFor(thread),
-        body,
+        kind: mediaKind,
+        data: stored.data,
+        mimeType,
+        fileName: file.name,
       }));
     } catch (error) {
-      bubbleError = error instanceof Error ? error.message : String(error);
+      fileError = error instanceof Error ? error.message : String(error);
       ctx.logger.error(
-        { err: error, threadId, companyId: company.id, bubbleIndex: index },
-        "whatsapp send failed",
+        { err: error, threadId, companyId: company.id, fileId: file.id },
+        "failed to send public knowledge file",
       );
     }
-
-    // Keep timestamps strictly monotonic so `orderBy: { sentAt: "asc" }` preserves bubble order
-    // even when a frozen clock returns the same instant.
-    const nowMs = ctx.now().getTime();
-    const sentAtMs =
-      index > 0 && nowMs <= lastBubbleTimeMs ? lastBubbleTimeMs + 1 : nowMs;
-    lastBubbleTimeMs = sentAtMs;
     attempted.push({
-      body,
+      kind: "file",
+      mediaKind,
+      mediaPath: file.storagePath,
+      mediaMimeType: file.mimeType,
+      mediaFileName: file.name,
       waMessageId,
-      status: bubbleError ? "failed" : "sent",
-      error: bubbleError?.slice(0, 500) ?? null,
-      sentAt: new Date(sentAtMs),
+      status: fileError ? "failed" : "sent",
+      error: fileError?.slice(0, 500) ?? null,
+      sentAt: nextSentAt(),
     });
-
-    if (bubbleError) {
-      sendError = bubbleError;
-      break;
-    }
   }
 
   const lastAttempt = attempted.at(-1)!;
@@ -663,18 +678,25 @@ async function runTurn(
   const callTimeChanged = decision.fields.callTime !== thread.callTime;
 
   const txOps: Prisma.PrismaPromise<unknown>[] = [
-    ...attempted.map((bubble) =>
+    ...attempted.map((step) =>
       ctx.db.message.create({
         data: {
           companyId: company.id,
           threadId,
           direction: "outbound",
-          type: "text",
-          body: bubble.body,
-          waMessageId: bubble.waMessageId,
-          status: bubble.status,
-          error: bubble.error,
-          sentAt: bubble.sentAt,
+          ...(step.kind === "text"
+            ? { type: "text", body: step.body }
+            : {
+                type: step.mediaKind,
+                body: "",
+                mediaPath: step.mediaPath,
+                mediaMimeType: step.mediaMimeType,
+                mediaFileName: step.mediaFileName,
+              }),
+          waMessageId: step.waMessageId,
+          status: step.status,
+          error: step.error,
+          sentAt: step.sentAt,
         },
       }),
     ),
@@ -705,7 +727,10 @@ async function runTurn(
       },
       data: {
         lastMessageAt: sentAt,
-        lastMessagePreview: messagePreview("text", lastAttempt.body),
+        lastMessagePreview:
+          lastAttempt.kind === "text"
+            ? messagePreview("text", lastAttempt.body)
+            : messagePreview(lastAttempt.mediaKind, lastAttempt.mediaFileName),
       },
     }),
   ];
@@ -744,15 +769,6 @@ async function runTurn(
     ...usageWrites(),
   );
   const txResults = await ctx.db.$transaction(txOps);
-
-  if (
-    !sendError &&
-    !interruptedByPause &&
-    !interruptedByInbound &&
-    decision.sendFileIds.length > 0
-  ) {
-    await sendPublicFiles(ctx, company, thread, channel, decision.sendFileIds);
-  }
 
   // In the background: the next turn of this thread must not wait for HubSpot or push.
   if (crmAction) ctx.crm.schedule(threadId);

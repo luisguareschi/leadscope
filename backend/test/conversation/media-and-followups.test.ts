@@ -1,9 +1,19 @@
 import request from "supertest";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../../src/app.js";
-import { recordInboundMessage } from "../../src/conversation/inbound.js";
-import { processThread } from "../../src/conversation/process-thread.js";
+import {
+  messagePreview,
+  recordInboundMessage,
+} from "../../src/conversation/inbound.js";
+import {
+  POST_MEDIA_DELAY_MS,
+  processThread,
+} from "../../src/conversation/process-thread.js";
 import { sweepOnce } from "../../src/conversation/sweeper.js";
+import {
+  ChannelError,
+  FakeChannel,
+} from "../../src/integrations/whatsapp/channel.js";
 import {
   baseConfig,
   createCompany,
@@ -354,6 +364,224 @@ describe("media sending from bot and panel (LUI-21)", () => {
       .expect(200);
     expect(Buffer.compare(downloaded.body, pdfBytes)).toBe(0);
   });
+});
+
+describe("public files before the closing question", () => {
+  async function publicPdf(options: { uploaded?: boolean } = {}) {
+    const storagePath = `${companyId}/brochure.pdf`;
+    if (options.uploaded !== false)
+      await ctx.storage.upload(
+        storagePath,
+        makePdf("Brochure"),
+        "application/pdf",
+      );
+    return db.knowledgeFile.create({
+      data: {
+        companyId,
+        name: "Brochure.pdf",
+        nameKey: "brochure.pdf",
+        format: "pdf",
+        mimeType: "application/pdf",
+        sizeBytes: 100,
+        sha256: "brochure",
+        text: "Brochure",
+        charCount: 8,
+        visibility: "public",
+        storagePath,
+      },
+    });
+  }
+
+  async function leadWrites(body: string): Promise<string> {
+    const recorded = await recordInboundMessage(
+      ctx,
+      inbound(phoneNumberId, { body, sentAt: now }),
+    );
+    if (recorded.status !== "recorded") throw new Error(recorded.status);
+    return recorded.threadId;
+  }
+
+  function outbound(threadId: string) {
+    return db.message.findMany({
+      where: { threadId, direction: "outbound" },
+      orderBy: [{ sentAt: "asc" }, { createdAt: "asc" }],
+    });
+  }
+
+  const sends = (channel: FakeChannel) =>
+    channel.sent.map((sent) =>
+      sent.kind === "text" ? sent.body : `[${sent.kind}] ${sent.fileName}`,
+    );
+
+  it("sends the file after the answer and before the closing question, and stores that order", async () => {
+    const delays: number[] = [];
+    ctx = createTestContext({
+      now: () => now,
+      sleep: async (ms) => {
+        delays.push(ms);
+      },
+    });
+    const pdf = await publicPdf();
+    const threadId = await leadWrites("Hola, ¿tienen brochure?");
+    ctx.llm.push({
+      replies: [
+        "¡Hola! Soy Sofía.",
+        "Aquí tienes el brochure de Tres Cruces.",
+        "¿Es para vivir o para invertir?",
+      ],
+      sendFileIds: [pdf.id],
+    });
+
+    await expect(processThread(ctx, threadId)).resolves.toBe("replied");
+
+    expect(sends(ctx.integrations.fakes.channel)).toEqual([
+      "¡Hola! Soy Sofía.",
+      "Aquí tienes el brochure de Tres Cruces.",
+      "[document] Brochure.pdf",
+      "¿Es para vivir o para invertir?",
+    ]);
+    // The pause after the file lets WhatsApp show it before the question lands.
+    expect(delays).toHaveLength(3);
+    expect(delays[2]).toBeGreaterThanOrEqual(POST_MEDIA_DELAY_MS);
+
+    const stored = await outbound(threadId);
+    expect(stored.map((m) => [m.type, m.body, m.mediaFileName])).toEqual([
+      ["text", "¡Hola! Soy Sofía.", null],
+      ["text", "Aquí tienes el brochure de Tres Cruces.", null],
+      ["document", "", "Brochure.pdf"],
+      ["text", "¿Es para vivir o para invertir?", null],
+    ]);
+    // Strictly ascending even under the frozen clock.
+    const times = stored.map((m) => m.sentAt.getTime());
+    expect(times.every((t, i) => i === 0 || t > times[i - 1]!)).toBe(true);
+    const thread = await db.thread.findUniqueOrThrow({
+      where: { id: threadId },
+    });
+    expect(thread.lastMessagePreview).toBe("¿Es para vivir o para invertir?");
+  });
+
+  it("sends the file last when the turn does not end on a question", async () => {
+    const pdf = await publicPdf();
+    const threadId = await leadWrites("Pásame el brochure");
+    ctx.llm.push({
+      replies: ["¡Hola! Soy Sofía.", "Aquí tienes el brochure."],
+      sendFileIds: [pdf.id],
+    });
+
+    await expect(processThread(ctx, threadId)).resolves.toBe("replied");
+
+    expect(sends(ctx.integrations.fakes.channel)).toEqual([
+      "¡Hola! Soy Sofía.",
+      "Aquí tienes el brochure.",
+      "[document] Brochure.pdf",
+    ]);
+    const thread = await db.thread.findUniqueOrThrow({
+      where: { id: threadId },
+    });
+    expect(thread.lastMessagePreview).toBe(
+      messagePreview("document", "Brochure.pdf"),
+    );
+  });
+
+  it.each([
+    { interrupt: "a pause", at: "after the file", sleep: 2 },
+    { interrupt: "a pause", at: "before the file", sleep: 1 },
+    { interrupt: "a newer lead message", at: "after the file", sleep: 2 },
+    { interrupt: "a newer lead message", at: "before the file", sleep: 1 },
+  ])(
+    "stops the rest of the turn on $interrupt $at",
+    async ({ interrupt, sleep }) => {
+      let threadIdRef = "";
+      let sleeps = 0;
+      ctx = createTestContext({
+        now: () => now,
+        sleep: async () => {
+          sleeps += 1;
+          if (sleeps !== sleep) return;
+          if (interrupt === "a pause") {
+            await db.thread.update({
+              where: { id: threadIdRef },
+              data: { paused: true, pausedAt: now },
+            });
+          } else {
+            await leadWrites("Perdón, una cosa más");
+          }
+        },
+      });
+      const pdf = await publicPdf();
+      threadIdRef = await leadWrites("Pásame el brochure");
+      ctx.llm.push({
+        replies: [
+          "Aquí tienes el brochure.",
+          "¿Es para vivir o para invertir?",
+        ],
+        sendFileIds: [pdf.id],
+      });
+
+      await expect(processThread(ctx, threadIdRef)).resolves.toBe("replied");
+
+      expect(sends(ctx.integrations.fakes.channel)).toEqual(
+        sleep === 2
+          ? ["Aquí tienes el brochure.", "[document] Brochure.pdf"]
+          : ["Aquí tienes el brochure."],
+      );
+      expect(
+        (await outbound(threadIdRef)).map((m) => m.mediaFileName ?? m.body),
+      ).toEqual(
+        sleep === 2
+          ? ["Aquí tienes el brochure.", "Brochure.pdf"]
+          : ["Aquí tienes el brochure."],
+      );
+    },
+  );
+
+  it.each([
+    { failure: "cannot be downloaded", failsTo: "download" },
+    { failure: "is refused by WhatsApp", failsTo: "send" },
+  ])(
+    "records a file that $failure as failed and still asks the closing question",
+    async ({ failsTo }) => {
+      const channel = new FakeChannel();
+      channel.sendMedia = async () => {
+        throw new ChannelError("media rejected", 400, 400);
+      };
+      if (failsTo === "send")
+        ctx = createTestContext({
+          now: () => now,
+          integrations: { channelFor: () => channel },
+        });
+      const usedChannel =
+        failsTo === "send" ? channel : ctx.integrations.fakes.channel;
+      const pdf = await publicPdf({ uploaded: failsTo === "send" });
+      const threadId = await leadWrites("Pásame el brochure");
+      ctx.llm.push({
+        replies: [
+          "Aquí tienes el brochure.",
+          "¿Es para vivir o para invertir?",
+        ],
+        sendFileIds: [pdf.id],
+      });
+
+      await expect(processThread(ctx, threadId)).resolves.toBe("replied");
+
+      expect(sends(usedChannel)).toEqual([
+        "Aquí tienes el brochure.",
+        "¿Es para vivir o para invertir?",
+      ]);
+      const stored = await outbound(threadId);
+      expect(stored.map((m) => [m.type, m.status])).toEqual([
+        ["text", "sent"],
+        ["document", "failed"],
+        ["text", "sent"],
+      ]);
+      expect(stored[1]!.error).toBeTruthy();
+      const thread = await db.thread.findUniqueOrThrow({
+        where: { id: threadId },
+      });
+      expect(thread.needsHuman).toBe(false);
+      expect(thread.lastMessagePreview).toBe("¿Es para vivir o para invertir?");
+    },
+  );
 });
 
 describe("automatic 24h follow-ups, no_response sweep, and CRM consistency (LUI-17, LUI-18, LUI-20)", () => {

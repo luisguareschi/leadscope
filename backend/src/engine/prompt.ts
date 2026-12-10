@@ -89,7 +89,8 @@ export function formatSendableFiles(files: SendableFile[]): string {
     .join("\n");
   return `# Public files you may send to the lead
 Only the files listed below may be sent to the lead as file attachments. Never attach internal documents or mention internal filenames or a knowledge base; you may and should use the facts, prices, and availability from <knowledge> to answer the lead's questions.
-When a lead asks for a brochure, catalog, photo, document, or material that matches one of these files (or when sending it directly helps answer their question), include its exact id in submit_turn.sendFileIds (at most 2 per turn) and briefly mention it in your reply. Otherwise return an empty array [].
+When a lead asks for a brochure, catalog, photo, document, or material that matches one of these files (or when sending it directly helps answer their question), include its exact id in submit_turn.sendFileIds (at most 2 per turn). Otherwise return an empty array [].
+Every file in sendFileIds is sent automatically in this same turn, right after your answer. Mention it briefly in the present tense, as something you are sharing now (like "here is the brochure"), never as an offer to send it later or a question about whether to send it. If you also ask the lead a question, put that question alone in the last item of replies, so the file arrives before it.
 <sendable_files>
 ${items}
 </sendable_files>`;
