@@ -1019,6 +1019,123 @@ describe("WhatsApp image compression and outbound failure reporting", () => {
     );
   });
 
+  it("stores uploaded Conocimiento WebP as .jpg with matching download headers and keeps legacy stored WebP downloadable", async () => {
+    const webpBytes = await sharp({
+      create: {
+        width: 48,
+        height: 48,
+        channels: 4,
+        background: { r: 60, g: 140, b: 90, alpha: 1 },
+      },
+    })
+      .webp()
+      .toBuffer();
+
+    const uploaded = await request(app)
+      .post("/internal/knowledge/files")
+      .set(asAna)
+      .attach("file", webpBytes, "Render.webp")
+      .expect(201);
+    expect(uploaded.body.file).toMatchObject({
+      name: "Render.jpg",
+      format: "jpg",
+      mimeType: "image/jpeg",
+      visibility: "public",
+    });
+
+    const dlKnowledge = await request(app)
+      .get(`/internal/knowledge/files/${uploaded.body.file.id}/download`)
+      .set(asAna)
+      .expect(200);
+    expect(dlKnowledge.headers["content-type"]).toContain("image/jpeg");
+    expect(dlKnowledge.headers["content-disposition"]).toContain("Render.jpg");
+
+    const reuploaded = await request(app)
+      .post("/internal/knowledge/files")
+      .set(asAna)
+      .attach("file", webpBytes, "Render.webp")
+      .expect(200);
+    expect(reuploaded.body).toMatchObject({
+      replaced: true,
+      file: { id: uploaded.body.file.id, name: "Render.jpg" },
+    });
+
+    // Legacy KnowledgeFile already stored as raw WebP before this PR: WhatsApp gets JPEG,
+    // while panel media download serves the stored WebP bytes with image/webp.
+    const legacyPath = `${companyId}/knowledge/legacy-render.webp`;
+    await ctx.storage.upload(legacyPath, webpBytes, "image/webp");
+    const legacyWebp = await db.knowledgeFile.create({
+      data: {
+        companyId,
+        name: "LegacyRender.webp",
+        nameKey: "legacyrender.webp",
+        format: "webp",
+        mimeType: "image/webp",
+        sizeBytes: webpBytes.length,
+        sha256: "legacy-webp-1",
+        text: "",
+        charCount: 0,
+        visibility: "public",
+        includeInPrompt: false,
+        storagePath: legacyPath,
+      },
+    });
+
+    ctx.llm.push({
+      replies: ["Te envío el render."],
+      sendFileIds: [legacyWebp.id],
+    });
+    const rec = await recordInboundMessage(
+      ctx,
+      inbound(phoneNumberId, {
+        waMessageId: "wamid.legacy-webp-1",
+        body: "Mostrame el render",
+        sentAt: now,
+      }),
+    );
+    if (rec.status !== "recorded") throw new Error(rec.status);
+    await expect(processThread(ctx, rec.threadId)).resolves.toBe("replied");
+
+    expect(ctx.integrations.fakes.channel.sent.at(-1)).toMatchObject({
+      kind: "image",
+      mimeType: "image/jpeg",
+      fileName: "LegacyRender.jpg",
+    });
+    const botMsg = await db.message.findFirstOrThrow({
+      where: { threadId: rec.threadId, type: "image" },
+    });
+    expect(botMsg.mediaMimeType).toBe("image/webp");
+    expect(botMsg.mediaFileName).toBe("LegacyRender.webp");
+    const dlBotMsg = await request(app)
+      .get(`/internal/threads/${rec.threadId}/messages/${botMsg.id}/media`)
+      .set(asAna)
+      .expect(200);
+    expect(dlBotMsg.headers["content-type"]).toContain("image/webp");
+
+    const manualRes = await request(app)
+      .post(`/internal/threads/${rec.threadId}/messages`)
+      .set(asAna)
+      .send({ knowledgeFileId: legacyWebp.id })
+      .expect(201);
+    expect(manualRes.body.message).toMatchObject({
+      type: "image",
+      status: "sent",
+      media: { mimeType: "image/webp", fileName: "LegacyRender.webp" },
+    });
+    expect(ctx.integrations.fakes.channel.sent.at(-1)).toMatchObject({
+      kind: "image",
+      mimeType: "image/jpeg",
+      fileName: "LegacyRender.jpg",
+    });
+    const dlManualMsg = await request(app)
+      .get(
+        `/internal/threads/${rec.threadId}/messages/${manualRes.body.message.id}/media`,
+      )
+      .set(asAna)
+      .expect(200);
+    expect(dlManualMsg.headers["content-type"]).toContain("image/webp");
+  });
+
   it("reports outbound WhatsApp send failures to Sentry across bot, follow-up, and manual sends", async () => {
     const channel = new FakeChannel();
     const mediaErr = new ChannelError(

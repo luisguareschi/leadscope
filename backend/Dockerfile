@@ -14,6 +14,7 @@ RUN npm run build && npm prune --omit=dev && npm cache clean --force
 
 FROM base
 ENV NODE_ENV=production
+ENV MALLOC_ARENA_MAX=2
 COPY --from=build /app/package.json /app/prisma.config.ts ./
 COPY --from=build /app/prisma ./prisma
 COPY --from=build /app/node_modules ./node_modules

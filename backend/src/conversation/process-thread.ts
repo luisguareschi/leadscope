@@ -631,18 +631,19 @@ async function runTurn(
     let mediaKind: "image" | "document" = isWhatsappImageMime(file.mimeType)
       ? "image"
       : "document";
-    let mediaMimeType: string | null = file.mimeType;
+    let storedMimeType: string | null = file.mimeType;
     let waMessageId: string | null = null;
     let fileError: string | null = null;
     try {
       const stored = await ctx.storage.download(file.storagePath);
+      const sourceMimeType = file.mimeType || stored.contentType;
+      storedMimeType = sourceMimeType;
       const prepared = await prepareOutboundMedia({
         data: stored.data,
-        mimeType: file.mimeType || stored.contentType,
+        mimeType: sourceMimeType,
         fileName: file.name,
       });
       mediaKind = prepared.kind;
-      mediaMimeType = prepared.mimeType;
       ({ waMessageId } = await channel.sendMedia({
         ...whatsappRecipientFor(thread),
         kind: prepared.kind,
@@ -667,7 +668,7 @@ async function runTurn(
       kind: "file",
       mediaKind,
       mediaPath: file.storagePath,
-      mediaMimeType,
+      mediaMimeType: storedMimeType,
       mediaFileName: file.name,
       waMessageId,
       status: fileError ? "failed" : "sent",

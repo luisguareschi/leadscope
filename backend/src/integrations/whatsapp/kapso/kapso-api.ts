@@ -56,6 +56,22 @@ export async function kapsoRequest(
   };
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function nonEmptyString(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function errorCodeOf(value: unknown): number | string | undefined {
+  return typeof value === "number" || typeof value === "string"
+    ? value
+    : undefined;
+}
+
 /**
  * Kapso returns Meta-style errors (`{ error: { message, code } }`) from the WhatsApp API and
  * plain ones (`{ error: "…", code: "insufficient_credits" }`) for its own checks.
@@ -66,30 +82,27 @@ export function kapsoErrorOf(
   message: string;
   code?: number | string;
 } {
-  const json = (response.json ?? {}) as {
-    error?:
-      | string
-      | {
-          message?: string;
-          code?: number | string;
-          error_data?: { details?: string };
-          error_user_msg?: string;
-        };
-    code?: number | string;
-    message?: string;
-  };
-  if (typeof json.error === "string") {
-    return { message: json.error, code: json.code };
+  const json = isRecord(response.json) ? response.json : {};
+  const topCode = errorCodeOf(json.code);
+  const plainError = nonEmptyString(json.error);
+  if (plainError) {
+    return { message: plainError, code: topCode };
   }
+  const errorObj = isRecord(json.error) ? json.error : undefined;
+  const errorData = isRecord(errorObj?.error_data)
+    ? errorObj.error_data
+    : undefined;
   const base =
-    json.error?.message ?? json.message ?? `Kapso returned ${response.status}`;
+    nonEmptyString(errorObj?.message) ??
+    nonEmptyString(json.message) ??
+    `Kapso returned ${response.status}`;
   const detail =
-    json.error?.error_data?.details?.trim() ||
-    json.error?.error_user_msg?.trim();
+    nonEmptyString(errorData?.details) ??
+    nonEmptyString(errorObj?.error_user_msg);
   const message =
     detail && !base.includes(detail) ? `${base}: ${detail}` : base;
   return {
     message,
-    code: json.error?.code ?? json.code,
+    code: errorCodeOf(errorObj?.code) ?? topCode,
   };
 }

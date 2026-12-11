@@ -96,19 +96,42 @@ describe("normalizeImageForWhatsApp", () => {
     expect(meta.height).toBe(48);
   });
 
-  it("compresses an oversized PNG below the byte budget", async () => {
-    const largePng = await makeSolidImage("png", 1200, 1200);
-    const result = await normalizeImageForWhatsApp({
-      data: largePng,
+  it("compresses an oversized PNG below the byte budget and falls back to JPEG when PNG stays too large", async () => {
+    const solidPng = await makeSolidImage("png", 1200, 1200);
+    const solidBudget = Math.max(1024, Math.floor(solidPng.length / 2));
+    const pngResult = await normalizeImageForWhatsApp({
+      data: solidPng,
+      mimeType: "image/png",
+      fileName: "Diagrama.png",
+      maxBytes: solidBudget,
+    });
+    expect(pngResult.compressed).toBe(true);
+    expect(pngResult.mimeType).toBe("image/png");
+    expect(pngResult.fileName).toBe("Diagrama.png");
+    expect(pngResult.data.length).toBeLessThanOrEqual(solidBudget);
+
+    const rawRgba = randomBytes(400 * 400 * 4);
+    const noisyPng = await sharp(rawRgba, {
+      raw: { width: 400, height: 400, channels: 4 },
+    })
+      .png({ compressionLevel: 1 })
+      .toBuffer();
+    const palettePng = await sharp(noisyPng)
+      .png({ compressionLevel: 9, palette: true })
+      .toBuffer();
+    const jpegBudget = Math.floor(palettePng.length * 0.8);
+    const fallbackResult = await normalizeImageForWhatsApp({
+      data: noisyPng,
       mimeType: "image/png",
       fileName: "Planta.png",
-      maxBytes: Math.max(1024, Math.floor(largePng.length / 2)),
+      maxBytes: jpegBudget,
     });
-    expect(result.compressed).toBe(true);
-    expect(result.data.length).toBeLessThanOrEqual(
-      Math.max(1024, Math.floor(largePng.length / 2)),
-    );
-    expect(["image/png", "image/jpeg"]).toContain(result.mimeType);
+    expect(fallbackResult.compressed).toBe(true);
+    expect(fallbackResult.mimeType).toBe("image/jpeg");
+    expect(fallbackResult.fileName).toBe("Planta.jpg");
+    expect(fallbackResult.data.length).toBeLessThanOrEqual(jpegBudget);
+    const meta = await sharp(fallbackResult.data).metadata();
+    expect(meta.format).toBe("jpeg");
   });
 
   it("rejects images over the input byte limit before decoding", async () => {

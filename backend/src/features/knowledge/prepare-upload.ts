@@ -218,6 +218,7 @@ export async function prepareKnowledgeFile(
   if (includeInPrompt) {
     assertFitsFileCharLimit(company, extracted.text.length);
   }
+  let finalName = name;
   let format = extracted.format;
   let mimeType =
     MIME_BY_FORMAT[extracted.format as KnowledgeFormat] ??
@@ -230,6 +231,7 @@ export async function prepareKnowledgeFile(
         mimeType,
         fileName: name,
       });
+      finalName = normalized.fileName;
       buffer = normalized.data;
       mimeType = normalized.mimeType;
       format = normalized.mimeType === "image/png" ? "png" : "jpg";
@@ -241,8 +243,8 @@ export async function prepareKnowledgeFile(
     }
   }
   return {
-    name,
-    nameKey: name.toLowerCase(),
+    name: finalName,
+    nameKey: finalName.toLowerCase(),
     format,
     mimeType,
     sizeBytes: buffer.length,

@@ -1231,6 +1231,51 @@ describe("Kapso channel", () => {
       code: 131009,
       status: 400,
     });
+
+    const malformedFetch = mockFetch(() =>
+      Response.json(
+        {
+          error: {
+            message: 12345,
+            code: 100,
+            error_data: { details: { nested: true } },
+            error_user_msg: ["not a string"],
+          },
+        },
+        { status: 400 },
+      ),
+    );
+    const malformedError = await channelWith(malformedFetch)
+      .sendText({ to: "59899111222", body: "Hola" })
+      .catch((e: unknown) => e);
+    expect(malformedError).toBeInstanceOf(ChannelError);
+    expect(malformedError).toMatchObject({
+      message: "Kapso returned 400",
+      code: 100,
+      status: 400,
+    });
+
+    const emptyMessageFetch = mockFetch(() =>
+      Response.json(
+        {
+          error: {
+            message: "   ",
+            code: 100,
+            error_data: { details: "Media file size too big" },
+          },
+        },
+        { status: 400 },
+      ),
+    );
+    const emptyMessageError = await channelWith(emptyMessageFetch)
+      .sendText({ to: "59899111222", body: "Hola" })
+      .catch((e: unknown) => e);
+    expect(emptyMessageError).toBeInstanceOf(ChannelError);
+    expect(emptyMessageError).toMatchObject({
+      message: "Kapso returned 400: Media file size too big",
+      code: 100,
+      status: 400,
+    });
   });
 
   it("raises Kapso's own errors (plain string and string code)", async () => {

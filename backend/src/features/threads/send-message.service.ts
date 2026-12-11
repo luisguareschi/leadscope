@@ -102,6 +102,8 @@ export async function sendManualMessage(
     mimeType: string;
     fileName: string;
     storagePath: string;
+    storedMimeType: string;
+    storedFileName: string;
   } | null = null;
 
   if (knowledgeFileId) {
@@ -139,6 +141,8 @@ export async function sendManualMessage(
       resolvedMedia = {
         ...prepared,
         storagePath: kfile.storagePath,
+        storedMimeType: mimeType,
+        storedFileName: kfile.name,
       };
     } catch (cause) {
       if (cause instanceof WhatsAppImageError) {
@@ -169,6 +173,8 @@ export async function sendManualMessage(
     resolvedMedia = {
       ...prepared,
       storagePath,
+      storedMimeType: prepared.mimeType,
+      storedFileName: prepared.fileName,
     };
   }
 
@@ -212,7 +218,7 @@ export async function sendManualMessage(
 
   const sentAt = ctx.now();
   const messageType = resolvedMedia ? resolvedMedia.kind : "text";
-  const previewText = caption || resolvedMedia?.fileName || "";
+  const previewText = caption || resolvedMedia?.storedFileName || "";
   const [message] = await ctx.db.$transaction([
     ctx.db.message.create({
       data: {
@@ -222,8 +228,8 @@ export async function sendManualMessage(
         type: messageType,
         body: caption,
         mediaPath: resolvedMedia?.storagePath ?? null,
-        mediaMimeType: resolvedMedia?.mimeType ?? null,
-        mediaFileName: resolvedMedia?.fileName ?? null,
+        mediaMimeType: resolvedMedia?.storedMimeType ?? null,
+        mediaFileName: resolvedMedia?.storedFileName ?? null,
         waMessageId,
         status: error ? "failed" : "sent",
         error,

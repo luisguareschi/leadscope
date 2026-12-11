@@ -1,5 +1,9 @@
 import sharp from "sharp";
 
+// Keep libvips memory bounded on a 512 MB container (avoid retained cache and extra glibc arenas).
+sharp.cache(false);
+sharp.concurrency(1);
+
 export const MAX_WHATSAPP_IMAGE_BYTES = 5 * 1024 * 1024;
 export const MAX_IMAGE_UPLOAD_BYTES = 25 * 1024 * 1024;
 export const MAX_IMAGE_INPUT_PIXELS = 64_000_000;
