@@ -147,7 +147,7 @@ export const BOT_META: Record<
 };
 
 export const BOT_FILTERS: Array<{ value: BotFilter; label: string }> = [
-  { value: "all", label: "Asistente: todos" },
+  { value: "all", label: "Todos" },
   { value: "active", label: "Respondiendo" },
   { value: "paused", label: "Pausado" },
   { value: "needs_human", label: "Requiere asesor" },
