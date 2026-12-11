@@ -1,5 +1,14 @@
+import { randomBytes } from "node:crypto";
+import sharp from "sharp";
 import request from "supertest";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const reportErrorMock = vi.hoisted(() => vi.fn());
+vi.mock("../../src/lib/monitoring.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../src/lib/monitoring.js")>()),
+  reportError: reportErrorMock,
+}));
+
 import { createApp } from "../../src/app.js";
 import {
   messagePreview,
@@ -10,6 +19,8 @@ import {
   processThread,
 } from "../../src/conversation/process-thread.js";
 import { sweepOnce } from "../../src/conversation/sweeper.js";
+import { MAX_WHATSAPP_IMAGE_BYTES } from "../../src/features/knowledge/prepare-upload.js";
+import { MissingIntegrationError } from "../../src/integrations/registry.js";
 import {
   ChannelError,
   FakeChannel,
@@ -40,6 +51,7 @@ const PNG_BYTES = Buffer.from([
 
 beforeEach(async () => {
   await resetDb();
+  reportErrorMock.mockClear();
   now = new Date("2026-11-25T15:00:00Z");
   const company = await createCompany(db, {
     slug: "altamira",
@@ -745,7 +757,7 @@ describe("automatic 24h follow-ups, no_response sweep, and CRM consistency (LUI-
     expect(ctx.llm.calls).toHaveLength(2);
   });
 
-  it("blocks SVG/HTML manual uploads, sets safe download headers, preserves referenced binaries, and sends WebP as document (#4, #5, #14, #17)", async () => {
+  it("blocks SVG/HTML manual uploads, sets safe download headers, preserves referenced binaries, and converts WebP to native WhatsApp image (#4, #5, #14, #17)", async () => {
     const thread = await db.thread.create({
       data: {
         companyId,
@@ -773,16 +785,28 @@ describe("automatic 24h follow-ups, no_response sweep, and CRM consistency (LUI-
       })
       .expect(415);
 
-    // #14: WebP sent as WhatsApp document, not image.
-    const webpBytes = Buffer.from([
-      0x52, 0x49, 0x46, 0x46, 0x10, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50,
-    ]);
+    // Real WebP is converted to JPEG and sent as a native WhatsApp image.
+    const webpBytes = await sharp({
+      create: {
+        width: 32,
+        height: 32,
+        channels: 4,
+        background: { r: 20, g: 120, b: 220, alpha: 1 },
+      },
+    })
+      .webp()
+      .toBuffer();
     const sentWebp = await request(app)
       .post(`/internal/threads/${thread.id}/messages`)
       .set(asAna)
       .attach("file", webpBytes, "render.webp")
       .expect(201);
-    expect(sentWebp.body.message.type).toBe("document");
+    expect(sentWebp.body.message.type).toBe("image");
+    expect(sentWebp.body.message.mediaMimeType).toBe("image/jpeg");
+    expect(ctx.integrations.fakes.channel.sent.at(-1)).toMatchObject({
+      kind: "image",
+      mimeType: "image/jpeg",
+    });
 
     // #4: Safe headers on download.
     const dl = await request(app)
@@ -881,5 +905,275 @@ describe("automatic 24h follow-ups, no_response sweep, and CRM consistency (LUI-
     expect(crmSummary).toContain("Estado: Derivado a asesor");
     expect(crmSummary).toContain("Etapa: Por contactar");
     expect(crmSummary).not.toContain("Cerrado, sin interés");
+  });
+});
+
+async function makeOversizedJpeg(): Promise<Buffer> {
+  const width = 1600;
+  const height = 1600;
+  const raw = randomBytes(width * height * 3);
+  const buffer = await sharp(raw, {
+    raw: { width, height, channels: 3 },
+  })
+    .jpeg({ quality: 100, chromaSubsampling: "4:4:4" })
+    .toBuffer();
+  if (buffer.length <= MAX_WHATSAPP_IMAGE_BYTES) {
+    throw new Error(`expected > 5 MiB JPEG fixture, got ${buffer.length}`);
+  }
+  return buffer;
+}
+
+describe("WhatsApp image compression and outbound failure reporting", () => {
+  it("compresses > 5 MiB JPEG on Conocimiento upload to a native WhatsApp image", async () => {
+    const oversized = await makeOversizedJpeg();
+    const res = await request(app)
+      .post("/internal/knowledge/files")
+      .set(asAna)
+      .attach("file", oversized, "Patio.jpg")
+      .expect(201);
+
+    expect(res.body.file).toMatchObject({
+      name: "Patio.jpg",
+      format: "jpg",
+      mimeType: "image/jpeg",
+      visibility: "public",
+    });
+    expect(res.body.file.sizeBytes).toBeLessThanOrEqual(
+      MAX_WHATSAPP_IMAGE_BYTES,
+    );
+    const storedRow = await db.knowledgeFile.findUniqueOrThrow({
+      where: { id: res.body.file.id },
+    });
+    const stored = await ctx.storage.download(storedRow.storagePath!);
+    expect(stored.data.length).toBeLessThanOrEqual(MAX_WHATSAPP_IMAGE_BYTES);
+  });
+
+  it("compresses an already-stored > 5 MiB JPEG on the fly when sent by assistant or operator", async () => {
+    const oversized = await makeOversizedJpeg();
+    const storagePath = `${companyId}/knowledge/legacy-Patio.jpg`;
+    await ctx.storage.upload(storagePath, oversized, "image/jpeg");
+    const legacyPhoto = await db.knowledgeFile.create({
+      data: {
+        companyId,
+        name: "Patio.jpg",
+        nameKey: "patio.jpg",
+        format: "jpg",
+        mimeType: "image/jpeg",
+        sizeBytes: oversized.length,
+        sha256: "legacy-patio",
+        text: "",
+        charCount: 0,
+        visibility: "public",
+        includeInPrompt: false,
+        storagePath,
+      },
+    });
+
+    ctx.llm.push({
+      replies: ["Te comparto la foto del patio."],
+      sendFileIds: [legacyPhoto.id],
+    });
+    const recorded = await recordInboundMessage(
+      ctx,
+      inbound(phoneNumberId, {
+        waMessageId: "wamid.patio-1",
+        body: "Mostrame el patio",
+        sentAt: now,
+      }),
+    );
+    if (recorded.status !== "recorded") throw new Error(recorded.status);
+    await expect(processThread(ctx, recorded.threadId)).resolves.toBe(
+      "replied",
+    );
+
+    const botMediaSend = ctx.integrations.fakes.channel.sent.find(
+      (s) => s.fileName === "Patio.jpg",
+    );
+    expect(botMediaSend).toMatchObject({
+      kind: "image",
+      mimeType: "image/jpeg",
+    });
+    expect(botMediaSend!.sizeBytes).toBeLessThanOrEqual(
+      MAX_WHATSAPP_IMAGE_BYTES,
+    );
+
+    const manualRes = await request(app)
+      .post(`/internal/threads/${recorded.threadId}/messages`)
+      .set(asAna)
+      .send({ knowledgeFileId: legacyPhoto.id })
+      .expect(201);
+    expect(manualRes.body.message).toMatchObject({
+      type: "image",
+      status: "sent",
+      mediaMimeType: "image/jpeg",
+    });
+    const manualMediaSend = ctx.integrations.fakes.channel.sent.at(-1);
+    expect(manualMediaSend).toMatchObject({
+      kind: "image",
+      mimeType: "image/jpeg",
+    });
+    expect(manualMediaSend!.sizeBytes).toBeLessThanOrEqual(
+      MAX_WHATSAPP_IMAGE_BYTES,
+    );
+  });
+
+  it("reports outbound WhatsApp send failures to Sentry across bot, follow-up, and manual sends", async () => {
+    const channel = new FakeChannel();
+    const mediaErr = new ChannelError(
+      "(#100) Invalid parameter: Media file size too big",
+      100,
+      400,
+    );
+    const textErr = new ChannelError("rate limited", 429, 429);
+    const templateErr = new ChannelError("template rejected", 132000, 400);
+    channel.sendMedia = async () => {
+      throw mediaErr;
+    };
+    channel.sendTemplate = async () => {
+      throw templateErr;
+    };
+
+    ctx = createTestContext({
+      now: () => now,
+      integrations: { channelFor: () => channel },
+    });
+    app = createApp(ctx);
+
+    const pubPath = `${companyId}/pub-fail.pdf`;
+    await ctx.storage.upload(pubPath, makePdf("Brochure"), "application/pdf");
+    const pubFile = await db.knowledgeFile.create({
+      data: {
+        companyId,
+        name: "Brochure.pdf",
+        nameKey: "brochure.pdf",
+        format: "pdf",
+        mimeType: "application/pdf",
+        sizeBytes: 100,
+        sha256: "pub-fail-1",
+        text: "",
+        charCount: 0,
+        visibility: "public",
+        includeInPrompt: false,
+        storagePath: pubPath,
+      },
+    });
+
+    // 1) Bot public file send failure reports to Sentry.
+    ctx.llm.push({
+      replies: ["Te paso el brochure."],
+      sendFileIds: [pubFile.id],
+    });
+    const rec = await recordInboundMessage(
+      ctx,
+      inbound(phoneNumberId, {
+        waMessageId: "wamid.sentry-1",
+        body: "Brochure por favor",
+        sentAt: now,
+      }),
+    );
+    if (rec.status !== "recorded") throw new Error(rec.status);
+    await processThread(ctx, rec.threadId);
+    expect(reportErrorMock).toHaveBeenCalledWith(
+      mediaErr,
+      expect.objectContaining({
+        job: "whatsapp_send_media",
+        companyId,
+        threadId: rec.threadId,
+        fileId: pubFile.id,
+      }),
+    );
+
+    // 2) Follow-up sendText failure reports to Sentry.
+    reportErrorMock.mockClear();
+    channel.sendText = async () => {
+      throw textErr;
+    };
+    now = new Date(now.getTime() + 5 * 3_600_000);
+    ctx.llm.push({ reply: "¿Seguís interesado?" });
+    await sweepOnce(ctx);
+    expect(reportErrorMock).toHaveBeenCalledWith(
+      textErr,
+      expect.objectContaining({
+        job: "whatsapp_follow_up",
+        companyId,
+        threadId: rec.threadId,
+      }),
+    );
+
+    // 3) Bot text send failure reports to Sentry.
+    reportErrorMock.mockClear();
+    ctx.llm.push({ reply: "Claro." });
+    await recordInboundMessage(
+      ctx,
+      inbound(phoneNumberId, {
+        waMessageId: "wamid.sentry-2",
+        body: "Sí",
+        sentAt: now,
+      }),
+    );
+    await processThread(ctx, rec.threadId);
+    expect(reportErrorMock).toHaveBeenCalledWith(
+      textErr,
+      expect.objectContaining({
+        job: "whatsapp_send_text",
+        companyId,
+        threadId: rec.threadId,
+      }),
+    );
+
+    // 4) Manual message send failure reports to Sentry, while MissingIntegrationError does not.
+    reportErrorMock.mockClear();
+    await request(app)
+      .post(`/internal/threads/${rec.threadId}/messages`)
+      .set(asAna)
+      .send({ body: "Hola desde panel" })
+      .expect(201);
+    expect(reportErrorMock).toHaveBeenCalledWith(
+      textErr,
+      expect.objectContaining({
+        job: "whatsapp_manual_text",
+        companyId,
+        threadId: rec.threadId,
+      }),
+    );
+
+    // 5) Manual template send failure reports to Sentry.
+    reportErrorMock.mockClear();
+    await request(app)
+      .post(`/internal/threads/${rec.threadId}/templates`)
+      .set(asAna)
+      .send({
+        name: "recordatorio_cita",
+        language: "es",
+        parameters: ["Ana", "martes"],
+      })
+      .expect(201);
+    expect(reportErrorMock).toHaveBeenCalledWith(
+      templateErr,
+      expect.objectContaining({
+        job: "whatsapp_manual_template",
+        companyId,
+        threadId: rec.threadId,
+        template: "recordatorio_cita",
+      }),
+    );
+
+    // 6) MissingIntegrationError on manual send does NOT spam Sentry.
+    reportErrorMock.mockClear();
+    const missingCtx = createTestContext({
+      now: () => now,
+      integrations: {
+        channelFor: () => {
+          throw new MissingIntegrationError("whatsapp");
+        },
+      },
+    });
+    const missingApp = createApp(missingCtx);
+    await request(missingApp)
+      .post(`/internal/threads/${rec.threadId}/messages`)
+      .set(asAna)
+      .send({ body: "Sin integración" })
+      .expect(201);
+    expect(reportErrorMock).not.toHaveBeenCalled();
   });
 });
