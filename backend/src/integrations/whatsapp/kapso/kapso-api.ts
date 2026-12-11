@@ -67,18 +67,29 @@ export function kapsoErrorOf(
   code?: number | string;
 } {
   const json = (response.json ?? {}) as {
-    error?: string | { message?: string; code?: number | string };
+    error?:
+      | string
+      | {
+          message?: string;
+          code?: number | string;
+          error_data?: { details?: string };
+          error_user_msg?: string;
+        };
     code?: number | string;
     message?: string;
   };
   if (typeof json.error === "string") {
     return { message: json.error, code: json.code };
   }
+  const base =
+    json.error?.message ?? json.message ?? `Kapso returned ${response.status}`;
+  const detail =
+    json.error?.error_data?.details?.trim() ||
+    json.error?.error_user_msg?.trim();
+  const message =
+    detail && !base.includes(detail) ? `${base}: ${detail}` : base;
   return {
-    message:
-      json.error?.message ??
-      json.message ??
-      `Kapso returned ${response.status}`,
+    message,
     code: json.error?.code ?? json.code,
   };
 }

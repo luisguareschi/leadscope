@@ -801,8 +801,10 @@ describe("automatic 24h follow-ups, no_response sweep, and CRM consistency (LUI-
       .set(asAna)
       .attach("file", webpBytes, "render.webp")
       .expect(201);
-    expect(sentWebp.body.message.type).toBe("image");
-    expect(sentWebp.body.message.mediaMimeType).toBe("image/jpeg");
+    expect(sentWebp.body.message).toMatchObject({
+      type: "image",
+      media: { mimeType: "image/jpeg" },
+    });
     expect(ctx.integrations.fakes.channel.sent.at(-1)).toMatchObject({
       kind: "image",
       mimeType: "image/jpeg",
@@ -1005,7 +1007,7 @@ describe("WhatsApp image compression and outbound failure reporting", () => {
     expect(manualRes.body.message).toMatchObject({
       type: "image",
       status: "sent",
-      mediaMimeType: "image/jpeg",
+      media: { mimeType: "image/jpeg" },
     });
     const manualMediaSend = ctx.integrations.fakes.channel.sent.at(-1);
     expect(manualMediaSend).toMatchObject({

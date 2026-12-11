@@ -12,6 +12,19 @@ import {
 import { sha256Hex } from "../../lib/crypto.js";
 import { HttpError } from "../../lib/http-error.js";
 import type { KnowledgeTx } from "./knowledge-folders.js";
+import {
+  MAX_IMAGE_INPUT_PIXELS,
+  MAX_IMAGE_UPLOAD_BYTES,
+  MAX_WHATSAPP_IMAGE_BYTES,
+  normalizeImageForWhatsApp,
+  WhatsAppImageError,
+} from "./whatsapp-image.js";
+
+export {
+  MAX_IMAGE_INPUT_PIXELS,
+  MAX_IMAGE_UPLOAD_BYTES,
+  MAX_WHATSAPP_IMAGE_BYTES,
+};
 
 export type KnowledgeVisibility = "internal" | "public";
 
@@ -40,10 +53,6 @@ const formatNumber = (value: number) =>
   new Intl.NumberFormat("es").format(value);
 const megabytes = (bytes: number) =>
   `${Math.round((bytes / (1024 * 1024)) * 10) / 10} MB`;
-
-/** WhatsApp Cloud API accepts JPEG and PNG up to 5 MB for `type: "image"`. */
-export const MAX_WHATSAPP_IMAGE_BYTES = 5 * 1024 * 1024;
-const WHATSAPP_NATIVE_IMAGE_MIMES = new Set(["image/jpeg", "image/png"]);
 
 /**
  * Formats allowed as direct manual attachments from the panel composer. Excludes active/scriptable
@@ -85,19 +94,12 @@ export const MIME_BY_FORMAT: Record<KnowledgeFormat, string> = {
   json: "application/json",
 };
 
-/**
- * WhatsApp Cloud API only accepts `image/jpeg` and `image/png` (<= 5 MB) for `type: "image"`.
- * WebP and larger images must be sent as `type: "document"`.
- */
-export function whatsappMediaKind(
-  mimeType: string,
-  sizeBytes: number,
-): "image" | "document" {
-  const base = mimeType.split(";")[0]?.trim().toLowerCase() ?? "";
-  return WHATSAPP_NATIVE_IMAGE_MIMES.has(base) &&
-    sizeBytes <= MAX_WHATSAPP_IMAGE_BYTES
-    ? "image"
-    : "document";
+export function toImageHttpError(error: WhatsAppImageError): HttpError {
+  return new HttpError(
+    error.code === "image_too_large" ? 413 : 422,
+    error.message,
+    error.code,
+  );
 }
 
 /** Validates a direct file uploaded from the panel composer (extension allowlist + magic bytes). */
@@ -216,20 +218,40 @@ export async function prepareKnowledgeFile(
   if (includeInPrompt) {
     assertFitsFileCharLimit(company, extracted.text.length);
   }
+  let format = extracted.format;
+  let mimeType =
+    MIME_BY_FORMAT[extracted.format as KnowledgeFormat] ??
+    "application/octet-stream";
+  let buffer = file.buffer;
+  if (mediaOnly) {
+    try {
+      const normalized = await normalizeImageForWhatsApp({
+        data: file.buffer,
+        mimeType,
+        fileName: name,
+      });
+      buffer = normalized.data;
+      mimeType = normalized.mimeType;
+      format = normalized.mimeType === "image/png" ? "png" : "jpg";
+    } catch (error) {
+      if (error instanceof WhatsAppImageError) {
+        throw toImageHttpError(error);
+      }
+      throw error;
+    }
+  }
   return {
     name,
     nameKey: name.toLowerCase(),
-    format: extracted.format,
-    mimeType:
-      MIME_BY_FORMAT[extracted.format as KnowledgeFormat] ??
-      "application/octet-stream",
-    sizeBytes: file.size,
-    sha256: sha256Hex(file.buffer),
+    format,
+    mimeType,
+    sizeBytes: buffer.length,
+    sha256: sha256Hex(buffer),
     text: extracted.text,
     charCount: extracted.text.length,
     visibility,
     includeInPrompt,
-    buffer: file.buffer,
+    buffer,
   };
 }
 

@@ -6,6 +6,7 @@ import {
   whatsappRecipientFor,
   type Channel,
 } from "../integrations/whatsapp/channel.js";
+import { reportError } from "../lib/monitoring.js";
 import { messagePreview } from "./inbound.js";
 import { callModel } from "./process-thread.js";
 import { REPLY_WINDOW_MS } from "./reply-window.js";
@@ -209,6 +210,11 @@ export async function runFollowUpTurn(
           { err: error, threadId, companyId: company.id },
           "follow-up whatsapp send failed",
         );
+        reportError(error, {
+          job: "whatsapp_follow_up",
+          companyId: company.id,
+          threadId,
+        });
       }
 
       const sentAt = ctx.now();

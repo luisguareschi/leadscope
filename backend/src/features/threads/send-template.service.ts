@@ -3,6 +3,7 @@ import type { AppContext } from "../../context.js";
 import { crmRequest } from "../../conversation/crm-sync.js";
 import { messagePreview } from "../../conversation/inbound.js";
 import type { CompanyAccess } from "../../http/company-access.js";
+import { MissingIntegrationError } from "../../integrations/registry.js";
 import { whatsappRecipientFor } from "../../integrations/whatsapp/channel.js";
 import {
   buildTemplateBodyParameters,
@@ -11,6 +12,7 @@ import {
   type TemplateBodyParameter,
 } from "../../integrations/whatsapp/templates.js";
 import { badRequest, notFound } from "../../lib/http-error.js";
+import { reportError } from "../../lib/monitoring.js";
 import { findWhatsappTemplate } from "../whatsapp-connection/list-whatsapp-templates.service.js";
 import {
   manualSendErrorOf,
@@ -90,6 +92,14 @@ export async function sendManualTemplate(
       { err: cause, threadId, companyId, template: template.name },
       "manual whatsapp template send failed",
     );
+    if (!(cause instanceof MissingIntegrationError)) {
+      reportError(cause, {
+        job: "whatsapp_manual_template",
+        companyId,
+        threadId,
+        template: template.name,
+      });
+    }
   }
 
   const hubspot = error === null && company.hubspot.enabled;

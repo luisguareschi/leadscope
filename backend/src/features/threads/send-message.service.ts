@@ -4,6 +4,7 @@ import type { AppContext } from "../../context.js";
 import { messagePreview } from "../../conversation/inbound.js";
 import { isWithinReplyWindow } from "../../conversation/reply-window.js";
 import type { CompanyAccess } from "../../http/company-access.js";
+import { MissingIntegrationError } from "../../integrations/registry.js";
 import { whatsappRecipientFor } from "../../integrations/whatsapp/channel.js";
 import {
   badRequest,
@@ -11,11 +12,16 @@ import {
   HttpError,
   notFound,
 } from "../../lib/http-error.js";
+import { reportError } from "../../lib/monitoring.js";
 import {
+  toImageHttpError,
   validateManualAttachment,
-  whatsappMediaKind,
   type UploadedFile,
 } from "../knowledge/prepare-upload.js";
+import {
+  prepareOutboundMedia,
+  WhatsAppImageError,
+} from "../knowledge/whatsapp-image.js";
 import {
   manualSendErrorOf,
   takeOverThreadForManualSend,
@@ -124,25 +130,44 @@ export async function sendManualMessage(
     }
     const stored = await ctx.storage.download(kfile.storagePath);
     const mimeType = kfile.mimeType || stored.contentType;
-    resolvedMedia = {
-      kind: whatsappMediaKind(mimeType, stored.data.length),
-      data: stored.data,
-      mimeType,
-      fileName: kfile.name,
-      storagePath: kfile.storagePath,
-    };
+    try {
+      const prepared = await prepareOutboundMedia({
+        data: stored.data,
+        mimeType,
+        fileName: kfile.name,
+      });
+      resolvedMedia = {
+        ...prepared,
+        storagePath: kfile.storagePath,
+      };
+    } catch (cause) {
+      if (cause instanceof WhatsAppImageError) {
+        throw toImageHttpError(cause);
+      }
+      throw cause;
+    }
   } else if (file) {
     const validated = validateManualAttachment(file);
+    let prepared;
+    try {
+      prepared = await prepareOutboundMedia({
+        data: file.buffer,
+        mimeType: validated.mimeType,
+        fileName: validated.fileName,
+      });
+    } catch (cause) {
+      if (cause instanceof WhatsAppImageError) {
+        throw toImageHttpError(cause);
+      }
+      throw cause;
+    }
     const safeName =
-      validated.fileName.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 120) ||
+      prepared.fileName.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 120) ||
       "file";
     const storagePath = `${companyId}/messages/${randomUUID()}-${safeName}`;
-    await ctx.storage.upload(storagePath, file.buffer, validated.mimeType);
+    await ctx.storage.upload(storagePath, prepared.data, prepared.mimeType);
     resolvedMedia = {
-      kind: whatsappMediaKind(validated.mimeType, file.buffer.length),
-      data: file.buffer,
-      mimeType: validated.mimeType,
-      fileName: validated.fileName,
+      ...prepared,
       storagePath,
     };
   }
@@ -176,6 +201,13 @@ export async function sendManualMessage(
       { err: cause, threadId, companyId },
       "manual whatsapp send failed",
     );
+    if (!(cause instanceof MissingIntegrationError)) {
+      reportError(cause, {
+        job: resolvedMedia ? "whatsapp_manual_media" : "whatsapp_manual_text",
+        companyId,
+        threadId,
+      });
+    }
   }
 
   const sentAt = ctx.now();

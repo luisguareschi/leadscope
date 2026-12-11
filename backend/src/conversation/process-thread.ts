@@ -20,7 +20,10 @@ import type {
   TurnDecision,
   TurnInput,
 } from "../engine/types.js";
-import { whatsappMediaKind } from "../features/knowledge/prepare-upload.js";
+import {
+  isWhatsappImageMime,
+  prepareOutboundMedia,
+} from "../features/knowledge/whatsapp-image.js";
 import type { Prisma, Thread } from "../generated/prisma/client.js";
 import {
   whatsappRecipientFor,
@@ -601,6 +604,12 @@ async function runTurn(
           { err: error, threadId, companyId: company.id, stepIndex: index },
           "whatsapp send failed",
         );
+        reportError(error, {
+          job: "whatsapp_send_text",
+          companyId: company.id,
+          threadId,
+          stepIndex: index,
+        });
       }
       attempted.push({
         kind: "text",
@@ -619,19 +628,27 @@ async function runTurn(
 
     // A file that fails is recorded as failed, and the turn goes on: the lead still gets the rest.
     const { file } = step;
-    let mediaKind = whatsappMediaKind(file.mimeType, 0);
+    let mediaKind: "image" | "document" = isWhatsappImageMime(file.mimeType)
+      ? "image"
+      : "document";
+    let mediaMimeType: string | null = file.mimeType;
     let waMessageId: string | null = null;
     let fileError: string | null = null;
     try {
       const stored = await ctx.storage.download(file.storagePath);
-      const mimeType = file.mimeType || stored.contentType;
-      mediaKind = whatsappMediaKind(mimeType, stored.data.length);
+      const prepared = await prepareOutboundMedia({
+        data: stored.data,
+        mimeType: file.mimeType || stored.contentType,
+        fileName: file.name,
+      });
+      mediaKind = prepared.kind;
+      mediaMimeType = prepared.mimeType;
       ({ waMessageId } = await channel.sendMedia({
         ...whatsappRecipientFor(thread),
-        kind: mediaKind,
-        data: stored.data,
-        mimeType,
-        fileName: file.name,
+        kind: prepared.kind,
+        data: prepared.data,
+        mimeType: prepared.mimeType,
+        fileName: prepared.fileName,
       }));
     } catch (error) {
       fileError = error instanceof Error ? error.message : String(error);
@@ -639,12 +656,18 @@ async function runTurn(
         { err: error, threadId, companyId: company.id, fileId: file.id },
         "failed to send public knowledge file",
       );
+      reportError(error, {
+        job: "whatsapp_send_media",
+        companyId: company.id,
+        threadId,
+        fileId: file.id,
+      });
     }
     attempted.push({
       kind: "file",
       mediaKind,
       mediaPath: file.storagePath,
-      mediaMimeType: file.mimeType,
+      mediaMimeType,
       mediaFileName: file.name,
       waMessageId,
       status: fileError ? "failed" : "sent",
