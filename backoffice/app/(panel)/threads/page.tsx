@@ -2,30 +2,21 @@
 
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useRef } from "react";
-import {
-  BotIcon,
-  ChevronDownIcon,
-  HandIcon,
-  UserRoundCheckIcon,
-} from "lucide-react";
+import { HandIcon } from "lucide-react";
 import { cn } from "cn";
 import { Notice, Panel } from "@/components/panel";
 import { PushOptInBanner } from "@/components/push/push-opt-in-banner";
 import {
   CompactThreadFilterBar,
   countForStage,
+  countSecondaryFilters,
+  SecondaryFilterChips,
+  ThreadSecondaryFilterMenu,
 } from "@/components/threads/compact-thread-list";
 import { ThreadsSearch } from "@/components/threads/threads-search";
 import { ThreadsTable } from "@/components/threads/threads-table";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { Spinner } from "@/components/ui/spinner";
 import {
   useMe,
@@ -33,7 +24,7 @@ import {
   useThreads,
   useThreadsSummary,
 } from "@/lib/queries";
-import { BOT_FILTERS, isBotFilter, stageFiltersFor } from "@/lib/thread-status";
+import { stageFiltersFor } from "@/lib/thread-status";
 import {
   buildThreadFilterQuery,
   hasActiveThreadFilters,
@@ -94,8 +85,7 @@ function ThreadsView() {
   const rows = threads.data?.pages.flatMap((page) => page.threads) ?? [];
   const counts = summary.data;
   const waiting = counts?.bot.needs_human ?? 0;
-  const botLabel =
-    BOT_FILTERS.find((filter) => filter.value === bot)?.label ?? "";
+  const hasSecondaryFilter = countSecondaryFilters(filters) > 0;
 
   return (
     <div className="@container/content flex flex-col gap-4 px-4 max-md:gap-2 max-md:px-0 lg:px-6">
@@ -137,107 +127,70 @@ function ThreadsView() {
 
       <Panel className="divide-y-0 max-md:rounded-none max-md:border-y max-md:border-border/70 max-md:ring-0">
         <div className="flex flex-col gap-2 px-3 pt-3 pb-1 max-lg:hidden">
-          <div
-            ref={stageStrip}
-            role="group"
-            aria-label="Filtrar por etapa"
-            className="-mx-3 flex scroll-px-8 gap-1 overflow-x-auto px-3 scroll-fade-x scrollbar-none"
-          >
-            {stageFilters.map((filter) => {
-              const count = countForStage(counts, filter.value);
-              const selected = stage === filter.value;
-              const attention =
-                filter.value === "to_contact" && (count ?? 0) > 0;
-              return (
-                <Button
-                  key={filter.value}
-                  aria-pressed={selected}
-                  size="sm"
-                  variant={selected ? "secondary" : "ghost"}
-                  className={cn(
-                    "shrink-0",
-                    selected
-                      ? "text-foreground hover:bg-secondary"
-                      : "text-muted-foreground",
-                  )}
-                  onClick={() => setParams({ stage: filter.value })}
-                >
-                  {filter.label}
-                  {count !== undefined ? (
-                    <span
-                      className={cn(
-                        "rounded-full px-1.5 text-xs tabular-nums",
-                        attention
-                          ? "bg-primary/12 font-medium text-primary"
-                          : "text-muted-foreground",
-                      )}
-                    >
-                      {count}
-                    </span>
-                  ) : null}
-                </Button>
-              );
-            })}
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            {canBeAssigned ? (
-              <Button
-                size="sm"
-                variant={mine ? "secondary" : "outline"}
-                aria-pressed={mine}
-                className={cn("min-w-0", mine && "text-foreground")}
-                onClick={() => setParams({ mine: !mine })}
-              >
-                <UserRoundCheckIcon />
-                <span className="truncate">Asignadas a mí</span>
-                {counts?.mine ? (
-                  <span className="rounded px-1 text-xs text-muted-foreground tabular-nums">
-                    {stage === "to_contact"
-                      ? counts.mine.toContact
-                      : counts.mine.all}
-                  </span>
-                ) : null}
-              </Button>
-            ) : null}
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                render={
+          <div className="flex items-center gap-2">
+            <div
+              ref={stageStrip}
+              role="group"
+              aria-label="Filtrar por etapa"
+              className="-ml-3 flex min-w-0 flex-1 scroll-px-8 gap-1 overflow-x-auto pr-1 pl-3 scroll-fade-x scrollbar-none"
+            >
+              {stageFilters.map((filter) => {
+                const count = countForStage(counts, filter.value);
+                const selected = stage === filter.value;
+                const attention =
+                  filter.value === "to_contact" && (count ?? 0) > 0;
+                return (
                   <Button
+                    key={filter.value}
+                    aria-pressed={selected}
                     size="sm"
-                    variant={bot === "all" ? "outline" : "secondary"}
-                    aria-label="Filtrar por asistente"
-                    className="min-w-0"
-                  />
-                }
-              >
-                <BotIcon />
-                <span className="truncate">{botLabel}</span>
-                <ChevronDownIcon className="text-muted-foreground" />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="min-w-48">
-                <DropdownMenuRadioGroup
-                  value={bot}
-                  onValueChange={(value) => {
-                    if (isBotFilter(value)) setParams({ bot: value });
-                  }}
-                >
-                  {BOT_FILTERS.map((filter) => (
-                    <DropdownMenuRadioItem
-                      key={filter.value}
-                      value={filter.value}
-                    >
-                      {filter.value === "all" ? "Todos" : filter.label}
-                      {filter.value !== "all" && counts ? (
-                        <span className="ml-auto pl-3 text-xs text-muted-foreground tabular-nums">
-                          {counts.bot[filter.value]}
-                        </span>
-                      ) : null}
-                    </DropdownMenuRadioItem>
-                  ))}
-                </DropdownMenuRadioGroup>
-              </DropdownMenuContent>
-            </DropdownMenu>
+                    variant={selected ? "secondary" : "ghost"}
+                    className={cn(
+                      "shrink-0 px-2.5",
+                      selected
+                        ? "text-foreground hover:bg-secondary"
+                        : "text-muted-foreground",
+                    )}
+                    onClick={() => setParams({ stage: filter.value })}
+                  >
+                    {filter.label}
+                    {count !== undefined ? (
+                      <span
+                        className={cn(
+                          "rounded-full px-1.5 text-xs tabular-nums",
+                          attention
+                            ? "bg-primary/12 font-medium text-primary"
+                            : "text-muted-foreground",
+                        )}
+                      >
+                        {count}
+                      </span>
+                    ) : null}
+                  </Button>
+                );
+              })}
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              <span aria-hidden className="h-4 w-px bg-border/80" />
+              <ThreadSecondaryFilterMenu
+                filters={filters}
+                onChangeFilters={setParams}
+                counts={counts}
+                canBeAssigned={canBeAssigned}
+                trigger={{ kind: "label" }}
+              />
+            </div>
           </div>
+          {hasSecondaryFilter ? (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <SecondaryFilterChips
+                filters={filters}
+                onChangeFilters={setParams}
+                chipClassName="h-7 px-2.5 text-xs"
+                iconClassName="size-3.5"
+              />
+            </div>
+          ) : null}
         </div>
 
         <CompactThreadFilterBar

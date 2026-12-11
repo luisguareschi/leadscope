@@ -164,6 +164,184 @@ export function countForStage(
   return stage === "all" ? counts.total : (counts.stages[stage] ?? 0);
 }
 
+export function countSecondaryFilters(
+  filters: Pick<ThreadUrlFilters, "bot" | "mine">,
+): number {
+  return (filters.mine ? 1 : 0) + (filters.bot !== "all" ? 1 : 0);
+}
+
+export function ThreadSecondaryFilterMenu({
+  filters,
+  onChangeFilters,
+  counts,
+  canBeAssigned,
+  trigger,
+}: {
+  filters: Pick<ThreadUrlFilters, "stage" | "bot" | "mine">;
+  onChangeFilters: (next: Partial<ThreadUrlFilters>) => void;
+  counts: ThreadsSummary | undefined;
+  canBeAssigned: boolean;
+  trigger:
+    | { kind: "label" }
+    | { kind: "icon"; buttonClassName: string; dotClassName: string };
+}) {
+  const activeCount = countSecondaryFilters(filters);
+  const hasSecondaryFilter = activeCount > 0;
+
+  return (
+    <DropdownMenu>
+      {trigger.kind === "label" ? (
+        <DropdownMenuTrigger
+          render={
+            <Button
+              size="sm"
+              variant={hasSecondaryFilter ? "secondary" : "ghost"}
+              className={cn(
+                "shrink-0",
+                hasSecondaryFilter
+                  ? "text-foreground hover:bg-secondary"
+                  : "text-muted-foreground",
+              )}
+              aria-label={
+                activeCount > 0
+                  ? `Filtrar conversaciones (${activeCount} ${activeCount === 1 ? "filtro activo" : "filtros activos"})`
+                  : "Filtrar conversaciones"
+              }
+            />
+          }
+        >
+          <SlidersHorizontalIcon data-icon="inline-start" />
+          <span>Filtros</span>
+          {activeCount > 0 ? (
+            <span
+              aria-hidden
+              className="rounded-full bg-primary/12 px-1.5 text-xs font-medium text-primary tabular-nums"
+            >
+              {activeCount}
+            </span>
+          ) : null}
+        </DropdownMenuTrigger>
+      ) : (
+        <DropdownMenuTrigger
+          render={
+            <Button
+              variant={hasSecondaryFilter ? "secondary" : "ghost"}
+              size="icon-sm"
+              className={cn("relative shrink-0", trigger.buttonClassName)}
+              aria-label="Filtrar conversaciones"
+            />
+          }
+        >
+          <SlidersHorizontalIcon />
+          {hasSecondaryFilter ? (
+            <span
+              aria-hidden
+              className={cn(
+                "absolute size-1.5 rounded-full bg-primary",
+                trigger.dotClassName,
+              )}
+            />
+          ) : null}
+        </DropdownMenuTrigger>
+      )}
+      <DropdownMenuContent align="end" className="min-w-52">
+        {canBeAssigned ? (
+          <>
+            <DropdownMenuCheckboxItem
+              checked={filters.mine}
+              onCheckedChange={(checked) =>
+                onChangeFilters({ mine: Boolean(checked) })
+              }
+            >
+              Asignadas a mí
+              {counts?.mine ? (
+                <span className="ml-auto pl-3 text-xs text-muted-foreground tabular-nums">
+                  {filters.stage === "to_contact"
+                    ? counts.mine.toContact
+                    : counts.mine.all}
+                </span>
+              ) : null}
+            </DropdownMenuCheckboxItem>
+            <DropdownMenuSeparator />
+          </>
+        ) : null}
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>Asistente</DropdownMenuLabel>
+          <DropdownMenuRadioGroup
+            value={filters.bot}
+            onValueChange={(value) => {
+              if (isBotFilter(value)) onChangeFilters({ bot: value });
+            }}
+          >
+            {BOT_FILTERS.map((filter) => (
+              <DropdownMenuRadioItem key={filter.value} value={filter.value}>
+                {filter.value !== "all" ? (
+                  <StatusDot
+                    tone={BOT_META[filter.value].tone}
+                    className="size-1.5"
+                  />
+                ) : null}
+                <span className="truncate">{filter.label}</span>
+                {filter.value !== "all" && counts ? (
+                  <span className="ml-auto pl-3 text-xs text-muted-foreground tabular-nums">
+                    {counts.bot[filter.value]}
+                  </span>
+                ) : null}
+              </DropdownMenuRadioItem>
+            ))}
+          </DropdownMenuRadioGroup>
+        </DropdownMenuGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+export function SecondaryFilterChips({
+  filters,
+  onChangeFilters,
+  chipClassName,
+  iconClassName,
+}: {
+  filters: Pick<ThreadUrlFilters, "bot" | "mine">;
+  onChangeFilters: (next: Partial<ThreadUrlFilters>) => void;
+  chipClassName: string;
+  iconClassName: string;
+}) {
+  return (
+    <>
+      {filters.mine ? (
+        <button
+          type="button"
+          aria-label="Quitar filtro: Asignadas a mí"
+          onClick={() => onChangeFilters({ mine: false })}
+          className={cn(
+            "inline-flex items-center gap-1.5 rounded-full bg-secondary font-medium text-foreground transition-colors outline-none hover:bg-secondary/80 focus-visible:ring-2 focus-visible:ring-ring",
+            chipClassName,
+          )}
+        >
+          Asignadas a mí
+          <XIcon className={cn("text-muted-foreground", iconClassName)} />
+        </button>
+      ) : null}
+      {filters.bot !== "all" ? (
+        <button
+          type="button"
+          aria-label={`Quitar filtro: ${BOT_META[filters.bot].label}`}
+          onClick={() => onChangeFilters({ bot: "all" })}
+          className={cn(
+            "inline-flex items-center gap-1.5 rounded-full bg-secondary font-medium text-foreground transition-colors outline-none hover:bg-secondary/80 focus-visible:ring-2 focus-visible:ring-ring",
+            chipClassName,
+          )}
+        >
+          <StatusDot tone={BOT_META[filters.bot].tone} className="size-1.5" />
+          {BOT_META[filters.bot].label}
+          <XIcon className={cn("text-muted-foreground", iconClassName)} />
+        </button>
+      ) : null}
+    </>
+  );
+}
+
 export function CompactThreadFilterBar({
   variant,
   filters,
@@ -186,10 +364,10 @@ export function CompactThreadFilterBar({
   className?: string;
 }) {
   const styles = VARIANT_STYLES[variant];
-  const { stage, bot, mine, search } = filters;
+  const { stage, bot, search } = filters;
 
   const waiting = counts?.bot.needs_human ?? 0;
-  const hasSecondaryFilter = bot !== "all" || mine;
+  const hasSecondaryFilter = countSecondaryFilters(filters) > 0;
   const showSecondaryStrip = hasSecondaryFilter || waiting > 0;
 
   const isToContact = stage === "to_contact";
@@ -241,74 +419,17 @@ export function CompactThreadFilterBar({
           className="min-w-0 flex-1"
         />
 
-        <DropdownMenu>
-          <DropdownMenuTrigger
-            render={
-              <Button
-                variant={hasSecondaryFilter ? "secondary" : "ghost"}
-                size="icon-sm"
-                className={cn("relative shrink-0", styles.filterButton)}
-                aria-label="Filtrar conversaciones"
-              />
-            }
-          >
-            <SlidersHorizontalIcon />
-            {hasSecondaryFilter ? (
-              <span
-                aria-hidden
-                className={cn(
-                  "absolute size-1.5 rounded-full bg-primary",
-                  styles.filterButtonDot,
-                )}
-              />
-            ) : null}
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="min-w-52">
-            {canBeAssigned ? (
-              <>
-                <DropdownMenuCheckboxItem
-                  checked={mine}
-                  onCheckedChange={(checked) =>
-                    onChangeFilters({ mine: Boolean(checked) })
-                  }
-                >
-                  Asignadas a mí
-                  {counts?.mine ? (
-                    <span className="ml-auto pl-3 text-xs text-muted-foreground tabular-nums">
-                      {stage === "to_contact"
-                        ? counts.mine.toContact
-                        : counts.mine.all}
-                    </span>
-                  ) : null}
-                </DropdownMenuCheckboxItem>
-                <DropdownMenuSeparator />
-              </>
-            ) : null}
-            <DropdownMenuGroup>
-              <DropdownMenuLabel>Asistente</DropdownMenuLabel>
-              <DropdownMenuRadioGroup
-                value={bot}
-                onValueChange={(value) => {
-                  if (isBotFilter(value)) onChangeFilters({ bot: value });
-                }}
-              >
-                {BOT_FILTERS.map((filter) => (
-                  <DropdownMenuRadioItem
-                    key={filter.value}
-                    value={filter.value}
-                  >
-                    {filter.value === "all" ? "Todos" : filter.label}
-                    {filter.value !== "all" && counts ? (
-                      <span className="ml-auto pl-3 text-xs text-muted-foreground tabular-nums">
-                        {counts.bot[filter.value]}
-                      </span>
-                    ) : null}
-                  </DropdownMenuRadioItem>
-                ))}
-              </DropdownMenuRadioGroup>
-            </DropdownMenuGroup>
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <ThreadSecondaryFilterMenu
+          filters={filters}
+          onChangeFilters={onChangeFilters}
+          counts={counts}
+          canBeAssigned={canBeAssigned}
+          trigger={{
+            kind: "icon",
+            buttonClassName: styles.filterButton,
+            dotClassName: styles.filterButtonDot,
+          }}
+        />
       </div>
 
       <div className={cn("flex items-center", styles.filterRowGap)}>
@@ -432,34 +553,12 @@ export function CompactThreadFilterBar({
               {waiting === 1 ? "1 espera asesor" : `${waiting} esperan asesor`}
             </button>
           ) : null}
-          {mine ? (
-            <button
-              type="button"
-              aria-label="Quitar filtro: Asignadas a mí"
-              onClick={() => onChangeFilters({ mine: false })}
-              className={cn(
-                "inline-flex items-center gap-1 rounded-full bg-secondary font-medium text-foreground transition-colors outline-none hover:bg-secondary/80 focus-visible:ring-2 focus-visible:ring-ring",
-                styles.chip,
-              )}
-            >
-              Asignadas a mí
-              <XIcon className={cn("text-muted-foreground", styles.chipIcon)} />
-            </button>
-          ) : null}
-          {bot !== "all" ? (
-            <button
-              type="button"
-              aria-label={`Quitar filtro: ${BOT_META[bot].label}`}
-              onClick={() => onChangeFilters({ bot: "all" })}
-              className={cn(
-                "inline-flex items-center gap-1 rounded-full bg-secondary font-medium text-foreground transition-colors outline-none hover:bg-secondary/80 focus-visible:ring-2 focus-visible:ring-ring",
-                styles.chip,
-              )}
-            >
-              {BOT_META[bot].label}
-              <XIcon className={cn("text-muted-foreground", styles.chipIcon)} />
-            </button>
-          ) : null}
+          <SecondaryFilterChips
+            filters={filters}
+            onChangeFilters={onChangeFilters}
+            chipClassName={styles.chip}
+            iconClassName={styles.chipIcon}
+          />
         </div>
       ) : null}
     </div>
