@@ -35,13 +35,25 @@ export function fitHubSpotText(
   return `${head}${marker}${tail}`;
 }
 
-function firstName(name: string | null): string | null {
-  return name?.trim().split(/\s+/)[0] || null;
+type SplitName = { firstName: string; lastName: string | null };
+
+function splitLeadName(name: string | null | undefined): SplitName | null {
+  const parts = name?.trim().split(/\s+/).filter(Boolean) ?? [];
+  const [first, ...rest] = parts;
+  if (!first) return null;
+  return {
+    firstName: first,
+    lastName: rest.length > 0 ? rest.join(" ") : null,
+  };
 }
 
 function handleOf(username: string | null | undefined): string | null {
   const clean = username?.trim().replace(/^@+/, "");
   return clean ? `@${clean}` : null;
+}
+
+function hasBackfillableField(lead: CrmLead): boolean {
+  return Boolean(lead.phone || splitLeadName(lead.name) || lead.email);
 }
 
 export function createHubSpotCrm(options: HubSpotOptions): Crm {
@@ -100,7 +112,7 @@ export function createHubSpotCrm(options: HubSpotOptions): Crm {
       "/crm/v3/objects/contacts/search",
       {
         filterGroups,
-        properties: ["firstname", "email", "phone"],
+        properties: ["firstname", "lastname", "email", "phone"],
         limit: 1,
       },
     );
@@ -119,7 +131,7 @@ export function createHubSpotCrm(options: HubSpotOptions): Crm {
     try {
       const contact = await request<ContactResult>(
         "GET",
-        `/crm/v3/objects/contacts/${contactId}?properties=firstname,email,phone`,
+        `/crm/v3/objects/contacts/${contactId}?properties=firstname,lastname,email,phone`,
       );
       return contact.properties ?? null;
     } catch {
@@ -135,16 +147,42 @@ export function createHubSpotCrm(options: HubSpotOptions): Crm {
     const properties: Record<string, string> = {
       ...summaryProperties(lead.summary),
     };
-    if (current && !current.phone && lead.phone) properties.phone = lead.phone;
-    const realFirst = firstName(lead.name);
-    const placeholderName =
-      current?.firstname &&
-      (current.firstname === handleOf(lead.username) ||
-        current.firstname === lead.bsuid);
-    if (current && (!current.firstname || placeholderName) && realFirst) {
-      properties.firstname = realFirst;
+    if (current && !current.phone?.trim() && lead.phone) {
+      properties.phone = lead.phone;
     }
-    if (current && !current.email && lead.email) properties.email = lead.email;
+    const parsedName = splitLeadName(lead.name);
+    const parsedLastName = parsedName?.lastName ?? null;
+    const currentFirst = current?.firstname?.trim() ?? "";
+    const currentLast = current?.lastname?.trim() ?? "";
+    const placeholderName =
+      Boolean(currentFirst) &&
+      (currentFirst === handleOf(lead.username) || currentFirst === lead.bsuid);
+    if (
+      current &&
+      (!currentFirst || placeholderName) &&
+      parsedName?.firstName
+    ) {
+      properties.firstname = parsedName.firstName;
+    }
+    const firstAlreadyContainsLast =
+      Boolean(currentFirst) &&
+      !placeholderName &&
+      parsedLastName !== null &&
+      currentFirst
+        .replace(/\s+/g, " ")
+        .toLowerCase()
+        .endsWith(` ${parsedLastName.toLowerCase()}`);
+    if (
+      current &&
+      !currentLast &&
+      parsedLastName &&
+      !firstAlreadyContainsLast
+    ) {
+      properties.lastname = parsedLastName;
+    }
+    if (current && !current.email?.trim() && lead.email) {
+      properties.email = lead.email;
+    }
     if (Object.keys(properties).length > 0) {
       await request("PATCH", `/crm/v3/objects/contacts/${contactId}`, {
         properties,
@@ -157,12 +195,9 @@ export function createHubSpotCrm(options: HubSpotOptions): Crm {
     kind: "hubspot",
     async upsertLead(lead) {
       if (lead.existingContactId) {
-        // BSUID contacts may have been created before a phone number or real name arrived:
-        // read current properties once so we backfill empty fields without clobbering manual edits.
-        const current =
-          lead.bsuid && (lead.phone || firstName(lead.name))
-            ? await fetchContactProperties(lead.existingContactId)
-            : null;
+        const current = hasBackfillableField(lead)
+          ? await fetchContactProperties(lead.existingContactId)
+          : null;
         return update(lead.existingContactId, lead, current);
       }
 
@@ -175,11 +210,13 @@ export function createHubSpotCrm(options: HubSpotOptions): Crm {
         ...summaryProperties(lead.summary),
       };
       if (lead.phone) properties.phone = lead.phone;
-      const name =
-        firstName(lead.name) ??
+      const parsedName = splitLeadName(lead.name);
+      const first =
+        parsedName?.firstName ??
         handleOf(lead.username) ??
         (!lead.phone && lead.bsuid ? lead.bsuid : null);
-      if (name) properties.firstname = name;
+      if (first) properties.firstname = first;
+      if (parsedName?.lastName) properties.lastname = parsedName.lastName;
       if (lead.email) properties.email = lead.email;
       try {
         const created = await request<{ id: string }>(
@@ -189,12 +226,16 @@ export function createHubSpotCrm(options: HubSpotOptions): Crm {
         );
         return { contactId: created.id };
       } catch (error) {
-        // A contact with the form's email already exists: HubSpot names it in the error.
         const existingId =
           error instanceof HubSpotError && error.status === 409
             ? /ID:\s*(\d+)/.exec(error.message)?.[1]
             : null;
-        if (existingId) return update(existingId, lead, null);
+        if (existingId) {
+          const current = hasBackfillableField(lead)
+            ? await fetchContactProperties(existingId)
+            : null;
+          return update(existingId, lead, current);
+        }
         throw error;
       }
     },
