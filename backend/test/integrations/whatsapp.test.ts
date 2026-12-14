@@ -1175,6 +1175,109 @@ describe("Kapso channel", () => {
     });
   });
 
+  it("preserves Meta error_data.details and error_user_msg on media and message errors", async () => {
+    const mediaFetch = mockFetch(() =>
+      Response.json(
+        {
+          error: {
+            message: "(#100) Invalid parameter",
+            type: "OAuthException",
+            code: 100,
+            error_data: {
+              messaging_product: "whatsapp",
+              details:
+                "Media file size too big. Max file size we currently support: 5242880 bytes",
+            },
+          },
+        },
+        { status: 400 },
+      ),
+    );
+    const mediaError = await channelWith(mediaFetch)
+      .sendMedia({
+        to: "59899111222",
+        kind: "image",
+        data: Buffer.from([0xff, 0xd8, 0xff]),
+        mimeType: "image/jpeg",
+        fileName: "Patio.jpg",
+      })
+      .catch((e: unknown) => e);
+    expect(mediaError).toBeInstanceOf(ChannelError);
+    expect(mediaError).toMatchObject({
+      message:
+        "(#100) Invalid parameter: Media file size too big. Max file size we currently support: 5242880 bytes",
+      code: 100,
+      status: 400,
+    });
+
+    const userMsgFetch = mockFetch(() =>
+      Response.json(
+        {
+          error: {
+            message: "(#131009) Parameter value is not valid",
+            code: 131009,
+            error_user_msg: "Unsupported image format",
+          },
+        },
+        { status: 400 },
+      ),
+    );
+    const userMsgError = await channelWith(userMsgFetch)
+      .sendText({ to: "59899111222", body: "Hola" })
+      .catch((e: unknown) => e);
+    expect(userMsgError).toMatchObject({
+      message:
+        "(#131009) Parameter value is not valid: Unsupported image format",
+      code: 131009,
+      status: 400,
+    });
+
+    const malformedFetch = mockFetch(() =>
+      Response.json(
+        {
+          error: {
+            message: 12345,
+            code: 100,
+            error_data: { details: { nested: true } },
+            error_user_msg: ["not a string"],
+          },
+        },
+        { status: 400 },
+      ),
+    );
+    const malformedError = await channelWith(malformedFetch)
+      .sendText({ to: "59899111222", body: "Hola" })
+      .catch((e: unknown) => e);
+    expect(malformedError).toBeInstanceOf(ChannelError);
+    expect(malformedError).toMatchObject({
+      message: "Kapso returned 400",
+      code: 100,
+      status: 400,
+    });
+
+    const emptyMessageFetch = mockFetch(() =>
+      Response.json(
+        {
+          error: {
+            message: "   ",
+            code: 100,
+            error_data: { details: "Media file size too big" },
+          },
+        },
+        { status: 400 },
+      ),
+    );
+    const emptyMessageError = await channelWith(emptyMessageFetch)
+      .sendText({ to: "59899111222", body: "Hola" })
+      .catch((e: unknown) => e);
+    expect(emptyMessageError).toBeInstanceOf(ChannelError);
+    expect(emptyMessageError).toMatchObject({
+      message: "Kapso returned 400: Media file size too big",
+      code: 100,
+      status: 400,
+    });
+  });
+
   it("raises Kapso's own errors (plain string and string code)", async () => {
     const fetchImpl = mockFetch(() =>
       Response.json(
