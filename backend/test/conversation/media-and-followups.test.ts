@@ -1360,9 +1360,9 @@ describe("transient WhatsApp 5xx / #131000 follow-up retries", () => {
     await sweepOnce(ctx);
     expect(ctx.llm.calls).toHaveLength(2);
 
-    // 15m later: WhatsApp recovered, sweeper retries and delivers the follow-up.
+    // 5m later: WhatsApp recovered, sweeper retries and delivers the follow-up.
     failFollowUp = false;
-    now = new Date(now.getTime() + 15 * MIN_MS);
+    now = new Date(now.getTime() + 5 * MIN_MS);
     ctx.llm.push({
       reply: "¿Te quedó alguna duda? Contame tu rango de precios.",
     });
@@ -1423,18 +1423,18 @@ describe("transient WhatsApp 5xx / #131000 follow-up retries", () => {
     await processThread(ctx, rec.threadId);
 
     failFollowUp = true;
-    // Attempt 1 (T+4h1m) -> schedules +15m.
+    // Attempt 1 (T+4h1m) -> schedules +5m.
     now = new Date(now.getTime() + 4 * HOUR_MS + MIN_MS);
     ctx.llm.push({ reply: "Seguimiento 1" });
     await sweepOnce(ctx);
 
-    // Attempt 2 (+15m) -> schedules +45m.
-    now = new Date(now.getTime() + 15 * MIN_MS);
+    // Attempt 2 (+5m) -> schedules +15m.
+    now = new Date(now.getTime() + 5 * MIN_MS);
     ctx.llm.push({ reply: "Seguimiento 2" });
     await sweepOnce(ctx);
 
-    // Attempt 3 (+45m) -> schedules +90m.
-    now = new Date(now.getTime() + 45 * MIN_MS);
+    // Attempt 3 (+15m) -> schedules +60m.
+    now = new Date(now.getTime() + 15 * MIN_MS);
     ctx.llm.push({ reply: "Seguimiento 3" });
     await sweepOnce(ctx);
     expect(reportErrorMock).not.toHaveBeenCalled();
@@ -1444,8 +1444,8 @@ describe("transient WhatsApp 5xx / #131000 follow-up retries", () => {
       }),
     ).toBe(0);
 
-    // Attempt 4 (+90m) -> retries exhausted: records failed Message, increments followUpCount, reports to Sentry.
-    now = new Date(now.getTime() + 90 * MIN_MS);
+    // Attempt 4 (+60m) -> retries exhausted: records failed Message, increments followUpCount, reports to Sentry.
+    now = new Date(now.getTime() + 60 * MIN_MS);
     ctx.llm.push({ reply: "Seguimiento final" });
     await sweepOnce(ctx);
 
@@ -1507,7 +1507,7 @@ describe("transient WhatsApp 5xx / #131000 follow-up retries", () => {
     if (rec.status !== "recorded") throw new Error(rec.status);
     await processThread(ctx, rec.threadId);
 
-    // Jump to 23h25m (5 minutes before the 23.5h follow-up cutoff; a +15m retry would fall outside).
+    // Jump to 23h25m (5 minutes before the 23.5h follow-up cutoff; a +5m retry falls inside the 2m sweep buffer).
     failFollowUp = true;
     now = new Date(now.getTime() + 23 * HOUR_MS + 25 * MIN_MS);
     ctx.llm.push({ reply: "Último seguimiento" });
@@ -1554,15 +1554,15 @@ describe("transient WhatsApp 5xx / #131000 follow-up retries", () => {
     if (rec.status !== "recorded") throw new Error(rec.status);
     await processThread(ctx, rec.threadId);
 
-    // Follow-up fails transiently at T+4h1m -> schedules +15m retry.
+    // Follow-up fails transiently at T+4h1m -> schedules +5m retry.
     failFollowUp = true;
     now = new Date(now.getTime() + 4 * HOUR_MS + MIN_MS);
     ctx.llm.push({ reply: "¿Seguís interesado?" });
     await sweepOnce(ctx);
 
-    // Lead replies 5m later while backoff is pending.
+    // Lead replies 2m later while backoff is pending.
     failFollowUp = false;
-    now = new Date(now.getTime() + 5 * MIN_MS);
+    now = new Date(now.getTime() + 2 * MIN_MS);
     ctx.llm.push({ reply: "¡Genial! Te cuento opciones." });
     await recordInboundMessage(
       ctx,
@@ -1575,8 +1575,8 @@ describe("transient WhatsApp 5xx / #131000 follow-up retries", () => {
     );
     await processThread(ctx, rec.threadId);
 
-    // 15m after the failed follow-up (only 10m after lead's reply): no stale follow-up fires.
-    now = new Date(now.getTime() + 15 * MIN_MS);
+    // 5m after the failed follow-up (only 3m after lead's reply): no stale follow-up fires.
+    now = new Date(now.getTime() + 5 * MIN_MS);
     const sweep = await sweepOnce(ctx);
     expect(sweep.followUpsSent).toBe(0);
     expect(ctx.llm.calls).toHaveLength(3);
@@ -1617,10 +1617,10 @@ describe("transient WhatsApp 5xx / #131000 follow-up retries", () => {
     now = new Date(now.getTime() + 4 * HOUR_MS + MIN_MS);
     ctx.llm.push({ reply: "Seguimiento 1" });
     await sweepOnce(ctx);
-    now = new Date(now.getTime() + 15 * MIN_MS);
+    now = new Date(now.getTime() + 5 * MIN_MS);
     ctx.llm.push({ reply: "Seguimiento 2" });
     await sweepOnce(ctx);
-    now = new Date(now.getTime() + 45 * MIN_MS);
+    now = new Date(now.getTime() + 15 * MIN_MS);
     ctx.llm.push({ reply: "Seguimiento 3" });
     await sweepOnce(ctx);
 

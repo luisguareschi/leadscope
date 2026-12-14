@@ -21,9 +21,9 @@ const FOLLOW_UP_RETRY_SWEEP_BUFFER_MS = 2 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
 /** Backoff schedule before retrying a follow-up after a transient WhatsApp 5xx / #131000 error. */
 export const FOLLOW_UP_RETRY_BACKOFF_MS = [
+  5 * 60 * 1000,
   15 * 60 * 1000,
-  45 * 60 * 1000,
-  90 * 60 * 1000,
+  60 * 60 * 1000,
 ] as const;
 
 export type FollowUpOutcome = "sent" | "skipped" | "failed" | "busy";
