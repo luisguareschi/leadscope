@@ -224,6 +224,75 @@ describe("HubSpot CRM", () => {
     });
   });
 
+  it("splits multi-word names into firstname and lastname when creating and backfilling contacts", async () => {
+    const { calls, fetchImpl } = fakeHubSpot([
+      { json: { results: [] } },
+      { json: { id: "601" } },
+      {
+        json: {
+          id: "601",
+          properties: {
+            firstname: "Andrés",
+            lastname: null,
+            email: null,
+            phone: "+59898744251",
+          },
+        },
+      },
+      { json: {} },
+    ]);
+    const crm = createHubSpotCrm({
+      accessToken: "pat",
+      transcriptProperty: "leadscope_resumen",
+      fetchImpl,
+    });
+
+    const andres = {
+      phone: "+59898744251",
+      name: "Andrés Legnani Lema",
+      email: null,
+      existingContactId: null,
+      summary: "Resumen inicial",
+    };
+
+    await expect(crm.upsertLead(andres)).resolves.toEqual({ contactId: "601" });
+    expect(calls[1]).toEqual({
+      method: "POST",
+      path: "/crm/v3/objects/contacts",
+      body: {
+        properties: {
+          phone: "+59898744251",
+          firstname: "Andrés",
+          lastname: "Legnani Lema",
+          leadscope_resumen: "Resumen inicial",
+        },
+      },
+    });
+
+    await expect(
+      crm.upsertLead({
+        ...andres,
+        existingContactId: "601",
+        summary: "Resumen actualizado",
+      }),
+    ).resolves.toEqual({ contactId: "601" });
+    expect(calls[2]).toEqual({
+      method: "GET",
+      path: "/crm/v3/objects/contacts/601?properties=firstname,lastname,email,phone",
+      body: undefined,
+    });
+    expect(calls[3]).toEqual({
+      method: "PATCH",
+      path: "/crm/v3/objects/contacts/601",
+      body: {
+        properties: {
+          lastname: "Legnani Lema",
+          leadscope_resumen: "Resumen actualizado",
+        },
+      },
+    });
+  });
+
   it("surfaces HubSpot errors", async () => {
     const { fetchImpl } = fakeHubSpot([
       {
