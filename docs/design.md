@@ -462,7 +462,7 @@ A turn that changes nothing writes nothing. LeadScope never changes the HubSpot 
 
 Each write:
 
-1. Upserts the contact by phone, normalized to E.164 so a form contact and a WhatsApp contact match. A contact id from the form payload is used directly. Otherwise it searches `phone`, `mobilephone`, and `hs_searchable_calculated_phone_number`, and creates the contact if none matches. A new contact gets the phone, the WhatsApp first name, and the form email. An existing contact's name and email are never overwritten. If HubSpot rejects a create because the email exists, the contact it names is updated instead.
+1. Upserts the contact by phone, normalized to E.164 so a form contact and a WhatsApp contact match. A contact id from the form payload is used directly. Otherwise it searches `phone`, `mobilephone`, and `hs_searchable_calculated_phone_number`, and creates the contact if none matches. A new contact gets the phone, the split WhatsApp or form name (`firstname` and `lastname`), and the form email. An existing contact's name and email are never overwritten. If HubSpot rejects a create because the email exists, the contact it names is updated instead.
 2. Writes one long text property (`crm.transcriptProperty`). In order, it holds:
    - the status, from the thread at write time (requiere atención, cerrado sin interés, derivado a asesor, contactado, or en conversación con el asistente);
    - the stage, with who picked it and when if a person did;

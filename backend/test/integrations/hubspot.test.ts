@@ -444,21 +444,181 @@ describe("HubSpot CRM", () => {
     });
   });
 
-  it("surfaces HubSpot errors", async () => {
+  it("surfaces HubSpot errors on search and on existing-contact reads", async () => {
     const { fetchImpl } = fakeHubSpot([
       {
         status: 401,
         json: { message: "Authentication credentials not found" },
       },
+      {
+        status: 500,
+        json: { message: "Temporary HubSpot outage" },
+      },
+      {
+        status: 401,
+        json: { message: "Invalid access token" },
+      },
     ]);
-    const crm = createHubSpotCrm({
+    const crmWithSummary = createHubSpotCrm({
+      accessToken: "bad",
+      transcriptProperty: "leadscope_resumen",
+      fetchImpl,
+    });
+    const crmWithoutSummary = createHubSpotCrm({
       accessToken: "bad",
       transcriptProperty: "",
       fetchImpl,
     });
-    await expect(crm.upsertLead(lead)).rejects.toThrow(
+    await expect(crmWithoutSummary.upsertLead(lead)).rejects.toThrow(
       "Authentication credentials not found",
     );
+    await expect(
+      crmWithSummary.upsertLead({ ...lead, existingContactId: "601" }),
+    ).rejects.toThrow("Temporary HubSpot outage");
+    await expect(
+      crmWithoutSummary.upsertLead({ ...lead, existingContactId: "601" }),
+    ).rejects.toThrow("Invalid access token");
+  });
+
+  it("normalizes irregular whitespace and omits name fields when blank", async () => {
+    const { calls, fetchImpl } = fakeHubSpot([
+      { json: { results: [] } },
+      { json: { id: "610" } },
+      { json: { results: [] } },
+      { json: { id: "611" } },
+    ]);
+    const crm = createHubSpotCrm({
+      accessToken: "pat",
+      transcriptProperty: "leadscope_resumen",
+      fetchImpl,
+    });
+
+    await crm.upsertLead({
+      ...lead,
+      name: " \t Andrés   Legnani\t Lema  ",
+    });
+    expect(calls[1]?.body).toEqual({
+      properties: {
+        phone: "+59899111222",
+        firstname: "Andrés",
+        lastname: "Legnani Lema",
+        email: "ana@example.com",
+        leadscope_resumen: "Resumen",
+      },
+    });
+
+    await crm.upsertLead({ ...lead, name: "   " });
+    expect(calls[3]?.body).toEqual({
+      properties: {
+        phone: "+59899111222",
+        email: "ana@example.com",
+        leadscope_resumen: "Resumen",
+      },
+    });
+  });
+
+  it("handles compound first names, partial surnames, and diacritics when backfilling lastname", async () => {
+    const { calls, fetchImpl } = fakeHubSpot([
+      {
+        json: {
+          id: "701",
+          properties: {
+            firstname: "Juan Carlos",
+            lastname: null,
+            email: null,
+            phone: "+59899111222",
+          },
+        },
+      },
+      { json: {} },
+      {
+        json: {
+          id: "702",
+          properties: {
+            firstname: "Andrés Legnani",
+            lastname: null,
+            email: null,
+            phone: "+59899111222",
+          },
+        },
+      },
+      { json: {} },
+      {
+        json: {
+          id: "703",
+          properties: {
+            firstname: "Andrés Legnani Lema",
+            lastname: null,
+            email: null,
+            phone: "+59899111222",
+          },
+        },
+      },
+      { json: {} },
+      {
+        json: {
+          id: "704",
+          properties: {
+            firstname: "Jose Perez",
+            lastname: null,
+            email: null,
+            phone: "+59899111222",
+          },
+        },
+      },
+      { json: {} },
+    ]);
+    const crm = createHubSpotCrm({
+      accessToken: "pat",
+      transcriptProperty: "leadscope_resumen",
+      fetchImpl,
+    });
+
+    await crm.upsertLead({
+      ...lead,
+      email: null,
+      name: "Juan Carlos Pérez",
+      existingContactId: "701",
+    });
+    expect(calls[1]?.body).toEqual({
+      properties: {
+        lastname: "Pérez",
+        leadscope_resumen: "Resumen",
+      },
+    });
+
+    await crm.upsertLead({
+      ...lead,
+      email: null,
+      name: "Andrés Legnani Lema",
+      existingContactId: "702",
+    });
+    expect(calls[3]?.body).toEqual({
+      properties: {
+        lastname: "Lema",
+        leadscope_resumen: "Resumen",
+      },
+    });
+
+    await crm.upsertLead({
+      ...lead,
+      email: null,
+      name: "Andrés Legnani",
+      existingContactId: "703",
+    });
+    expect(calls[5]?.body).toEqual({
+      properties: { leadscope_resumen: "Resumen" },
+    });
+
+    await crm.upsertLead({
+      ...lead,
+      email: null,
+      name: "José Pérez",
+      existingContactId: "704",
+    });
+    expect(calls[7]?.body).toEqual({
+      properties: { leadscope_resumen: "Resumen" },
+    });
   });
 });
 

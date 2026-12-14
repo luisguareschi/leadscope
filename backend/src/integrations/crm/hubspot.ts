@@ -37,14 +37,49 @@ export function fitHubSpotText(
 
 type SplitName = { firstName: string; lastName: string | null };
 
+function tokenizeName(name: string | null | undefined): string[] {
+  return name?.trim().split(/\s+/).filter(Boolean) ?? [];
+}
+
 function splitLeadName(name: string | null | undefined): SplitName | null {
-  const parts = name?.trim().split(/\s+/).filter(Boolean) ?? [];
-  const [first, ...rest] = parts;
+  const [first, ...rest] = tokenizeName(name);
   if (!first) return null;
   return {
     firstName: first,
     lastName: rest.length > 0 ? rest.join(" ") : null,
   };
+}
+
+function foldToken(token: string): string {
+  return token
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .toLowerCase();
+}
+
+function backfillLastName(
+  currentFirst: string,
+  leadTokens: string[],
+  placeholderName: boolean,
+): string | null {
+  if (leadTokens.length < 2) return null;
+  if (!currentFirst || placeholderName) return leadTokens.slice(1).join(" ");
+  const firstTokens = tokenizeName(currentFirst);
+  const foldedFirst = firstTokens.map(foldToken);
+  const foldedLead = leadTokens.map(foldToken);
+  if (
+    foldedFirst.length <= foldedLead.length &&
+    foldedFirst.every((token, index) => foldedLead[index] === token)
+  ) {
+    return leadTokens.slice(firstTokens.length).join(" ") || null;
+  }
+  if (
+    foldedLead.length < foldedFirst.length &&
+    foldedLead.every((token, index) => foldedFirst[index] === token)
+  ) {
+    return null;
+  }
+  return firstTokens.length === 1 ? leadTokens.slice(1).join(" ") : null;
 }
 
 function handleOf(username: string | null | undefined): string | null {
@@ -128,15 +163,11 @@ export function createHubSpotCrm(options: HubSpotOptions): Crm {
   async function fetchContactProperties(
     contactId: string,
   ): Promise<ContactResult["properties"] | null> {
-    try {
-      const contact = await request<ContactResult>(
-        "GET",
-        `/crm/v3/objects/contacts/${contactId}?properties=firstname,lastname,email,phone`,
-      );
-      return contact.properties ?? null;
-    } catch {
-      return null;
-    }
+    const contact = await request<ContactResult>(
+      "GET",
+      `/crm/v3/objects/contacts/${contactId}?properties=firstname,lastname,email,phone`,
+    );
+    return contact.properties ?? null;
   }
 
   async function update(
@@ -150,35 +181,22 @@ export function createHubSpotCrm(options: HubSpotOptions): Crm {
     if (current && !current.phone?.trim() && lead.phone) {
       properties.phone = lead.phone;
     }
-    const parsedName = splitLeadName(lead.name);
-    const parsedLastName = parsedName?.lastName ?? null;
+    const leadTokens = tokenizeName(lead.name);
+    const [firstLeadToken] = leadTokens;
     const currentFirst = current?.firstname?.trim() ?? "";
     const currentLast = current?.lastname?.trim() ?? "";
     const placeholderName =
       Boolean(currentFirst) &&
       (currentFirst === handleOf(lead.username) || currentFirst === lead.bsuid);
-    if (
-      current &&
-      (!currentFirst || placeholderName) &&
-      parsedName?.firstName
-    ) {
-      properties.firstname = parsedName.firstName;
+    if (current && (!currentFirst || placeholderName) && firstLeadToken) {
+      properties.firstname = firstLeadToken;
     }
-    const firstAlreadyContainsLast =
-      Boolean(currentFirst) &&
-      !placeholderName &&
-      parsedLastName !== null &&
-      currentFirst
-        .replace(/\s+/g, " ")
-        .toLowerCase()
-        .endsWith(` ${parsedLastName.toLowerCase()}`);
-    if (
-      current &&
-      !currentLast &&
-      parsedLastName &&
-      !firstAlreadyContainsLast
-    ) {
-      properties.lastname = parsedLastName;
+    const nextLastName =
+      current && !currentLast
+        ? backfillLastName(currentFirst, leadTokens, placeholderName)
+        : null;
+    if (nextLastName) {
+      properties.lastname = nextLastName;
     }
     if (current && !current.email?.trim() && lead.email) {
       properties.email = lead.email;

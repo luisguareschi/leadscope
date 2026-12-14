@@ -28,8 +28,8 @@ export function crmRequest(action: CrmActionKind) {
   } satisfies Prisma.ThreadUpdateInput;
 }
 
-/** Up to three HubSpot calls of 15 s each run inside the gate. */
-const HUBSPOT_GATE_TIMEOUT_MS = 60_000;
+/** Up to four HubSpot calls of 15 s each run inside the gate. */
+const HUBSPOT_GATE_TIMEOUT_MS = 75_000;
 
 /**
  * A per-company advisory lock between CRM writes (shared, held across the HubSpot call) and
