@@ -37,16 +37,42 @@ export function fitHubSpotText(
 
 type SplitName = { firstName: string; lastName: string | null };
 
+const DECORATIVE_CHAR =
+  /\p{Extended_Pictographic}|\p{Regional_Indicator}|\p{S}|\uFE0E|\uFE0F|\u200D|\u20E3/gu;
+
+function hasWordChar(token: string | undefined): boolean {
+  return token !== undefined && /[\p{L}\p{N}]/u.test(token);
+}
+
+function trimSeparatorTokens(tokens: string[]): string[] {
+  let start = 0;
+  let end = tokens.length;
+  while (start < end && !hasWordChar(tokens[start])) start += 1;
+  while (end > start && !hasWordChar(tokens[end - 1])) end -= 1;
+  return tokens.slice(start, end);
+}
+
 function tokenizeName(name: string | null | undefined): string[] {
-  return name?.trim().split(/\s+/).filter(Boolean) ?? [];
+  const cleaned = (name ?? "").replace(DECORATIVE_CHAR, " ");
+  const tokens = trimSeparatorTokens(
+    cleaned.trim().split(/\s+/).filter(Boolean),
+  );
+  if (!tokens.some((token) => /\p{L}/u.test(token))) return [];
+  return tokens;
+}
+
+function joinTail(tokens: string[], start: number): string | null {
+  const tail = trimSeparatorTokens(tokens.slice(start));
+  return tail.length > 0 ? tail.join(" ") : null;
 }
 
 function splitLeadName(name: string | null | undefined): SplitName | null {
-  const [first, ...rest] = tokenizeName(name);
+  const tokens = tokenizeName(name);
+  const [first] = tokens;
   if (!first) return null;
   return {
     firstName: first,
-    lastName: rest.length > 0 ? rest.join(" ") : null,
+    lastName: joinTail(tokens, 1),
   };
 }
 
@@ -63,7 +89,7 @@ function backfillLastName(
   placeholderName: boolean,
 ): string | null {
   if (leadTokens.length < 2) return null;
-  if (!currentFirst || placeholderName) return leadTokens.slice(1).join(" ");
+  if (!currentFirst || placeholderName) return joinTail(leadTokens, 1);
   const firstTokens = tokenizeName(currentFirst);
   const foldedFirst = firstTokens.map(foldToken);
   const foldedLead = leadTokens.map(foldToken);
@@ -71,7 +97,7 @@ function backfillLastName(
     foldedFirst.length <= foldedLead.length &&
     foldedFirst.every((token, index) => foldedLead[index] === token)
   ) {
-    return leadTokens.slice(firstTokens.length).join(" ") || null;
+    return joinTail(leadTokens, firstTokens.length);
   }
   if (
     foldedLead.length < foldedFirst.length &&
@@ -79,12 +105,23 @@ function backfillLastName(
   ) {
     return null;
   }
-  return firstTokens.length === 1 ? leadTokens.slice(1).join(" ") : null;
+  return firstTokens.length === 1 ? joinTail(leadTokens, 1) : null;
 }
 
 function handleOf(username: string | null | undefined): string | null {
   const clean = username?.trim().replace(/^@+/, "");
   return clean ? `@${clean}` : null;
+}
+
+function isPlaceholderFirstName(currentFirst: string, lead: CrmLead): boolean {
+  if (!currentFirst) return false;
+  if (!/\p{L}/u.test(currentFirst)) return true;
+  const handle = handleOf(lead.username);
+  return (
+    currentFirst === handle ||
+    (handle !== null && currentFirst === handle.slice(1)) ||
+    currentFirst === lead.bsuid
+  );
 }
 
 function hasBackfillableField(lead: CrmLead): boolean {
@@ -185,9 +222,7 @@ export function createHubSpotCrm(options: HubSpotOptions): Crm {
     const [firstLeadToken] = leadTokens;
     const currentFirst = current?.firstname?.trim() ?? "";
     const currentLast = current?.lastname?.trim() ?? "";
-    const placeholderName =
-      Boolean(currentFirst) &&
-      (currentFirst === handleOf(lead.username) || currentFirst === lead.bsuid);
+    const placeholderName = isPlaceholderFirstName(currentFirst, lead);
     if (current && (!currentFirst || placeholderName) && firstLeadToken) {
       properties.firstname = firstLeadToken;
     }

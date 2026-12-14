@@ -620,6 +620,182 @@ describe("HubSpot CRM", () => {
       properties: { leadscope_resumen: "Resumen" },
     });
   });
+
+  it("ignores phone-number and symbol-only names and strips decorative emojis and edge separators", async () => {
+    const cases: Array<{
+      input: string;
+      expected: { firstname?: string; lastname?: string };
+    }> = [
+      { input: "+598 92 036 066", expected: {} },
+      { input: "099103923", expected: {} },
+      { input: "☕", expected: {} },
+      { input: "≧◠‿◠≦", expected: {} },
+      { input: "Betsi 😆", expected: { firstname: "Betsi" } },
+      { input: "Sonia ❤️", expected: { firstname: "Sonia" } },
+      { input: "Marianela 🍀🍀🍀", expected: { firstname: "Marianela" } },
+      { input: "Maria🥰", expected: { firstname: "Maria" } },
+      { input: "✨Hanny✨", expected: { firstname: "Hanny" } },
+      {
+        input: "💙ANAMIN DANIELA💙",
+        expected: { firstname: "ANAMIN", lastname: "DANIELA" },
+      },
+      {
+        input: "Álvaro Ortiz Márquez∴",
+        expected: { firstname: "Álvaro", lastname: "Ortiz Márquez" },
+      },
+      {
+        input: "Luciana - PROP",
+        expected: { firstname: "Luciana", lastname: "PROP" },
+      },
+      {
+        input: "Andres Symonds - PROP -",
+        expected: { firstname: "Andres", lastname: "Symonds - PROP" },
+      },
+      { input: "C.", expected: { firstname: "C." } },
+      {
+        input: "O'Connor Jean-Luc",
+        expected: { firstname: "O'Connor", lastname: "Jean-Luc" },
+      },
+    ];
+
+    const responses = cases.flatMap((_, index) => [
+      { json: { results: [] } },
+      { json: { id: String(800 + index) } },
+    ]);
+    const { calls, fetchImpl } = fakeHubSpot(responses);
+    const crm = createHubSpotCrm({
+      accessToken: "pat",
+      transcriptProperty: "leadscope_resumen",
+      fetchImpl,
+    });
+
+    for (const [index, entry] of cases.entries()) {
+      await crm.upsertLead({
+        ...lead,
+        email: null,
+        name: entry.input,
+      });
+      expect(calls[index * 2 + 1]?.body).toEqual({
+        properties: {
+          phone: "+59899111222",
+          ...entry.expected,
+          leadscope_resumen: "Resumen",
+        },
+      });
+    }
+  });
+
+  it("replaces symbol or phone-only HubSpot firstnames once a real name is known and cleans separator backfills", async () => {
+    const { calls, fetchImpl } = fakeHubSpot([
+      {
+        json: {
+          id: "850",
+          properties: {
+            firstname: "☕",
+            lastname: null,
+            email: null,
+            phone: "+59899111222",
+          },
+        },
+      },
+      { json: {} },
+      {
+        json: {
+          id: "851",
+          properties: {
+            firstname: "+598",
+            lastname: null,
+            email: null,
+            phone: "+59899111222",
+          },
+        },
+      },
+      { json: {} },
+      {
+        json: {
+          id: "852",
+          properties: {
+            firstname: "💙ANAMIN",
+            lastname: null,
+            email: null,
+            phone: "+59899111222",
+          },
+        },
+      },
+      { json: {} },
+      {
+        json: {
+          id: "853",
+          properties: {
+            firstname: "Luciana",
+            lastname: null,
+            email: null,
+            phone: "+59899111222",
+          },
+        },
+      },
+      { json: {} },
+    ]);
+    const crm = createHubSpotCrm({
+      accessToken: "pat",
+      transcriptProperty: "leadscope_resumen",
+      fetchImpl,
+    });
+
+    await crm.upsertLead({
+      ...lead,
+      email: null,
+      name: "Carlos Pérez",
+      existingContactId: "850",
+    });
+    expect(calls[1]?.body).toEqual({
+      properties: {
+        firstname: "Carlos",
+        lastname: "Pérez",
+        leadscope_resumen: "Resumen",
+      },
+    });
+
+    await crm.upsertLead({
+      ...lead,
+      email: null,
+      name: "Ventas Altamira",
+      existingContactId: "851",
+    });
+    expect(calls[3]?.body).toEqual({
+      properties: {
+        firstname: "Ventas",
+        lastname: "Altamira",
+        leadscope_resumen: "Resumen",
+      },
+    });
+
+    await crm.upsertLead({
+      ...lead,
+      email: null,
+      name: "💙ANAMIN DANIELA💙",
+      existingContactId: "852",
+    });
+    expect(calls[5]?.body).toEqual({
+      properties: {
+        lastname: "DANIELA",
+        leadscope_resumen: "Resumen",
+      },
+    });
+
+    await crm.upsertLead({
+      ...lead,
+      email: null,
+      name: "Luciana - PROP",
+      existingContactId: "853",
+    });
+    expect(calls[7]?.body).toEqual({
+      properties: {
+        lastname: "PROP",
+        leadscope_resumen: "Resumen",
+      },
+    });
+  });
 });
 
 describe("fitHubSpotText", () => {
