@@ -22,6 +22,7 @@ import { errorHandler } from "./http/error-handler.js";
 import { backofficeCors } from "./http/panel-origin.js";
 import { requirePlatformAdmin } from "./http/platform-admin.js";
 import { requireSession } from "./http/require-session.js";
+import { openapiRoutes } from "./openapi/openapi.routes.js";
 
 export function requestLogger(logger: AppContext["logger"]): RequestHandler {
   return (req, res, next) => {
@@ -86,6 +87,10 @@ export function createApp(ctx: AppContext): Express {
   backoffice.use("/metrics", metricsRoutes(ctx));
   backoffice.use("/companies", requirePlatformAdmin(ctx), companiesRoutes(ctx));
   app.use("/internal", backoffice);
+
+  if (ctx.env.NODE_ENV !== "production") {
+    app.use("/docs", openapiRoutes());
+  }
 
   app.use(errorHandler(ctx));
   return app;
