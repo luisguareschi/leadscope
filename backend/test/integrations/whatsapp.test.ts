@@ -1547,6 +1547,204 @@ describe("Kapso channel", () => {
     ).resolves.toBeNull();
     expect(loopFetch).toHaveBeenCalledTimes(4);
   });
+
+  it("retries transient HTTP 5xx and Meta #131000 errors on sendText, sendTemplate, and sendMedia", async () => {
+    vi.useFakeTimers();
+    try {
+      const meta500 = () =>
+        Response.json(
+          {
+            error: {
+              message: "(#131000) Something went wrong",
+              type: "OAuthException",
+              code: 131000,
+            },
+          },
+          { status: 500 },
+        );
+
+      // sendText recovers on the 3rd attempt (after two HTTP 500 #131000 responses).
+      let textCalls = 0;
+      const textFetch = mockFetch(() => {
+        textCalls += 1;
+        if (textCalls <= 2) return meta500();
+        return Response.json({ messages: [{ id: "wamid.recovered" }] });
+      });
+      const textPromise = channelWith(textFetch).sendText({
+        to: "59899479974",
+        body: "Seguimiento",
+      });
+      await Promise.all([
+        expect(textPromise).resolves.toEqual({
+          waMessageId: "wamid.recovered",
+        }),
+        vi.runAllTimersAsync(),
+      ]);
+      expect(textFetch).toHaveBeenCalledTimes(3);
+
+      // sendTemplate recovers after a transient 503.
+      let tplCalls = 0;
+      const tplFetch = mockFetch(() => {
+        tplCalls += 1;
+        if (tplCalls === 1) {
+          return Response.json(
+            { error: { message: "Service unavailable" } },
+            { status: 503 },
+          );
+        }
+        return Response.json({ messages: [{ id: "wamid.tpl.ok" }] });
+      });
+      const tplPromise = channelWith(tplFetch).sendTemplate({
+        to: "59899479974",
+        name: "bienvenida",
+        language: "es",
+      });
+      await Promise.all([
+        expect(tplPromise).resolves.toEqual({
+          waMessageId: "wamid.tpl.ok",
+        }),
+        vi.runAllTimersAsync(),
+      ]);
+      expect(tplFetch).toHaveBeenCalledTimes(2);
+
+      // sendMedia retries /media 500 and retries /messages 500 without re-uploading /media.
+      let mediaUploads = 0;
+      let mediaSends = 0;
+      const mediaFetch = mockFetch((input) => {
+        const url = String(input);
+        if (url.endsWith("/media")) {
+          mediaUploads += 1;
+          if (mediaUploads === 1) return meta500();
+          return Response.json({ id: "media-id-1" });
+        }
+        mediaSends += 1;
+        if (mediaSends === 1) return meta500();
+        return Response.json({ messages: [{ id: "wamid.media.ok" }] });
+      });
+      const mediaPromise = channelWith(mediaFetch).sendMedia({
+        to: "59899479974",
+        kind: "document",
+        data: Buffer.from("pdf-bytes"),
+        mimeType: "application/pdf",
+        fileName: "Brochure.pdf",
+      });
+      await Promise.all([
+        expect(mediaPromise).resolves.toEqual({
+          waMessageId: "wamid.media.ok",
+        }),
+        vi.runAllTimersAsync(),
+      ]);
+      expect(mediaUploads).toBe(2);
+      expect(mediaSends).toBe(2);
+
+      // Meta #131000 retries even when returned with a non-5xx HTTP status.
+      let codeOnlyCalls = 0;
+      const codeOnlyFetch = mockFetch(() => {
+        codeOnlyCalls += 1;
+        if (codeOnlyCalls === 1) {
+          return Response.json(
+            {
+              error: {
+                message: "(#131000) Something went wrong",
+                code: 131000,
+              },
+            },
+            { status: 400 },
+          );
+        }
+        return Response.json({ messages: [{ id: "wamid.code131000.ok" }] });
+      });
+      const codeOnlyPromise = channelWith(codeOnlyFetch).sendText({
+        to: "59899479974",
+        body: "Hola",
+      });
+      await Promise.all([
+        expect(codeOnlyPromise).resolves.toEqual({
+          waMessageId: "wamid.code131000.ok",
+        }),
+        vi.runAllTimersAsync(),
+      ]);
+      expect(codeOnlyFetch).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("caps transient retries and does not retry 4xx errors, 504 gateway timeouts, network rejections, or markReadWithTyping", async () => {
+    vi.useFakeTimers();
+    try {
+      const always500 = mockFetch(() =>
+        Response.json(
+          {
+            error: { message: "(#131000) Something went wrong", code: 131000 },
+          },
+          { status: 500 },
+        ),
+      );
+      const exhaustedPromise = channelWith(always500)
+        .sendText({ to: "59899479974", body: "Hola" })
+        .catch((e: unknown) => e);
+      await vi.runAllTimersAsync();
+      const exhausted = await exhaustedPromise;
+      expect(exhausted).toBeInstanceOf(ChannelError);
+      expect(exhausted).toMatchObject({
+        message: "(#131000) Something went wrong",
+        code: 131000,
+        status: 500,
+      });
+      expect(always500).toHaveBeenCalledTimes(3);
+
+      const clientErrorFetch = mockFetch(() =>
+        Response.json(
+          { error: { message: "(#100) Invalid parameter", code: 100 } },
+          { status: 400 },
+        ),
+      );
+      await expect(
+        channelWith(clientErrorFetch).sendText({
+          to: "59899479974",
+          body: "Hola",
+        }),
+      ).rejects.toBeInstanceOf(ChannelError);
+      expect(clientErrorFetch).toHaveBeenCalledTimes(1);
+
+      const timeoutFetch = vi.fn<typeof fetch>(async () => {
+        throw new DOMException(
+          "The operation was aborted due to timeout",
+          "TimeoutError",
+        );
+      });
+      await expect(
+        channelWith(timeoutFetch).sendText({
+          to: "59899479974",
+          body: "Hola",
+        }),
+      ).rejects.toThrow(/timeout/i);
+      expect(timeoutFetch).toHaveBeenCalledTimes(1);
+
+      const gatewayTimeoutFetch = mockFetch(() =>
+        Response.json(
+          { error: { message: "Gateway timeout" } },
+          { status: 504 },
+        ),
+      );
+      await expect(
+        channelWith(gatewayTimeoutFetch).sendText({
+          to: "59899479974",
+          body: "Hola",
+        }),
+      ).rejects.toBeInstanceOf(ChannelError);
+      expect(gatewayTimeoutFetch).toHaveBeenCalledTimes(1);
+
+      const typing500 = mockFetch(() => Response.json({}, { status: 500 }));
+      await expect(
+        channelWith(typing500).markReadWithTyping("wamid.in"),
+      ).resolves.toBeUndefined();
+      expect(typing500).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("Kapso connection check", () => {

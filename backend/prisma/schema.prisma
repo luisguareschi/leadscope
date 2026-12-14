@@ -223,8 +223,12 @@ model Thread {
   lastMessageAt       DateTime?
   lastMessagePreview  String?
   /// Automatic follow-up nudges sent since the lead's last inbound message (resets on reply).
-  followUpCount       Int               @default(0)
-  lastFollowUpAt      DateTime?
+  followUpCount         Int               @default(0)
+  lastFollowUpAt        DateTime?
+  /// Consecutive transient WhatsApp send failures for the pending follow-up slot (resets on send or reply).
+  followUpAttempts      Int               @default(0)
+  /// Earliest time the sweeper may retry a transiently failed follow-up. Null when no retry is pending.
+  followUpNextAttemptAt DateTime?
   /// Lease that keeps two processes from answering the same thread at once.
   processingUntil     DateTime?
   crmContactId        String?

@@ -49,6 +49,31 @@ export class ChannelError extends Error {
   }
 }
 
+const TRANSIENT_WHATSAPP_ERROR_CODES = new Set<number | string>([
+  131000,
+  "131000",
+]);
+const TRANSIENT_WHATSAPP_HTTP_STATUSES = new Set([500, 502, 503]);
+
+/**
+ * True when WhatsApp or Kapso explicitly rejected a send with a retryable upstream error
+ * (HTTP 500/502/503 or Meta #131000). Client timeouts and HTTP 504 Gateway Timeout return
+ * false to avoid duplicating messages whose delivery status is unknown.
+ */
+export function isTransientWhatsAppError(error: unknown): boolean {
+  if (!(error instanceof ChannelError)) return false;
+  if (
+    error.code !== undefined &&
+    TRANSIENT_WHATSAPP_ERROR_CODES.has(error.code)
+  ) {
+    return true;
+  }
+  return (
+    error.status !== undefined &&
+    TRANSIENT_WHATSAPP_HTTP_STATUSES.has(error.status)
+  );
+}
+
 /** Picks `to` (phone) when available, otherwise `recipient` (BSUID). */
 export function whatsappRecipientFor(thread: {
   waId: string | null;

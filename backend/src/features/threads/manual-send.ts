@@ -20,6 +20,8 @@ export async function takeOverThreadForManualSend(
         pausedAt: thread.paused ? thread.pausedAt : now,
         needsHuman: false,
         needsHumanReason: null,
+        followUpAttempts: 0,
+        followUpNextAttemptAt: null,
       },
     }),
     ...(operatorId
