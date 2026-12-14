@@ -435,6 +435,8 @@ async function recordEchoOnce(
           pausedAt: existing.paused ? existing.pausedAt : now,
           needsHuman: false,
           needsHumanReason: null,
+          followUpAttempts: 0,
+          followUpNextAttemptAt: null,
           // A late echo never covers a newer message in the list.
           ...(!existing.lastMessageAt || existing.lastMessageAt <= echo.sentAt
             ? { lastMessageAt: echo.sentAt, lastMessagePreview: preview }

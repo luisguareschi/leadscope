@@ -16,6 +16,8 @@ import { withThreadLease } from "./thread-lease.js";
 
 /** Leave a 30-minute safety margin before WhatsApp's 24-hour window closes. */
 const FOLLOW_UP_WINDOW_MARGIN_MS = 30 * 60 * 1000;
+/** Extra margin so a scheduled retry is picked up by the 30s sweeper before the 23.5h cutoff. */
+const FOLLOW_UP_RETRY_SWEEP_BUFFER_MS = 2 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
 /** Backoff schedule before retrying a follow-up after a transient WhatsApp 5xx / #131000 error. */
 export const FOLLOW_UP_RETRY_BACKOFF_MS = [
@@ -237,7 +239,9 @@ export async function runFollowUpTurn(
         const canRetryLater =
           retryAt !== null &&
           retryAt.getTime() - thread.lastInboundAt.getTime() <
-            REPLY_WINDOW_MS - FOLLOW_UP_WINDOW_MARGIN_MS;
+            REPLY_WINDOW_MS -
+              FOLLOW_UP_WINDOW_MARGIN_MS -
+              FOLLOW_UP_RETRY_SWEEP_BUFFER_MS;
 
         if (canRetryLater) {
           ctx.logger.warn(
@@ -274,14 +278,16 @@ export async function runFollowUpTurn(
           return "failed";
         }
 
+        const attempts = thread.followUpAttempts + 1;
         ctx.logger.error(
-          { err: sendCause, threadId, companyId: company.id },
+          { err: sendCause, threadId, companyId: company.id, attempts },
           "follow-up whatsapp send failed",
         );
         reportError(sendCause, {
           job: "whatsapp_follow_up",
           companyId: company.id,
           threadId,
+          attempts,
         });
       }
 

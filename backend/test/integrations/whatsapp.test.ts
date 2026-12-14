@@ -1636,12 +1636,41 @@ describe("Kapso channel", () => {
       ]);
       expect(mediaUploads).toBe(2);
       expect(mediaSends).toBe(2);
+
+      // Meta #131000 retries even when returned with a non-5xx HTTP status.
+      let codeOnlyCalls = 0;
+      const codeOnlyFetch = mockFetch(() => {
+        codeOnlyCalls += 1;
+        if (codeOnlyCalls === 1) {
+          return Response.json(
+            {
+              error: {
+                message: "(#131000) Something went wrong",
+                code: 131000,
+              },
+            },
+            { status: 400 },
+          );
+        }
+        return Response.json({ messages: [{ id: "wamid.code131000.ok" }] });
+      });
+      const codeOnlyPromise = channelWith(codeOnlyFetch).sendText({
+        to: "59899479974",
+        body: "Hola",
+      });
+      await Promise.all([
+        expect(codeOnlyPromise).resolves.toEqual({
+          waMessageId: "wamid.code131000.ok",
+        }),
+        vi.runAllTimersAsync(),
+      ]);
+      expect(codeOnlyFetch).toHaveBeenCalledTimes(2);
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it("caps transient retries and does not retry 4xx errors, network rejections, or markReadWithTyping", async () => {
+  it("caps transient retries and does not retry 4xx errors, 504 gateway timeouts, network rejections, or markReadWithTyping", async () => {
     vi.useFakeTimers();
     try {
       const always500 = mockFetch(() =>
@@ -1692,6 +1721,20 @@ describe("Kapso channel", () => {
         }),
       ).rejects.toThrow(/timeout/i);
       expect(timeoutFetch).toHaveBeenCalledTimes(1);
+
+      const gatewayTimeoutFetch = mockFetch(() =>
+        Response.json(
+          { error: { message: "Gateway timeout" } },
+          { status: 504 },
+        ),
+      );
+      await expect(
+        channelWith(gatewayTimeoutFetch).sendText({
+          to: "59899479974",
+          body: "Hola",
+        }),
+      ).rejects.toBeInstanceOf(ChannelError);
+      expect(gatewayTimeoutFetch).toHaveBeenCalledTimes(1);
 
       const typing500 = mockFetch(() => Response.json({}, { status: 500 }));
       await expect(

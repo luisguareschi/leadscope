@@ -1465,6 +1465,7 @@ describe("transient WhatsApp 5xx / #131000 follow-up retries", () => {
         job: "whatsapp_follow_up",
         companyId,
         threadId: rec.threadId,
+        attempts: 4,
       }),
     );
 
@@ -1579,5 +1580,73 @@ describe("transient WhatsApp 5xx / #131000 follow-up retries", () => {
     const sweep = await sweepOnce(ctx);
     expect(sweep.followUpsSent).toBe(0);
     expect(ctx.llm.calls).toHaveLength(3);
+  });
+
+  it("resets follow-up retry attempts on manual takeover so a resumed thread keeps its full retry budget", async () => {
+    const channel = new FakeChannel();
+    const baseSendText = channel.sendText.bind(channel);
+    let failFollowUp = false;
+    channel.sendText = async (input) => {
+      if (failFollowUp) {
+        throw new ChannelError("(#131000) Something went wrong", 131000, 500);
+      }
+      return baseSendText(input);
+    };
+
+    ctx = createTestContext({
+      now: () => now,
+      integrations: { channelFor: () => channel },
+    });
+    app = createApp(ctx);
+
+    ctx.llm.push({ reply: "¡Hola! ¿Qué buscás?" });
+    const rec = await recordInboundMessage(
+      ctx,
+      inbound(phoneNumberId, {
+        waMessageId: "wamid.fu-500-takeover",
+        from: "59899123456",
+        body: "Hola",
+        sentAt: now,
+      }),
+    );
+    if (rec.status !== "recorded") throw new Error(rec.status);
+    await processThread(ctx, rec.threadId);
+
+    // Exhaust 3 transient attempts so followUpAttempts reaches 3.
+    failFollowUp = true;
+    now = new Date(now.getTime() + 4 * HOUR_MS + MIN_MS);
+    ctx.llm.push({ reply: "Seguimiento 1" });
+    await sweepOnce(ctx);
+    now = new Date(now.getTime() + 15 * MIN_MS);
+    ctx.llm.push({ reply: "Seguimiento 2" });
+    await sweepOnce(ctx);
+    now = new Date(now.getTime() + 45 * MIN_MS);
+    ctx.llm.push({ reply: "Seguimiento 3" });
+    await sweepOnce(ctx);
+
+    // Advisor sends a manual reply and later resumes the assistant without a new lead reply.
+    failFollowUp = false;
+    now = new Date(now.getTime() + 5 * MIN_MS);
+    await request(app)
+      .post(`/internal/threads/${rec.threadId}/messages`)
+      .set(asAna)
+      .send({ body: "Hola, te escribo por tu consulta." })
+      .expect(201);
+    await request(app)
+      .post(`/internal/threads/${rec.threadId}/resume`)
+      .set(asAna)
+      .expect(200);
+
+    // 4h1m later: a single transient 500 must schedule a retry instead of burning followUpCount.
+    failFollowUp = true;
+    now = new Date(now.getTime() + 4 * HOUR_MS + MIN_MS);
+    ctx.llm.push({ reply: "Seguimiento tras pausa" });
+    await sweepOnce(ctx);
+
+    const afterTakeoverFail = await db.thread.findUniqueOrThrow({
+      where: { id: rec.threadId },
+    });
+    expect(afterTakeoverFail.followUpCount).toBe(0);
+    expect(reportErrorMock).not.toHaveBeenCalled();
   });
 });

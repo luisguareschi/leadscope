@@ -73,6 +73,8 @@ export async function sweepNoResponse(ctx: AppContext): Promise<number> {
           stageChangedById: null,
           stageChangedByEmail: null,
           handedOffAt: null,
+          followUpAttempts: 0,
+          followUpNextAttemptAt: null,
           ...(company.hubspotEnabled === true ? crmRequest("update") : {}),
         },
       });
