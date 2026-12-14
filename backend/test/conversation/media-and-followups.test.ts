@@ -1296,3 +1296,288 @@ describe("WhatsApp image compression and outbound failure reporting", () => {
     expect(reportErrorMock).not.toHaveBeenCalled();
   });
 });
+
+describe("transient WhatsApp 5xx / #131000 follow-up retries", () => {
+  const MIN_MS = 60 * 1000;
+  const HOUR_MS = 60 * MIN_MS;
+
+  it("defers a follow-up on transient HTTP 500 #131000 and sends it once WhatsApp recovers", async () => {
+    const channel = new FakeChannel();
+    const baseSendText = channel.sendText.bind(channel);
+    let failFollowUp = false;
+    channel.sendText = async (input) => {
+      if (failFollowUp) {
+        throw new ChannelError("(#131000) Something went wrong", 131000, 500);
+      }
+      return baseSendText(input);
+    };
+
+    ctx = createTestContext({
+      now: () => now,
+      integrations: { channelFor: () => channel },
+    });
+
+    ctx.llm.push({ reply: "¡Hola! ¿Qué buscás?" });
+    const rec = await recordInboundMessage(
+      ctx,
+      inbound(phoneNumberId, {
+        waMessageId: "wamid.fu-500-recover",
+        from: "59899479974",
+        body: "Hola, quiero info",
+        sentAt: now,
+      }),
+    );
+    if (rec.status !== "recorded") throw new Error(rec.status);
+    await processThread(ctx, rec.threadId);
+
+    // 4h1m later: follow-up hits transient Meta 500 #131000.
+    failFollowUp = true;
+    now = new Date(now.getTime() + 4 * HOUR_MS + MIN_MS);
+    ctx.llm.push({
+      reply: "¿Pudiste ver la info? Contame qué presupuesto buscás.",
+    });
+    const firstSweep = await sweepOnce(ctx);
+    expect(firstSweep.followUpsSent).toBe(0);
+
+    // Must not burn followUpCount, must not write a failed Message yet, must record usage,
+    // and must not spam Sentry while retries remain.
+    const afterFirstFail = await db.thread.findUniqueOrThrow({
+      where: { id: rec.threadId },
+    });
+    expect(afterFirstFail.followUpCount).toBe(0);
+    expect(
+      await db.message.count({
+        where: { threadId: rec.threadId, status: "failed" },
+      }),
+    ).toBe(0);
+    expect(await db.llmUsage.count({ where: { threadId: rec.threadId } })).toBe(
+      2,
+    );
+    expect(reportErrorMock).not.toHaveBeenCalled();
+
+    // 30s later: still in backoff, sweeper must NOT loop or call the LLM again.
+    now = new Date(now.getTime() + 30_000);
+    await sweepOnce(ctx);
+    expect(ctx.llm.calls).toHaveLength(2);
+
+    // 15m later: WhatsApp recovered, sweeper retries and delivers the follow-up.
+    failFollowUp = false;
+    now = new Date(now.getTime() + 15 * MIN_MS);
+    ctx.llm.push({
+      reply: "¿Te quedó alguna duda? Contame tu rango de precios.",
+    });
+    const recoverySweep = await sweepOnce(ctx);
+    expect(recoverySweep.followUpsSent).toBe(1);
+
+    const afterSuccess = await db.thread.findUniqueOrThrow({
+      where: { id: rec.threadId },
+    });
+    expect(afterSuccess.followUpCount).toBe(1);
+    expect(
+      await db.message.count({
+        where: { threadId: rec.threadId, status: "failed" },
+      }),
+    ).toBe(0);
+    expect(
+      await db.message.count({
+        where: {
+          threadId: rec.threadId,
+          direction: "outbound",
+          status: "sent",
+        },
+      }),
+    ).toBe(2);
+    expect(reportErrorMock).not.toHaveBeenCalled();
+  });
+
+  it("records one failed message, consumes followUpCount, and reports to Sentry once transient retries are exhausted", async () => {
+    const channel = new FakeChannel();
+    const baseSendText = channel.sendText.bind(channel);
+    let failFollowUp = false;
+    const err500 = new ChannelError(
+      "(#131000) Something went wrong",
+      131000,
+      500,
+    );
+    channel.sendText = async (input) => {
+      if (failFollowUp) throw err500;
+      return baseSendText(input);
+    };
+
+    ctx = createTestContext({
+      now: () => now,
+      integrations: { channelFor: () => channel },
+    });
+
+    ctx.llm.push({ reply: "¡Hola! ¿Qué buscás?" });
+    const rec = await recordInboundMessage(
+      ctx,
+      inbound(phoneNumberId, {
+        waMessageId: "wamid.fu-500-exhaust",
+        from: "59899808495",
+        body: "Hola",
+        sentAt: now,
+      }),
+    );
+    if (rec.status !== "recorded") throw new Error(rec.status);
+    await processThread(ctx, rec.threadId);
+
+    failFollowUp = true;
+    // Attempt 1 (T+4h1m) -> schedules +15m.
+    now = new Date(now.getTime() + 4 * HOUR_MS + MIN_MS);
+    ctx.llm.push({ reply: "Seguimiento 1" });
+    await sweepOnce(ctx);
+
+    // Attempt 2 (+15m) -> schedules +45m.
+    now = new Date(now.getTime() + 15 * MIN_MS);
+    ctx.llm.push({ reply: "Seguimiento 2" });
+    await sweepOnce(ctx);
+
+    // Attempt 3 (+45m) -> schedules +90m.
+    now = new Date(now.getTime() + 45 * MIN_MS);
+    ctx.llm.push({ reply: "Seguimiento 3" });
+    await sweepOnce(ctx);
+    expect(reportErrorMock).not.toHaveBeenCalled();
+    expect(
+      await db.message.count({
+        where: { threadId: rec.threadId, status: "failed" },
+      }),
+    ).toBe(0);
+
+    // Attempt 4 (+90m) -> retries exhausted: records failed Message, increments followUpCount, reports to Sentry.
+    now = new Date(now.getTime() + 90 * MIN_MS);
+    ctx.llm.push({ reply: "Seguimiento final" });
+    await sweepOnce(ctx);
+
+    const exhausted = await db.thread.findUniqueOrThrow({
+      where: { id: rec.threadId },
+    });
+    expect(exhausted.followUpCount).toBe(1);
+    const failedMessages = await db.message.findMany({
+      where: { threadId: rec.threadId, status: "failed" },
+    });
+    expect(failedMessages).toHaveLength(1);
+    expect(failedMessages[0]!.error).toContain("131000");
+    expect(reportErrorMock).toHaveBeenCalledTimes(1);
+    expect(reportErrorMock).toHaveBeenCalledWith(
+      err500,
+      expect.objectContaining({
+        job: "whatsapp_follow_up",
+        companyId,
+        threadId: rec.threadId,
+      }),
+    );
+
+    // Further sweeps must not retry again.
+    now = new Date(now.getTime() + 2 * HOUR_MS);
+    await sweepOnce(ctx);
+    expect(ctx.llm.calls).toHaveLength(5);
+  });
+
+  it("fails immediately without deferring when the retry backoff would exceed the 24h reply window", async () => {
+    const channel = new FakeChannel();
+    const baseSendText = channel.sendText.bind(channel);
+    let failFollowUp = false;
+    const err500 = new ChannelError(
+      "(#131000) Something went wrong",
+      131000,
+      500,
+    );
+    channel.sendText = async (input) => {
+      if (failFollowUp) throw err500;
+      return baseSendText(input);
+    };
+
+    ctx = createTestContext({
+      now: () => now,
+      integrations: { channelFor: () => channel },
+    });
+
+    ctx.llm.push({ reply: "¡Hola! ¿Qué buscás?" });
+    const rec = await recordInboundMessage(
+      ctx,
+      inbound(phoneNumberId, {
+        waMessageId: "wamid.fu-500-window",
+        from: "59898924211",
+        body: "Hola",
+        sentAt: now,
+      }),
+    );
+    if (rec.status !== "recorded") throw new Error(rec.status);
+    await processThread(ctx, rec.threadId);
+
+    // Jump to 23h25m (5 minutes before the 23.5h follow-up cutoff; a +15m retry would fall outside).
+    failFollowUp = true;
+    now = new Date(now.getTime() + 23 * HOUR_MS + 25 * MIN_MS);
+    ctx.llm.push({ reply: "Último seguimiento" });
+    await sweepOnce(ctx);
+
+    const after = await db.thread.findUniqueOrThrow({
+      where: { id: rec.threadId },
+    });
+    expect(after.followUpCount).toBe(1);
+    expect(
+      await db.message.count({
+        where: { threadId: rec.threadId, status: "failed" },
+      }),
+    ).toBe(1);
+    expect(reportErrorMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("cancels pending follow-up retry state when the lead replies during backoff", async () => {
+    const channel = new FakeChannel();
+    const baseSendText = channel.sendText.bind(channel);
+    let failFollowUp = false;
+    channel.sendText = async (input) => {
+      if (failFollowUp) {
+        throw new ChannelError("(#131000) Something went wrong", 131000, 500);
+      }
+      return baseSendText(input);
+    };
+
+    ctx = createTestContext({
+      now: () => now,
+      integrations: { channelFor: () => channel },
+    });
+
+    ctx.llm.push({ reply: "¡Hola! ¿Qué buscás?" });
+    const rec = await recordInboundMessage(
+      ctx,
+      inbound(phoneNumberId, {
+        waMessageId: "wamid.fu-500-reply-1",
+        from: "59899123123",
+        body: "Hola",
+        sentAt: now,
+      }),
+    );
+    if (rec.status !== "recorded") throw new Error(rec.status);
+    await processThread(ctx, rec.threadId);
+
+    // Follow-up fails transiently at T+4h1m -> schedules +15m retry.
+    failFollowUp = true;
+    now = new Date(now.getTime() + 4 * HOUR_MS + MIN_MS);
+    ctx.llm.push({ reply: "¿Seguís interesado?" });
+    await sweepOnce(ctx);
+
+    // Lead replies 5m later while backoff is pending.
+    failFollowUp = false;
+    now = new Date(now.getTime() + 5 * MIN_MS);
+    ctx.llm.push({ reply: "¡Genial! Te cuento opciones." });
+    await recordInboundMessage(
+      ctx,
+      inbound(phoneNumberId, {
+        waMessageId: "wamid.fu-500-reply-2",
+        from: "59899123123",
+        body: "Sí, busco 2 dormitorios",
+        sentAt: now,
+      }),
+    );
+    await processThread(ctx, rec.threadId);
+
+    // 15m after the failed follow-up (only 10m after lead's reply): no stale follow-up fires.
+    now = new Date(now.getTime() + 15 * MIN_MS);
+    const sweep = await sweepOnce(ctx);
+    expect(sweep.followUpsSent).toBe(0);
+    expect(ctx.llm.calls).toHaveLength(3);
+  });
+});
