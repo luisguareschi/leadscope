@@ -114,9 +114,19 @@ export async function sweepFollowUps(ctx: AppContext): Promise<number> {
         followUpCount: { lt: config.followUp.maxCount },
         lastInboundAt: { gt: windowCutoff },
         lastMessageAt: { lte: delayCutoff },
-        OR: [
-          { lastFollowUpAt: null },
-          { lastFollowUpAt: { lte: delayCutoff } },
+        AND: [
+          {
+            OR: [
+              { lastFollowUpAt: null },
+              { lastFollowUpAt: { lte: delayCutoff } },
+            ],
+          },
+          {
+            OR: [
+              { followUpNextAttemptAt: null },
+              { followUpNextAttemptAt: { lte: now } },
+            ],
+          },
         ],
       },
       select: {

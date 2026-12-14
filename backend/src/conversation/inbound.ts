@@ -302,6 +302,8 @@ async function recordOnce(
             lastMessagePreview: preview,
             followUpCount: 0,
             lastFollowUpAt: null,
+            followUpAttempts: 0,
+            followUpNextAttemptAt: null,
           },
           select: contactThreadSelect,
         })
@@ -315,6 +317,8 @@ async function recordOnce(
             lastMessagePreview: preview,
             followUpCount: 0,
             lastFollowUpAt: null,
+            followUpAttempts: 0,
+            followUpNextAttemptAt: null,
           },
           select: contactThreadSelect,
         });

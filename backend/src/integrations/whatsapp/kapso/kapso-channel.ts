@@ -1,6 +1,7 @@
 import type { SupportedImageMediaType } from "../../../engine/history.js";
 import {
   ChannelError,
+  isTransientWhatsAppError,
   type Channel,
   type WhatsAppRecipient,
 } from "../channel.js";
@@ -21,6 +22,7 @@ type KapsoChannelOptions = KapsoClientOptions & {
 export const MAX_INBOUND_IMAGE_BYTES = 5 * 1024 * 1024;
 const MAX_MEDIA_REDIRECTS = 3;
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const TRANSIENT_RETRY_DELAYS_MS = [500, 1_500] as const;
 
 const ALLOWED_MEDIA_HOST_SUFFIXES = [
   "kapso.ai",
@@ -261,50 +263,70 @@ export function createKapsoChannel(options: KapsoChannelOptions): Channel {
       : { recipient: target.recipient };
   }
 
+  async function withTransientRetry<T>(run: () => Promise<T>): Promise<T> {
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        return await run();
+      } catch (error) {
+        if (
+          !isTransientWhatsAppError(error) ||
+          attempt >= TRANSIENT_RETRY_DELAYS_MS.length
+        ) {
+          throw error;
+        }
+        await new Promise<void>((resolve) =>
+          setTimeout(resolve, TRANSIENT_RETRY_DELAYS_MS[attempt]!),
+        );
+      }
+    }
+  }
+
   return {
     kind: "kapso",
     async sendText(input) {
-      const json = await post({
-        recipient_type: "individual",
-        ...targetFields(input),
-        type: "text",
-        text: { preview_url: false, body: input.body },
-      });
+      const json = await withTransientRetry(() =>
+        post({
+          recipient_type: "individual",
+          ...targetFields(input),
+          type: "text",
+          text: { preview_url: false, body: input.body },
+        }),
+      );
       return { waMessageId: messageIdOf(json) };
     },
     async sendTemplate(input) {
-      const json = await post({
-        recipient_type: "individual",
-        ...targetFields(input),
-        type: "template",
-        template: {
-          name: input.name,
-          language: { code: input.language },
-          ...(input.bodyParameters?.length
-            ? {
-                components: [
-                  {
-                    type: "body",
-                    parameters: input.bodyParameters.map((parameter) => ({
-                      type: "text",
-                      ...(parameter.parameterName
-                        ? { parameter_name: parameter.parameterName }
-                        : {}),
-                      text: parameter.text,
-                    })),
-                  },
-                ],
-              }
-            : {}),
-        },
-      });
+      const json = await withTransientRetry(() =>
+        post({
+          recipient_type: "individual",
+          ...targetFields(input),
+          type: "template",
+          template: {
+            name: input.name,
+            language: { code: input.language },
+            ...(input.bodyParameters?.length
+              ? {
+                  components: [
+                    {
+                      type: "body",
+                      parameters: input.bodyParameters.map((parameter) => ({
+                        type: "text",
+                        ...(parameter.parameterName
+                          ? { parameter_name: parameter.parameterName }
+                          : {}),
+                        text: parameter.text,
+                      })),
+                    },
+                  ],
+                }
+              : {}),
+          },
+        }),
+      );
       return { waMessageId: messageIdOf(json) };
     },
     async sendMedia(input) {
-      const mediaId = await uploadMedia(
-        input.data,
-        input.mimeType,
-        input.fileName,
+      const mediaId = await withTransientRetry(() =>
+        uploadMedia(input.data, input.mimeType, input.fileName),
       );
       const captionTrimmed = input.caption?.trim();
       const payload =
@@ -328,7 +350,7 @@ export function createKapsoChannel(options: KapsoChannelOptions): Channel {
                 ...(captionTrimmed ? { caption: captionTrimmed } : {}),
               },
             };
-      const json = await post(payload);
+      const json = await withTransientRetry(() => post(payload));
       return { waMessageId: messageIdOf(json) };
     },
     // https://docs.kapso.ai/docs/whatsapp/send-messages/mark-read

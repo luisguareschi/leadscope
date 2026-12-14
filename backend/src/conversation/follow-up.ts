@@ -3,6 +3,7 @@ import type { AppContext } from "../context.js";
 import { capReply } from "../engine/guardrails.js";
 import { buildChatTurns } from "../engine/history.js";
 import {
+  isTransientWhatsAppError,
   whatsappRecipientFor,
   type Channel,
 } from "../integrations/whatsapp/channel.js";
@@ -16,6 +17,12 @@ import { withThreadLease } from "./thread-lease.js";
 /** Leave a 30-minute safety margin before WhatsApp's 24-hour window closes. */
 const FOLLOW_UP_WINDOW_MARGIN_MS = 30 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
+/** Backoff schedule before retrying a follow-up after a transient WhatsApp 5xx / #131000 error. */
+export const FOLLOW_UP_RETRY_BACKOFF_MS = [
+  15 * 60 * 1000,
+  45 * 60 * 1000,
+  90 * 60 * 1000,
+] as const;
 
 export type FollowUpOutcome = "sent" | "skipped" | "failed" | "busy";
 
@@ -69,6 +76,12 @@ export async function runFollowUpTurn(
       const referenceAt = thread.lastFollowUpAt ?? thread.lastMessageAt;
       const elapsedMs = now.getTime() - referenceAt.getTime();
       if (elapsedMs < followUp.delayHours * HOUR_MS) {
+        return "skipped";
+      }
+      if (
+        thread.followUpNextAttemptAt &&
+        now.getTime() < thread.followUpNextAttemptAt.getTime()
+      ) {
         return "skipped";
       }
       // Never follow up if an unhandled inbound message is already queued.
@@ -147,6 +160,8 @@ export async function runFollowUpTurn(
             data: {
               lastFollowUpAt: at,
               followUpCount: capAttempts ? followUp.maxCount : { increment: 1 },
+              followUpAttempts: 0,
+              followUpNextAttemptAt: null,
             },
           }),
           ...(usage
@@ -199,25 +214,77 @@ export async function runFollowUpTurn(
 
       let waMessageId: string | null = null;
       let sendError: string | null = null;
+      let sendCause: unknown = null;
       try {
         ({ waMessageId } = await channel.sendText({
           ...whatsappRecipientFor(thread),
           body: reply,
         }));
       } catch (error) {
+        sendCause = error;
         sendError = error instanceof Error ? error.message : String(error);
+      }
+
+      const sentAt = ctx.now();
+      if (sendError !== null) {
+        const backoffMs = isTransientWhatsAppError(sendCause)
+          ? FOLLOW_UP_RETRY_BACKOFF_MS[thread.followUpAttempts]
+          : undefined;
+        const retryAt =
+          backoffMs !== undefined
+            ? new Date(sentAt.getTime() + backoffMs)
+            : null;
+        const canRetryLater =
+          retryAt !== null &&
+          retryAt.getTime() - thread.lastInboundAt.getTime() <
+            REPLY_WINDOW_MS - FOLLOW_UP_WINDOW_MARGIN_MS;
+
+        if (canRetryLater) {
+          ctx.logger.warn(
+            {
+              err: sendCause,
+              threadId,
+              companyId: company.id,
+              attempt: thread.followUpAttempts + 1,
+              retryAt,
+            },
+            "follow-up whatsapp send failed transiently; scheduling retry",
+          );
+          await ctx.db.$transaction([
+            ctx.db.thread.updateMany({
+              where: {
+                id: threadId,
+                lastInboundAt: thread.lastInboundAt,
+                paused: false,
+                stage: "qualifying",
+              },
+              data: {
+                followUpAttempts: thread.followUpAttempts + 1,
+                followUpNextAttemptAt: retryAt,
+              },
+            }),
+            ...(usage
+              ? [
+                  ctx.db.llmUsage.create({
+                    data: { companyId: company.id, threadId, ...usage },
+                  }),
+                ]
+              : []),
+          ]);
+          return "failed";
+        }
+
         ctx.logger.error(
-          { err: error, threadId, companyId: company.id },
+          { err: sendCause, threadId, companyId: company.id },
           "follow-up whatsapp send failed",
         );
-        reportError(error, {
+        reportError(sendCause, {
           job: "whatsapp_follow_up",
           companyId: company.id,
           threadId,
         });
       }
 
-      const sentAt = ctx.now();
       await ctx.db.$transaction([
         ctx.db.message.create({
           data: {
@@ -237,6 +304,8 @@ export async function runFollowUpTurn(
           data: {
             followUpCount: { increment: 1 },
             lastFollowUpAt: sentAt,
+            followUpAttempts: 0,
+            followUpNextAttemptAt: null,
             lastMessageAt: sentAt,
             lastMessagePreview: messagePreview("text", reply),
           },
