@@ -182,6 +182,7 @@ export const editableConfigSchema = z.strictObject({
         name: z
           .string()
           .trim()
+          .min(1, "Selecciona una plantilla aprobada.")
           .max(512, "Máximo 512 caracteres.")
           .regex(
             /^[a-z0-9_]+$/,

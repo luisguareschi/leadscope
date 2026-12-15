@@ -509,6 +509,16 @@ function MessagesSection() {
   );
 }
 
+function clipUtf16(text: string, maxLength: number): string {
+  if (text.length <= maxLength) return text;
+  let result = "";
+  for (const char of text) {
+    if (result.length + char.length > maxLength) break;
+    result += char;
+  }
+  return result;
+}
+
 /** Formularios: the welcome a form lead gets. Fields of the config draft. */
 export function WelcomeTemplatePanel() {
   const { draft, errors, set } = useConfigEditor();
@@ -560,10 +570,7 @@ export function WelcomeTemplatePanel() {
     if (!picked) return;
     set("templateName", picked.name);
     set("templateLanguage", picked.language);
-    set(
-      "templateBody",
-      [...templatePreviewText(picked)].slice(0, 1024).join(""),
-    );
+    set("templateBody", clipUtf16(templatePreviewText(picked), 1024));
   };
 
   return (
