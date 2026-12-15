@@ -1,12 +1,15 @@
 "use client";
 
 import { useMemo, useState, type ReactNode } from "react";
+import { CircleAlertIcon, ExternalLinkIcon, RefreshCwIcon } from "lucide-react";
 import { cn } from "cn";
 import {
   PauseAssistantDialog,
   pausedByDetail,
   useToggleAssistantPaused,
 } from "@/components/assistant-pause-dialog";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
   InputGroup,
@@ -15,8 +18,10 @@ import {
   InputGroupText,
 } from "@/components/ui/input-group";
 import { Label } from "@/components/ui/label";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
+import { ApiError } from "@/lib/api";
 import { formatNumber } from "@/lib/format";
 import {
   useMe,
@@ -24,6 +29,7 @@ import {
   useSettingsOptions,
   useWhatsappTemplates,
 } from "@/lib/queries";
+import { renderWhatsapp } from "@/lib/whatsapp-format";
 import {
   templateCategoryLabel,
   templateKey,
@@ -503,17 +509,33 @@ function MessagesSection() {
   );
 }
 
+function clipUtf16(text: string, maxLength: number): string {
+  if (text.length <= maxLength) return text;
+  let result = "";
+  for (const char of text) {
+    if (result.length + char.length > maxLength) break;
+    result += char;
+  }
+  return result;
+}
+
 /** Formularios: the welcome a form lead gets. Fields of the config draft. */
 export function WelcomeTemplatePanel() {
-  const { draft, set } = useConfigEditor();
+  const { draft, errors, set } = useConfigEditor();
   const templates = useWhatsappTemplates(draft.welcomeEnabled);
-  const eligible = useMemo(() => {
-    if (templates.isError) return [];
-    return (templates.data?.templates ?? []).filter(
-      (template) =>
-        template.variables.length === 0 && template.unsupportedReason === null,
-    );
-  }, [templates.data?.templates, templates.isError]);
+  const allApproved = useMemo(
+    () => (templates.isError ? [] : (templates.data?.templates ?? [])),
+    [templates.data?.templates, templates.isError],
+  );
+  const eligible = useMemo(
+    () =>
+      allApproved.filter(
+        (template) =>
+          template.variables.length === 0 &&
+          template.unsupportedReason === null,
+      ),
+    [allApproved],
+  );
   const options = useMemo<SearchableOption[]>(
     () =>
       eligible.map((template) => ({
@@ -523,30 +545,38 @@ export function WelcomeTemplatePanel() {
       })),
     [eligible],
   );
-  const selectedKey = useMemo(() => {
-    const match = eligible.find(
-      (template) =>
-        template.name === draft.templateName.trim() &&
-        template.language === draft.templateLanguage.trim(),
-    );
-    return match ? templateKey(match) : "";
-  }, [eligible, draft.templateName, draft.templateLanguage]);
+  const savedName = draft.templateName.trim();
+  const savedLanguage = draft.templateLanguage.trim();
+  const matchedTemplate = useMemo(
+    () =>
+      eligible.find(
+        (template) =>
+          template.name === savedName && template.language === savedLanguage,
+      ) ?? null,
+    [eligible, savedName, savedLanguage],
+  );
+  const selectedKey = matchedTemplate ? templateKey(matchedTemplate) : "";
+  const notConfigured =
+    templates.error instanceof ApiError &&
+    templates.error.code === "whatsapp_not_configured";
+  const templateError =
+    errors.templateName ??
+    errors.templateLanguage ??
+    errors.templateBody ??
+    errors.welcomeEnabled;
 
   const applyTemplate = (key: string) => {
     const picked = eligible.find((template) => templateKey(template) === key);
     if (!picked) return;
     set("templateName", picked.name);
     set("templateLanguage", picked.language);
-    set(
-      "templateBody",
-      [...templatePreviewText(picked)].slice(0, 1024).join(""),
-    );
+    set("templateBody", clipUtf16(templatePreviewText(picked), 1024));
   };
 
   return (
     <Panel
       title="Bienvenida a leads de formulario"
-      description="Plantilla aprobada en Meta que se envía una vez a leads de formulario."
+      description="Plantilla aprobada en Meta (sin variables) que se envía una vez a leads de formulario."
       actions={
         <Switch
           id={fieldId("welcomeEnabled")}
@@ -558,44 +588,189 @@ export function WelcomeTemplatePanel() {
     >
       {draft.welcomeEnabled ? (
         <>
-          {options.length > 0 ? (
+          {templates.isPending ? (
             <FieldRow
-              label="Elegir de WhatsApp"
-              hint="Completa automáticamente nombre, idioma y texto desde las plantillas aprobadas sin variables."
-              htmlFor="welcome-template-picker"
+              label="Plantilla"
+              hint="Cargando plantillas aprobadas desde WhatsApp…"
             >
-              <SearchableSelect
-                id="welcome-template-picker"
-                value={selectedKey}
-                onValueChange={applyTemplate}
-                options={options}
-                placeholder="Selecciona una plantilla aprobada…"
-                mono
-              />
+              <Skeleton className="h-9 w-full" />
+            </FieldRow>
+          ) : notConfigured ? (
+            <div className="flex flex-col gap-1.5 px-5 py-4 text-sm">
+              <p className="font-medium text-foreground">
+                Conecta WhatsApp primero para elegir una plantilla
+              </p>
+              <p className="text-muted-foreground">
+                Guarda el Phone number ID y la clave de API de Kapso en
+                Integraciones → WhatsApp (Kapso) para listar las plantillas
+                aprobadas de este número.
+              </p>
+              {templateError ? (
+                <p className="text-xs text-destructive">{templateError}</p>
+              ) : null}
+            </div>
+          ) : templates.isError ? (
+            <div
+              role="alert"
+              className="flex flex-col items-start gap-3 px-5 py-4 text-sm"
+            >
+              <p className="flex items-start gap-2 text-destructive">
+                <CircleAlertIcon className="mt-0.5 size-4 shrink-0" />
+                <span>{templates.error.message}</span>
+              </p>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={templates.isFetching}
+                onClick={() => void templates.refetch()}
+              >
+                <RefreshCwIcon
+                  className={cn(templates.isFetching && "animate-spin")}
+                />
+                Reintentar
+              </Button>
+            </div>
+          ) : eligible.length === 0 ? (
+            <div className="flex flex-col items-start gap-2.5 px-5 py-4 text-sm">
+              <p className="font-medium text-foreground">
+                {allApproved.length > 0
+                  ? "No hay plantillas aprobadas sin variables"
+                  : "No hay plantillas aprobadas en esta cuenta"}
+              </p>
+              <p className="text-muted-foreground">
+                {allApproved.length > 0
+                  ? "Las plantillas de bienvenida para formularios no admiten variables ni encabezados multimedia. Crea una plantilla de solo texto en Kapso o Meta."
+                  : "Crea y aprueba una plantilla sin variables en Kapso o en WhatsApp Manager de Meta para poder seleccionarla aquí."}
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={templates.isFetching}
+                  onClick={() => void templates.refetch()}
+                >
+                  <RefreshCwIcon
+                    className={cn(templates.isFetching && "animate-spin")}
+                  />
+                  Actualizar
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  nativeButton={false}
+                  render={
+                    <a
+                      href="https://app.kapso.ai"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    />
+                  }
+                >
+                  Crear en Kapso
+                  <ExternalLinkIcon />
+                </Button>
+              </div>
+              {templateError ? (
+                <p className="text-xs text-destructive">{templateError}</p>
+              ) : null}
+            </div>
+          ) : (
+            <FieldRow
+              label="Plantilla"
+              hint="Solo se muestran plantillas aprobadas en Meta sin variables."
+              htmlFor={fieldId("templateName")}
+              error={templateError}
+            >
+              <div className="flex min-w-0 gap-2">
+                <div className="min-w-0 flex-1">
+                  <SearchableSelect
+                    id={fieldId("templateName")}
+                    value={selectedKey}
+                    onValueChange={applyTemplate}
+                    options={options}
+                    placeholder="Selecciona una plantilla aprobada…"
+                    invalid={Boolean(templateError)}
+                    mono
+                  />
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  aria-label="Actualizar plantillas"
+                  disabled={templates.isFetching}
+                  onClick={() => void templates.refetch()}
+                >
+                  <RefreshCwIcon
+                    className={cn(templates.isFetching && "animate-spin")}
+                  />
+                </Button>
+              </div>
+            </FieldRow>
+          )}
+
+          {savedName ? (
+            <FieldRow
+              label="Vista previa"
+              hint="Mensaje exacto que recibirá el lead al completar el formulario."
+            >
+              <div className="flex flex-col gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="font-mono text-xs font-medium break-all">
+                    {savedName}
+                  </span>
+                  {savedLanguage ? (
+                    <Badge variant="outline" className="h-5 px-2 text-[11px]">
+                      {savedLanguage}
+                    </Badge>
+                  ) : null}
+                  {matchedTemplate ? (
+                    <Badge variant="secondary" className="h-5 px-2 text-[11px]">
+                      {templateCategoryLabel(matchedTemplate.category)}
+                    </Badge>
+                  ) : null}
+                </div>
+                {templates.isSuccess && !matchedTemplate ? (
+                  <p className="flex items-start gap-1.5 text-xs text-primary">
+                    <CircleAlertIcon className="mt-0.5 size-3.5 shrink-0" />
+                    <span>
+                      Esta plantilla guardada ya no aparece entre las aprobadas
+                      sin variables. Elige otra de la lista.
+                    </span>
+                  </p>
+                ) : null}
+                <div className="flex flex-col gap-1 rounded-xl bg-muted/50 px-3.5 py-2.5 text-[13px] leading-relaxed dark:bg-muted/30">
+                  {matchedTemplate ? (
+                    <>
+                      {matchedTemplate.headerText ? (
+                        <p className="font-semibold wrap-break-word whitespace-pre-wrap">
+                          {matchedTemplate.headerText}
+                        </p>
+                      ) : null}
+                      <p className="wrap-break-word whitespace-pre-wrap text-foreground/90">
+                        {renderWhatsapp(matchedTemplate.bodyText)}
+                      </p>
+                      {matchedTemplate.footerText ? (
+                        <p className="text-xs wrap-break-word whitespace-pre-wrap text-muted-foreground">
+                          {matchedTemplate.footerText}
+                        </p>
+                      ) : null}
+                    </>
+                  ) : draft.templateBody.trim() ? (
+                    <p className="wrap-break-word whitespace-pre-wrap text-foreground/90">
+                      {renderWhatsapp(draft.templateBody)}
+                    </p>
+                  ) : (
+                    <p className="text-muted-foreground">
+                      Sin vista previa guardada.
+                    </p>
+                  )}
+                </div>
+              </div>
             </FieldRow>
           ) : null}
-          <TextRow
-            name="templateName"
-            label="Plantilla"
-            hint="Nombre exacto de la plantilla en Meta."
-            placeholder="bienvenida_formulario"
-            mono
-            maxLength={512}
-          />
-          <TextRow
-            name="templateLanguage"
-            label="Idioma de la plantilla"
-            hint="Código de idioma en Meta, por ejemplo es o es_LA."
-            mono
-            narrow
-          />
-          <TextRow
-            name="templateBody"
-            label="Texto aprobado"
-            hint="Vista previa que verá el equipo en la conversación."
-            multiline
-            maxLength={1024}
-          />
         </>
       ) : (
         <p className="px-5 py-4 text-sm text-muted-foreground">

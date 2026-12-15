@@ -913,6 +913,32 @@ describe("form-lead hook", () => {
     expect((await db.thread.findFirstOrThrow()).email).toBe("ana@example.com");
   });
 
+  it("accepts form-urlencoded payloads (such as Zapier's default Form POST)", async () => {
+    const response = await request(app)
+      .post(hook)
+      .set("X-LeadScope-Secret", "form-secret")
+      .type("form")
+      .send({
+        phone: "099 222 333",
+        name: "Luis Gómez",
+        email: "Luis@Example.com",
+      })
+      .expect(200);
+    expect(response.body.welcome).toBe("sent");
+
+    const thread = await db.thread.findFirstOrThrow();
+    expect(thread).toMatchObject({
+      phone: "+59899222333",
+      source: "form",
+      state: "qualify",
+      name: "Luis Gómez",
+      email: "luis@example.com",
+    });
+    expect(ctx.integrations.fakes.channel.sent).toMatchObject([
+      { to: "59899222333", kind: "template", body: "bienvenida" },
+    ]);
+  });
+
   it("rejects a payload with no valid phone", async () => {
     const response = await request(app)
       .post(hook)

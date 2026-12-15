@@ -12,7 +12,7 @@ function bodyParserError(
     error && typeof error === "object" && "type" in error
       ? (error as { type: unknown }).type
       : null;
-  if (type === "entity.too.large")
+  if (type === "entity.too.large" || type === "parameters.too.many")
     return {
       status: 413,
       code: "body_too_large",
