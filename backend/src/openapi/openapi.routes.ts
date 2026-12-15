@@ -1,6 +1,6 @@
 import { Scalar } from "@scalar/express-api-reference";
-import { Router, type Request } from "express";
-import { buildOpenApiDocument } from "./index.js";
+import { Router, type Express, type Request } from "express";
+import { buildOpenApiDocumentFromApp, type OpenApiDocument } from "./index.js";
 
 function baseUrlOf(req: Request): string {
   const host = req.get("host");
@@ -8,11 +8,18 @@ function baseUrlOf(req: Request): string {
   return `${req.protocol}://${host}`;
 }
 
-export function openapiRoutes(): Router {
+export function openapiRoutes(app: Express): Router {
   const router = Router();
+  let cachedDoc: OpenApiDocument | null = null;
 
   router.get("/openapi.json", (req, res) => {
-    res.json(buildOpenApiDocument({ serverUrl: baseUrlOf(req) }));
+    cachedDoc ??= buildOpenApiDocumentFromApp(app);
+    res.json({
+      ...cachedDoc,
+      servers: [
+        { url: baseUrlOf(req), description: "Servidor local / actual" },
+      ],
+    });
   });
 
   router.get(

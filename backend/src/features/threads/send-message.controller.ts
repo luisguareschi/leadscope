@@ -1,7 +1,7 @@
-import type { RequestHandler } from "express";
 import { z } from "zod";
 import type { AppContext } from "../../context.js";
 import { companyAccessOf } from "../../http/company-access.js";
+import { defineEndpoint, type DocumentedHandler } from "../../http/endpoint.js";
 import { parseInput } from "../../http/validate.js";
 import {
   MAX_MANUAL_MESSAGE_CHARS,
@@ -37,27 +37,31 @@ const multipartBodySchema = z.object({
     .optional(),
 });
 
-export function sendMessageController(ctx: AppContext): RequestHandler {
-  return async (req, res) => {
-    const access = companyAccessOf(req);
-    const { id } = parseInput(threadParamsSchema, req.params);
-    if (req.file) {
-      const { body } = parseInput(multipartBodySchema, req.body ?? {});
-      res
-        .status(201)
-        .json(
-          await sendManualMessage(ctx, access, id, { body, file: req.file }),
-        );
-      return;
-    }
-    const { body, knowledgeFileId } = parseInput(
-      jsonBodySchema,
-      req.body ?? {},
-    );
-    res
-      .status(201)
-      .json(
-        await sendManualMessage(ctx, access, id, { body, knowledgeFileId }),
+export function sendMessageController(ctx: AppContext): DocumentedHandler {
+  return defineEndpoint("sendThreadMessage", {
+    summary: "Enviar un mensaje manual o archivo al lead",
+    params: threadParamsSchema,
+    bodies: {
+      "application/json": { schema: jsonBodySchema },
+      "multipart/form-data": {
+        schema: multipartBodySchema,
+        fileField: "file",
+        fileRequired: true,
+      },
+    },
+    status: 201,
+    handler: async (req) => {
+      const access = companyAccessOf(req);
+      const { id } = parseInput(threadParamsSchema, req.params);
+      if (req.file) {
+        const { body } = parseInput(multipartBodySchema, req.body ?? {});
+        return sendManualMessage(ctx, access, id, { body, file: req.file });
+      }
+      const { body, knowledgeFileId } = parseInput(
+        jsonBodySchema,
+        req.body ?? {},
       );
-  };
+      return sendManualMessage(ctx, access, id, { body, knowledgeFileId });
+    },
+  });
 }

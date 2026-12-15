@@ -1,15 +1,18 @@
+import type { Express } from "express";
 import { z } from "zod";
 import { COMPANY_ID_HEADER } from "../http/company-access.js";
 import { KAPSO_SIGNATURE_HEADER } from "../integrations/whatsapp/kapso/kapso-signature.js";
-import { errorResponseSchema } from "./shared-schemas.js";
+import { collectAppEndpoints } from "./collect-routes.js";
+import { extractResponseSchemas } from "./ts-response-schemas.js";
 import type {
   AuthScheme,
   BodyContentType,
-  EndpointSpec,
+  BodySpec,
+  EndpointSpecMeta,
+  JsonObject,
+  MultiBodyEntry,
   TagName,
 } from "./types.js";
-
-type JsonObject = Record<string, unknown>;
 
 type OpenApiTag = { name: TagName; description: string };
 
@@ -97,6 +100,25 @@ Por ejemplo, \`dev:admin@example.com\` o \`dev:operador@empresa.com\`. En produc
 - Si pertenece a varias empresas, envíalo para elegir en cuál operar.
 - Si es administrador de plataforma (\`PLATFORM_ADMIN_EMAILS\`), puede enviar \`${COMPANY_ID_HEADER}\` para entrar por **acceso de soporte** (las escrituras quedan auditadas).`;
 
+const ERROR_RESPONSE_SCHEMA: JsonObject = {
+  type: "object",
+  properties: {
+    error: {
+      type: "object",
+      properties: {
+        code: { type: "string" },
+        message: { type: "string" },
+        fields: {
+          type: "object",
+          additionalProperties: { type: "string" },
+        },
+      },
+      required: ["code", "message"],
+    },
+  },
+  required: ["error"],
+};
+
 function stripDollarSchema(value: unknown): unknown {
   if (Array.isArray(value)) {
     return value.map(stripDollarSchema);
@@ -112,16 +134,67 @@ function stripDollarSchema(value: unknown): unknown {
   return value;
 }
 
-function toJsonSchema(schema: z.ZodType, io: "input" | "output"): JsonObject {
-  const raw = z.toJSONSchema(schema, { io, unrepresentable: "any" });
+function toJsonSchema(schema: z.ZodType): JsonObject {
+  const raw = z.toJSONSchema(schema, { io: "input", unrepresentable: "any" });
   return stripDollarSchema(raw) as JsonObject;
 }
 
+function isZodSchema(value: BodySpec | z.ZodType): value is z.ZodType {
+  return value instanceof z.ZodType;
+}
+
+function buildMultipartSchema(entry: {
+  schema?: z.ZodType;
+  fileField?: string;
+  fileRequired?: boolean;
+  fileDescription?: string;
+}): JsonObject {
+  const base: JsonObject = entry.schema
+    ? toJsonSchema(entry.schema)
+    : { type: "object", properties: {} };
+
+  if (!entry.fileField) return base;
+
+  const properties: JsonObject = {
+    ...((base.properties as JsonObject | undefined) ?? {}),
+    [entry.fileField]: {
+      type: "string",
+      format: "binary",
+      ...(entry.fileDescription ? { description: entry.fileDescription } : {}),
+    },
+  };
+
+  const required = Array.isArray(base.required)
+    ? [...(base.required as string[])]
+    : [];
+  const fileIsRequired = entry.fileRequired ?? true;
+  if (fileIsRequired && !required.includes(entry.fileField)) {
+    required.push(entry.fileField);
+  }
+
+  return {
+    ...base,
+    type: "object",
+    properties,
+    ...(required.length > 0 ? { required } : {}),
+  };
+}
+
+function buildBodyMediaSchema(
+  contentType: BodyContentType,
+  entry: MultiBodyEntry | BodySpec,
+): JsonObject {
+  if (contentType === "multipart/form-data") {
+    return buildMultipartSchema(entry);
+  }
+  return entry.schema ? toJsonSchema(entry.schema) : { type: "object" };
+}
+
 function extractParameters(
-  schema: z.ZodObject<z.ZodRawShape>,
+  schema: z.ZodType,
   location: "path" | "query" | "header",
 ): JsonObject[] {
-  const json = toJsonSchema(schema, "input");
+  const json = toJsonSchema(schema);
   const properties = (json.properties ?? {}) as Record<string, JsonObject>;
   const requiredSet = new Set(
     Array.isArray(json.required) ? (json.required as string[]) : [],
@@ -162,7 +235,8 @@ const errorJsonContent = {
 };
 
 function defaultErrorResponses(
-  spec: EndpointSpec,
+  meta: EndpointSpecMeta,
+  auth: AuthScheme,
 ): Record<string, { description: string; content: typeof errorJsonContent }> {
   const defaults: Record<
     string,
@@ -170,7 +244,7 @@ function defaultErrorResponses(
   > = {};
 
   const hasInput = Boolean(
-    spec.params || spec.query || spec.headers || spec.body || spec.bodies,
+    meta.params || meta.query || meta.headers || meta.body || meta.bodies,
   );
   if (hasInput) {
     defaults["400"] = {
@@ -179,7 +253,7 @@ function defaultErrorResponses(
     };
   }
 
-  switch (spec.auth) {
+  switch (auth) {
     case "none":
       break;
     case "kapsoWebhook":
@@ -239,76 +313,100 @@ function defaultErrorResponses(
   return defaults;
 }
 
-function capitalize(segment: string): string {
-  return segment
-    .split(/[^a-zA-Z0-9]+/)
-    .filter(Boolean)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join("");
-}
-
-function buildOperationId(method: string, path: string): string {
-  const segments = path.split("/").filter(Boolean);
-  if (segments.length === 0) return `${method}Root`;
-  const parts = segments.map((segment) => {
-    if (segment.startsWith("{") && segment.endsWith("}")) {
-      return `By${capitalize(segment.slice(1, -1))}`;
-    }
-    return capitalize(segment);
-  });
-  return `${method}${parts.join("")}`;
-}
-
-function buildRequestBody(spec: EndpointSpec): JsonObject | undefined {
-  if (spec.bodies) {
+function buildRequestBody(meta: EndpointSpecMeta): JsonObject | undefined {
+  if (meta.bodies) {
     const content: JsonObject = {};
-    for (const [contentType, entry] of Object.entries(spec.bodies)) {
+    for (const [rawType, entry] of Object.entries(meta.bodies)) {
       if (!entry) continue;
+      const contentType = rawType as BodyContentType;
       content[contentType] = {
-        schema: toJsonSchema(entry.schema, "input"),
+        schema: buildBodyMediaSchema(contentType, entry),
       };
     }
     if (Object.keys(content).length === 0) return undefined;
     return {
-      required: spec.bodyRequired ?? true,
-      ...(spec.bodyDescription ? { description: spec.bodyDescription } : {}),
+      required: meta.bodyRequired ?? true,
+      ...(meta.bodyDescription ? { description: meta.bodyDescription } : {}),
       content,
     };
   }
-  if (!spec.body) return undefined;
+
+  if (!meta.body) return undefined;
+
+  if (isZodSchema(meta.body)) {
+    return {
+      required: meta.bodyRequired ?? true,
+      ...(meta.bodyDescription ? { description: meta.bodyDescription } : {}),
+      content: {
+        "application/json": {
+          schema: toJsonSchema(meta.body),
+        },
+      },
+    };
+  }
+
   const contentType: BodyContentType =
-    spec.body.contentType ?? "application/json";
+    meta.body.contentType ?? "application/json";
+  const description = meta.body.description ?? meta.bodyDescription;
   return {
-    required: spec.body.required ?? true,
-    ...(spec.body.description ? { description: spec.body.description } : {}),
+    required: meta.body.required ?? meta.bodyRequired ?? true,
+    ...(description ? { description } : {}),
     content: {
       [contentType]: {
-        schema: toJsonSchema(spec.body.schema, "input"),
+        schema: buildBodyMediaSchema(contentType, meta.body),
       },
     },
   };
 }
 
-function buildResponses(spec: EndpointSpec): JsonObject {
-  const responses: JsonObject = { ...defaultErrorResponses(spec) };
+function defaultStatusDescription(statusCode: number): string {
+  switch (statusCode) {
+    case 200:
+      return "Solicitud completada correctamente.";
+    case 201:
+      return "Recurso creado correctamente.";
+    case 202:
+      return "Solicitud aceptada para procesamiento.";
+    case 204:
+      return "Operación completada sin contenido.";
+    default:
+      return "Respuesta exitosa.";
+  }
+}
 
-  for (const [statusCode, response] of Object.entries(spec.responses)) {
-    const entry: JsonObject = { description: response.description };
-    if (response.schema) {
-      const contentType = response.contentType ?? "application/json";
+function buildResponses(
+  meta: EndpointSpecMeta,
+  auth: AuthScheme,
+  responseSchemas: ReadonlyMap<string, JsonObject>,
+): JsonObject {
+  const responses: JsonObject = { ...defaultErrorResponses(meta, auth) };
+  const inferredSchema = responseSchemas.get(meta.operationId);
+
+  for (const statusCode of meta.statuses) {
+    const description =
+      meta.responseDescription ?? defaultStatusDescription(statusCode);
+    const entry: JsonObject = { description };
+
+    if (statusCode === 204) {
+      responses[String(statusCode)] = entry;
+      continue;
+    }
+
+    if (meta.responseContentType) {
       entry.content = {
-        [contentType]: {
-          schema: toJsonSchema(response.schema, "output"),
-        },
-      };
-    } else if (response.contentType) {
-      entry.content = {
-        [response.contentType]: {
+        [meta.responseContentType]: {
           schema: { type: "string", format: "binary" },
         },
       };
+    } else if (!meta.isRaw) {
+      entry.content = {
+        "application/json": {
+          schema: inferredSchema ?? {},
+        },
+      };
     }
-    responses[statusCode] = entry;
+
+    responses[String(statusCode)] = entry;
   }
 
   return responses;
@@ -330,48 +428,62 @@ export type OpenApiDocument = {
   paths: Record<string, Record<string, JsonObject>>;
 };
 
-export function buildOpenApiDocument(
-  specs: readonly EndpointSpec[],
-  options: { serverUrl?: string } = {},
+export function buildOpenApiDocumentFromApp(
+  app: Express,
+  options: {
+    serverUrl?: string;
+    responseSchemas?: ReadonlyMap<string, JsonObject>;
+  } = {},
 ): OpenApiDocument {
   const serverUrl = options.serverUrl ?? "http://localhost:3001";
+  const responseSchemas = options.responseSchemas ?? extractResponseSchemas();
+  const discovered = collectAppEndpoints(app);
+
   const paths: Record<string, Record<string, JsonObject>> = {};
   const usedOperationIds = new Set<string>();
 
-  for (const spec of specs) {
-    const pathItem = (paths[spec.path] ??= {});
-    if (pathItem[spec.method]) {
+  for (const endpoint of discovered) {
+    const { meta, method, path } = endpoint;
+    const tag = meta.tag ?? endpoint.inheritedTag;
+    if (!tag) {
       throw new Error(
-        `Duplicate OpenAPI endpoint: ${spec.method.toUpperCase()} ${spec.path}`,
+        `Endpoint "${meta.operationId}" (${method.toUpperCase()} ${path}) has no OpenAPI tag.`,
+      );
+    }
+    const auth: AuthScheme = meta.auth ?? endpoint.inheritedAuth ?? "none";
+
+    const pathItem = (paths[path] ??= {});
+    if (pathItem[method]) {
+      throw new Error(
+        `Duplicate OpenAPI endpoint: ${method.toUpperCase()} ${path}`,
       );
     }
 
-    const operationId = buildOperationId(spec.method, spec.path);
-    if (usedOperationIds.has(operationId)) {
-      throw new Error(`Duplicate OpenAPI operationId: ${operationId}`);
+    if (usedOperationIds.has(meta.operationId)) {
+      throw new Error(`Duplicate OpenAPI operationId: ${meta.operationId}`);
     }
-    usedOperationIds.add(operationId);
+    usedOperationIds.add(meta.operationId);
 
     const parameters: JsonObject[] = [
-      ...(spec.params ? extractParameters(spec.params, "path") : []),
-      ...(spec.query ? extractParameters(spec.query, "query") : []),
-      ...(spec.headers ? extractParameters(spec.headers, "header") : []),
+      ...(meta.params ? extractParameters(meta.params, "path") : []),
+      ...(meta.query ? extractParameters(meta.query, "query") : []),
+      ...(meta.headers ? extractParameters(meta.headers, "header") : []),
     ];
 
-    const requestBody = buildRequestBody(spec);
+    const requestBody = buildRequestBody(meta);
 
     const operation: JsonObject = {
-      operationId,
-      tags: [spec.tag],
-      summary: spec.summary,
-      ...(spec.description ? { description: spec.description } : {}),
-      security: securityFor(spec.auth),
+      operationId: meta.operationId,
+      tags: [tag],
+      summary: meta.summary,
+      ...(meta.description ? { description: meta.description } : {}),
+      security: securityFor(auth),
       ...(parameters.length > 0 ? { parameters } : {}),
       ...(requestBody ? { requestBody } : {}),
-      responses: buildResponses(spec),
+      responses: buildResponses(meta, auth, responseSchemas),
     };
 
-    pathItem[spec.method] = operation;
+    pathItem[method] = operation;
   }
 
   return {
@@ -421,7 +533,7 @@ export function buildOpenApiDocument(
         },
       },
       schemas: {
-        ErrorResponse: toJsonSchema(errorResponseSchema, "output"),
+        ErrorResponse: ERROR_RESPONSE_SCHEMA,
       },
     },
     paths,

@@ -1,7 +1,7 @@
-import type { RequestHandler } from "express";
 import { z } from "zod";
 import type { AppContext } from "../../context.js";
 import { companyAccessOf } from "../../http/company-access.js";
+import { defineEndpoint, type DocumentedHandler } from "../../http/endpoint.js";
 import { parseInput } from "../../http/validate.js";
 import { fileParamsSchema, folderRefSchema } from "./knowledge-params.js";
 import { updateKnowledgeFile } from "./update-knowledge-file.service.js";
@@ -14,11 +14,18 @@ const bodySchema = z.strictObject({
   description: z.string().max(300).nullable().optional(),
 });
 
-export function updateKnowledgeFileController(ctx: AppContext): RequestHandler {
-  return async (req, res) => {
-    const { companyId } = companyAccessOf(req);
-    const { id } = parseInput(fileParamsSchema, req.params);
-    const change = parseInput(bodySchema, req.body);
-    res.json(await updateKnowledgeFile(ctx, companyId, id, change));
-  };
+export function updateKnowledgeFileController(
+  ctx: AppContext,
+): DocumentedHandler {
+  return defineEndpoint("updateKnowledgeFile", {
+    summary: "Actualizar metadatos o ubicación de un archivo de conocimiento",
+    params: fileParamsSchema,
+    body: bodySchema,
+    handler: async (req) => {
+      const { companyId } = companyAccessOf(req);
+      const { id } = parseInput(fileParamsSchema, req.params);
+      const change = parseInput(bodySchema, req.body);
+      return updateKnowledgeFile(ctx, companyId, id, change);
+    },
+  });
 }

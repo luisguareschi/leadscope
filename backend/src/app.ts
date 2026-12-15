@@ -18,6 +18,7 @@ import {
   COMPANY_ID_HEADER,
   requireCompanyAccess,
 } from "./http/company-access.js";
+import { defineEndpoint, mountRouter } from "./http/endpoint.js";
 import { errorHandler } from "./http/error-handler.js";
 import { backofficeCors } from "./http/panel-origin.js";
 import { requirePlatformAdmin } from "./http/platform-admin.js";
@@ -56,14 +57,28 @@ export function createApp(ctx: AppContext): Express {
 
   app.use(requestLogger(ctx.logger));
 
-  app.get("/health", async (_req, res) => {
-    await ctx.db.$queryRaw`SELECT 1`;
-    res.json({ ok: true });
-  });
+  app.get(
+    "/health",
+    defineEndpoint("getHealth", {
+      summary: "Comprobar estado del servicio y la base de datos",
+      tag: "Health",
+      auth: "none",
+      handler: async () => {
+        await ctx.db.$queryRaw`SELECT 1`;
+        return { ok: true };
+      },
+    }),
+  );
 
   // Called by Kapso and by the company's CRM, not by the browser: no CORS, their own verification.
-  app.use("/webhooks/kapso", kapsoWebhookRoutes(ctx));
-  app.use("/hooks/crm/form-lead", formLeadsRoutes(ctx));
+  mountRouter(app, "/webhooks/kapso", kapsoWebhookRoutes(ctx), {
+    tag: "Webhooks",
+    auth: "kapsoWebhook",
+  });
+  mountRouter(app, "/hooks/crm/form-lead", formLeadsRoutes(ctx), {
+    tag: "Webhooks",
+    auth: "formLeadSecret",
+  });
 
   const backoffice = express.Router();
   backoffice.use(
@@ -74,22 +89,79 @@ export function createApp(ctx: AppContext): Express {
   );
   backoffice.use(express.json({ limit: "100kb" }));
   backoffice.use(requireSession(ctx));
-  backoffice.use("/me", meRoutes(ctx));
-  backoffice.use("/push", pushRoutes(ctx));
+  mountRouter(backoffice, "/me", meRoutes(ctx), {
+    tag: "Session",
+    auth: "bearerSession",
+  });
+  mountRouter(backoffice, "/push", pushRoutes(ctx), {
+    tag: "Push",
+    auth: "bearerSession",
+  });
   const company = requireCompanyAccess(ctx);
-  backoffice.use("/threads", company, threadsRoutes(ctx));
-  backoffice.use("/knowledge", company, knowledgeRoutes(ctx));
-  backoffice.use("/secrets", company, secretsRoutes(ctx));
-  backoffice.use("/settings", company, settingsRoutes(ctx));
-  backoffice.use("/whatsapp", company, whatsappConnectionRoutes(ctx));
-  backoffice.use("/integrations", company, integrationsRoutes(ctx));
-  backoffice.use("/assistant-test", company, assistantTestRoutes(ctx));
-  backoffice.use("/metrics", metricsRoutes(ctx));
-  backoffice.use("/companies", requirePlatformAdmin(ctx), companiesRoutes(ctx));
-  app.use("/internal", backoffice);
+  mountRouter(
+    backoffice,
+    "/threads",
+    threadsRoutes(ctx),
+    { tag: "Threads", auth: "companyAccess" },
+    company,
+  );
+  mountRouter(
+    backoffice,
+    "/knowledge",
+    knowledgeRoutes(ctx),
+    { tag: "Knowledge", auth: "companyAccess" },
+    company,
+  );
+  mountRouter(
+    backoffice,
+    "/secrets",
+    secretsRoutes(ctx),
+    { tag: "Secrets", auth: "companyAccess" },
+    company,
+  );
+  mountRouter(
+    backoffice,
+    "/settings",
+    settingsRoutes(ctx),
+    { tag: "Settings", auth: "companyAccess" },
+    company,
+  );
+  mountRouter(
+    backoffice,
+    "/whatsapp",
+    whatsappConnectionRoutes(ctx),
+    { tag: "WhatsApp", auth: "companyAccess" },
+    company,
+  );
+  mountRouter(
+    backoffice,
+    "/integrations",
+    integrationsRoutes(ctx),
+    { tag: "Integrations", auth: "companyAccess" },
+    company,
+  );
+  mountRouter(
+    backoffice,
+    "/assistant-test",
+    assistantTestRoutes(ctx),
+    { tag: "Assistant Test", auth: "companyAccess" },
+    company,
+  );
+  mountRouter(backoffice, "/metrics", metricsRoutes(ctx), {
+    tag: "Metrics",
+    auth: "bearerSession",
+  });
+  mountRouter(
+    backoffice,
+    "/companies",
+    companiesRoutes(ctx),
+    { tag: "Companies", auth: "platformAdmin" },
+    requirePlatformAdmin(ctx),
+  );
+  mountRouter(app, "/internal", backoffice, {});
 
   if (ctx.env.NODE_ENV !== "production") {
-    app.use("/docs", openapiRoutes());
+    mountRouter(app, "/docs", openapiRoutes(app), {});
   }
 
   app.use(errorHandler(ctx));

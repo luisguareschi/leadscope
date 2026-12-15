@@ -1,6 +1,7 @@
 import { Router } from "express";
 import type { AppContext } from "../../context.js";
 import { auditCompanyWrites } from "../../http/admin-audit.js";
+import { mountRouter } from "../../http/endpoint.js";
 import { operatorsRoutes } from "../operators/operators.routes.js";
 import { archiveCompanyController } from "./archive-company.controller.js";
 import { createCompanyController } from "./create-company.controller.js";
@@ -21,6 +22,8 @@ export function companiesRoutes(ctx: AppContext): Router {
     setCompanyAssistantPausedController(ctx),
   );
   router.delete("/:companyId", deleteCompanyController(ctx));
-  router.use("/:companyId/operators", operatorsRoutes(ctx));
+  mountRouter(router, "/:companyId/operators", operatorsRoutes(ctx), {
+    tag: "Operators",
+  });
   return router;
 }

@@ -50,7 +50,9 @@ const httpsEndpointSchema = z
       "El endpoint de suscripción no pertenece a un servicio push válido.",
   });
 
-const upsertSubscriptionSchema = z.object({
+export { pushPreferencesPatchSchema };
+
+export const upsertSubscriptionSchema = z.object({
   endpoint: httpsEndpointSchema,
   keys: z.object({
     p256dh: z.string().trim().min(1).max(512),
@@ -59,11 +61,11 @@ const upsertSubscriptionSchema = z.object({
   userAgent: z.string().trim().max(300).optional(),
 });
 
-const endpointBodySchema = z.object({
+export const endpointBodySchema = z.object({
   endpoint: z.string().trim().min(1).max(2048),
 });
 
-const testPushSchema = z
+export const testPushSchema = z
   .object({
     endpoint: z.string().trim().min(1).max(2048).optional(),
   })

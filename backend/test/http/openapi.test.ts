@@ -1,112 +1,12 @@
-import express, { type Express } from "express";
 import request from "supertest";
 import { describe, expect, it } from "vitest";
 import { createApp } from "../../src/app.js";
-import { buildOpenApiDocument } from "../../src/openapi/index.js";
+import {
+  buildOpenApiDocumentFromApp,
+  extractResponseSchemas,
+  findUndocumentedRoutes,
+} from "../../src/openapi/index.js";
 import { createTestContext } from "../support/harness.js";
-
-type RouterLayer = {
-  route?: {
-    path: string | string[];
-    methods: Record<string, boolean>;
-  };
-  handle?: {
-    stack?: RouterLayer[];
-  };
-};
-
-type ExpressWithRouter = Express & {
-  router: {
-    stack: RouterLayer[];
-  };
-};
-
-type RouterPrototype = {
-  use: (...args: unknown[]) => unknown;
-};
-
-function normalizePath(raw: string): string {
-  const collapsed = raw
-    .replace(/\/+/g, "/")
-    .replace(/:([a-zA-Z0-9_]+)/g, "{$1}");
-  if (collapsed.length > 1 && collapsed.endsWith("/")) {
-    return collapsed.slice(0, -1);
-  }
-  return collapsed || "/";
-}
-
-function collectMountedRoutes(): Set<string> {
-  const proto = express.Router.prototype as unknown as RouterPrototype;
-  const originalUse = proto.use;
-  const routerPrefixes = new Map<unknown, string>();
-
-  function recordHandlers(prefix: string, items: unknown[]): void {
-    for (const item of items) {
-      if (Array.isArray(item)) {
-        recordHandlers(prefix, item);
-      } else if (
-        typeof item === "function" &&
-        Array.isArray((item as { stack?: unknown }).stack)
-      ) {
-        routerPrefixes.set(item, prefix);
-      }
-    }
-  }
-
-  proto.use = function patchedUse(...args: unknown[]) {
-    const hasPath = typeof args[0] === "string";
-    const prefix = hasPath ? (args[0] as string) : "";
-    recordHandlers(prefix, hasPath ? args.slice(1) : args);
-    return originalUse.apply(this, args);
-  };
-
-  let app: ExpressWithRouter;
-  try {
-    app = createApp(createTestContext()) as ExpressWithRouter;
-  } finally {
-    proto.use = originalUse;
-  }
-
-  const routes = new Set<string>();
-
-  function walk(stack: RouterLayer[], prefix: string): void {
-    for (const layer of stack) {
-      if (layer.route) {
-        const paths = Array.isArray(layer.route.path)
-          ? layer.route.path
-          : [layer.route.path];
-        for (const routePath of paths) {
-          const fullPath = normalizePath(`${prefix}/${routePath}`);
-          if (fullPath === "/docs" || fullPath === "/docs/openapi.json") {
-            continue;
-          }
-          for (const [method, enabled] of Object.entries(layer.route.methods)) {
-            if (!enabled) continue;
-            routes.add(`${method.toUpperCase()} ${fullPath}`);
-          }
-        }
-      } else if (layer.handle && Array.isArray(layer.handle.stack)) {
-        const mountPrefix = routerPrefixes.get(layer.handle) ?? "";
-        walk(layer.handle.stack, `${prefix}/${mountPrefix}`);
-      }
-    }
-  }
-
-  walk(app.router.stack, "");
-  return routes;
-}
-
-function collectDocumentRoutes(
-  doc: ReturnType<typeof buildOpenApiDocument>,
-): Set<string> {
-  const routes = new Set<string>();
-  for (const [path, pathItem] of Object.entries(doc.paths)) {
-    for (const method of Object.keys(pathItem)) {
-      routes.add(`${method.toUpperCase()} ${path}`);
-    }
-  }
-  return routes;
-}
 
 function findKeysDeep(value: unknown, keyName: string, trail = ""): string[] {
   const hits: string[] = [];
@@ -165,24 +65,148 @@ function resolvePointer(doc: unknown, ref: string): unknown {
 }
 
 describe("OpenAPI 3.1 specification and Scalar docs", () => {
-  it("matches every mounted Express route 1-to-1 with zero drift", () => {
-    const expressRoutes = collectMountedRoutes();
-    const docRoutes = collectDocumentRoutes(buildOpenApiDocument());
+  it("discovers every mounted Express route with zero undocumented handlers and infers TS response schemas", () => {
+    const app = createApp(createTestContext());
+    expect(findUndocumentedRoutes(app)).toEqual([]);
 
-    const missingInOpenApi = [...expressRoutes]
-      .filter((route) => !docRoutes.has(route))
-      .sort();
-    const staleInOpenApi = [...docRoutes]
-      .filter((route) => !expressRoutes.has(route))
-      .sort();
+    const doc = buildOpenApiDocumentFromApp(app);
+    const operations: Array<{
+      method: string;
+      path: string;
+      operationId: string;
+      responses: Record<
+        string,
+        {
+          content?: Record<string, { schema?: Record<string, unknown> }>;
+        }
+      >;
+    }> = [];
 
-    expect(missingInOpenApi).toEqual([]);
-    expect(staleInOpenApi).toEqual([]);
-    expect(docRoutes.size).toBe(71);
+    for (const [path, pathItem] of Object.entries(doc.paths)) {
+      for (const [method, rawOp] of Object.entries(pathItem)) {
+        const op = rawOp as {
+          operationId: string;
+          responses: Record<
+            string,
+            { content?: Record<string, { schema?: Record<string, unknown> }> }
+          >;
+        };
+        operations.push({
+          method,
+          path,
+          operationId: op.operationId,
+          responses: op.responses,
+        });
+      }
+    }
+
+    expect(operations.length).toBe(71);
+
+    const extracted = extractResponseSchemas();
+    const weakJsonResponses: string[] = [];
+    for (const op of operations) {
+      const successResponse = op.responses["200"] ?? op.responses["201"];
+      const jsonSchema = successResponse?.content?.["application/json"]?.schema;
+      if (successResponse?.content?.["application/json"]) {
+        const isWeak =
+          !jsonSchema ||
+          Object.keys(jsonSchema).length === 0 ||
+          (jsonSchema.type === "object" &&
+            !jsonSchema.properties &&
+            !jsonSchema.additionalProperties);
+        if (isWeak) {
+          weakJsonResponses.push(`${op.operationId} (${op.method} ${op.path})`);
+        }
+      }
+    }
+    expect(weakJsonResponses).toEqual([]);
+    expect(extracted.size).toBe(66);
+
+    expect(doc.paths["/health"]?.get).toMatchObject({
+      operationId: "getHealth",
+      tags: ["Health"],
+      security: [],
+      responses: {
+        "200": {
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                properties: { ok: { type: "boolean" } },
+                required: ["ok"],
+              },
+            },
+          },
+        },
+      },
+    });
+
+    expect(doc.paths["/internal/threads/{id}"]?.get).toMatchObject({
+      operationId: "getThread",
+      tags: ["Threads"],
+      responses: {
+        "200": {
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                properties: {
+                  thread: {
+                    type: "object",
+                    properties: {
+                      id: { type: "string" },
+                      source: { type: "string", enum: ["whatsapp", "form"] },
+                      botActivity: {
+                        type: "string",
+                        enum: ["active", "paused", "needs_human"],
+                      },
+                    },
+                  },
+                  messages: { type: "array" },
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+
+    expect(
+      Object.keys(
+        (
+          doc.paths["/internal/threads/{id}/messages"]?.post as {
+            requestBody?: { content?: Record<string, unknown> };
+          }
+        )?.requestBody?.content ?? {},
+      ).sort(),
+    ).toEqual(["application/json", "multipart/form-data"]);
+
+    expect(
+      (
+        doc.paths["/internal/knowledge/files/{id}/download"]?.get as {
+          responses?: {
+            "200"?: { content?: Record<string, unknown> };
+          };
+        }
+      )?.responses?.["200"]?.content,
+    ).toEqual({
+      "application/octet-stream": {
+        schema: { type: "string", format: "binary" },
+      },
+    });
+
+    expect(
+      (
+        doc.paths["/internal/threads/{id}"]?.delete as {
+          responses?: Record<string, unknown>;
+        }
+      )?.responses?.["204"],
+    ).toBeDefined();
   });
 
   it("emits structurally valid OpenAPI 3.1.0 with no leaked $schema, unique operationIds, and valid $refs", () => {
-    const doc = buildOpenApiDocument();
+    const app = createApp(createTestContext());
+    const doc = buildOpenApiDocumentFromApp(app);
     expect(doc.openapi).toBe("3.1.0");
 
     expect(findKeysDeep(doc.paths, "$schema")).toEqual([]);
@@ -240,9 +264,7 @@ describe("OpenAPI 3.1 specification and Scalar docs", () => {
       }
     }
 
-    const refs = collectRefsDeep(doc);
-    expect(refs.length).toBeGreaterThan(0);
-    for (const ref of refs) {
+    for (const ref of collectRefsDeep(doc)) {
       expect(resolvePointer(doc, ref), `unresolved $ref: ${ref}`).toBeDefined();
     }
   });
@@ -260,11 +282,7 @@ describe("OpenAPI 3.1 specification and Scalar docs", () => {
     expect(jsonRes.body.servers).toEqual([
       { url: "http://localhost:3001", description: "Servidor local / actual" },
     ]);
-
-    const operationCount = Object.values(
-      jsonRes.body.paths as Record<string, Record<string, unknown>>,
-    ).reduce((sum, pathItem) => sum + Object.keys(pathItem).length, 0);
-    expect(operationCount).toBe(71);
+    expect(jsonRes.body.paths["/health"]?.get?.operationId).toBe("getHealth");
 
     const htmlRes = await request(app).get("/docs").expect(200);
     expect(htmlRes.headers["content-type"]).toContain("text/html");

@@ -8,6 +8,7 @@ import {
 import type { AppContext } from "../../context.js";
 import { MAX_SUMMARY_CHARS } from "../../engine/turn.js";
 import { companyAccessOf } from "../../http/company-access.js";
+import { defineEndpoint } from "../../http/endpoint.js";
 import { parseInput } from "../../http/validate.js";
 import { runTestTurn } from "./run-test-turn.service.js";
 
@@ -83,26 +84,28 @@ const bodySchema = z
   );
 
 export function runTestTurnController(ctx: AppContext): RequestHandler {
-  return async (req, res) => {
-    const access = companyAccessOf(req);
-    const body = parseInput(bodySchema, req.body);
-    const draft = body.draft
-      ? {
-          companyName: body.draft.companyName,
-          config:
-            body.draft.config !== undefined
-              ? parseEditableConfig(body.draft.config)
-              : undefined,
-          instructions: body.draft.instructions,
-        }
-      : undefined;
-    res.json(
-      await runTestTurn(ctx, access.companyId, {
+  return defineEndpoint("runAssistantTestTurn", {
+    summary: "Simular un turno de conversación con el asistente",
+    body: bodySchema,
+    handler: async (req) => {
+      const access = companyAccessOf(req);
+      const body = parseInput(bodySchema, req.body);
+      const draft = body.draft
+        ? {
+            companyName: body.draft.companyName,
+            config:
+              body.draft.config !== undefined
+                ? parseEditableConfig(body.draft.config)
+                : undefined,
+            instructions: body.draft.instructions,
+          }
+        : undefined;
+      return runTestTurn(ctx, access.companyId, {
         messages: body.messages,
         lead: body.lead,
         leadName: body.leadName,
         draft,
-      }),
-    );
-  };
+      });
+    },
+  });
 }

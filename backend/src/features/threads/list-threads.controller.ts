@@ -1,7 +1,7 @@
-import type { RequestHandler } from "express";
 import { z } from "zod";
 import type { AppContext } from "../../context.js";
 import { companyAccessOf } from "../../http/company-access.js";
+import { defineEndpoint, type DocumentedHandler } from "../../http/endpoint.js";
 import { parseInput } from "../../http/validate.js";
 import { listThreads } from "./list-threads.service.js";
 import { ASSIGNEE_FILTERS, BOT_FILTERS } from "./thread-dto.js";
@@ -20,16 +20,18 @@ const querySchema = z.object({
   limit: z.coerce.number().int().min(1).max(200).default(50),
 });
 
-export function listThreadsController(ctx: AppContext): RequestHandler {
-  return async (req, res) => {
-    const { companyId, operatorId } = companyAccessOf(req);
-    res.json(
-      await listThreads(
+export function listThreadsController(ctx: AppContext): DocumentedHandler {
+  return defineEndpoint("listThreads", {
+    summary: "Listar conversaciones de la empresa",
+    query: querySchema,
+    handler: async (req) => {
+      const { companyId, operatorId } = companyAccessOf(req);
+      return listThreads(
         ctx,
         companyId,
         operatorId,
         parseInput(querySchema, req.query),
-      ),
-    );
-  };
+      );
+    },
+  });
 }

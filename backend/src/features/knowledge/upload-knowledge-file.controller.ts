@@ -1,7 +1,7 @@
-import type { RequestHandler } from "express";
 import { z } from "zod";
 import type { AppContext } from "../../context.js";
 import { companyAccessOf } from "../../http/company-access.js";
+import { defineEndpoint, type DocumentedHandler } from "../../http/endpoint.js";
 import { parseInput } from "../../http/validate.js";
 import { uploadKnowledgeFile } from "./upload-knowledge-file.service.js";
 
@@ -23,19 +23,31 @@ const bodySchema = z.object({
   description: z.string().max(300).optional(),
 });
 
-export function uploadKnowledgeFileController(ctx: AppContext): RequestHandler {
-  return async (req, res) => {
-    const { folderId, visibility, includeInPrompt, description } = parseInput(
-      bodySchema,
-      req.body ?? {},
-    );
-    const result = await uploadKnowledgeFile(
-      ctx,
-      companyAccessOf(req),
-      folderId,
-      req.file,
-      { visibility, includeInPrompt, description },
-    );
-    res.status(result.replaced ? 200 : 201).json(result);
-  };
+export function uploadKnowledgeFileController(
+  ctx: AppContext,
+): DocumentedHandler {
+  return defineEndpoint("uploadKnowledgeFile", {
+    summary: "Subir un archivo de conocimiento",
+    body: {
+      contentType: "multipart/form-data",
+      schema: bodySchema,
+      fileField: "file",
+      fileRequired: true,
+    },
+    statuses: [200, 201],
+    status: (result: { replaced: boolean }) => (result.replaced ? 200 : 201),
+    handler: async (req) => {
+      const { folderId, visibility, includeInPrompt, description } = parseInput(
+        bodySchema,
+        req.body ?? {},
+      );
+      return uploadKnowledgeFile(
+        ctx,
+        companyAccessOf(req),
+        folderId,
+        req.file,
+        { visibility, includeInPrompt, description },
+      );
+    },
+  });
 }

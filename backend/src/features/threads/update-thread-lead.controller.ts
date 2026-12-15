@@ -1,7 +1,7 @@
-import type { RequestHandler } from "express";
 import { z } from "zod";
 import type { AppContext } from "../../context.js";
 import { companyAccessOf } from "../../http/company-access.js";
+import { defineEndpoint, type DocumentedHandler } from "../../http/endpoint.js";
 import { parseInput } from "../../http/validate.js";
 import { threadParamsSchema } from "./thread-params.js";
 import { updateThreadLead } from "./update-thread-lead.service.js";
@@ -25,11 +25,16 @@ const bodySchema = z.strictObject({
     .optional(),
 });
 
-export function updateThreadLeadController(ctx: AppContext): RequestHandler {
-  return async (req, res) => {
-    const { companyId } = companyAccessOf(req);
-    const { id } = parseInput(threadParamsSchema, req.params);
-    const input = parseInput(bodySchema, req.body ?? {});
-    res.json(await updateThreadLead(ctx, companyId, id, input));
-  };
+export function updateThreadLeadController(ctx: AppContext): DocumentedHandler {
+  return defineEndpoint("updateThreadLead", {
+    summary: "Editar los datos del lead de una conversación",
+    params: threadParamsSchema,
+    body: bodySchema,
+    handler: async (req) => {
+      const { companyId } = companyAccessOf(req);
+      const { id } = parseInput(threadParamsSchema, req.params);
+      const input = parseInput(bodySchema, req.body ?? {});
+      return updateThreadLead(ctx, companyId, id, input);
+    },
+  });
 }

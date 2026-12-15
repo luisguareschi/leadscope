@@ -23,7 +23,7 @@ const text = z
  * Accepts our own shape and HubSpot's "Send a webhook" shape (contact properties as top-level keys).
  * Phone is required; email, name, and the HubSpot contact id are optional.
  */
-const formLeadSchema = z
+export const formLeadSchema = z
   .object({
     phone: text,
     mobilephone: text,
