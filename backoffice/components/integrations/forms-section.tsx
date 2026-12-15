@@ -254,12 +254,11 @@ export function FormsSection() {
                 hubspotEnabled={Boolean(data?.hubspot.enabled)}
               />
             </Step>
-            <Step n={3} title="Configura la plantilla de bienvenida">
+            <Step n={3} title="Elige la plantilla de bienvenida">
               <p>
-                Abajo, activa Bienvenida a leads de formulario y elige una
-                plantilla en Elegir de WhatsApp (o escribe su nombre e idioma
-                exactos). Debe estar aprobada en Meta y no tener variables. Se
-                envía una sola vez si el lead aún no tiene conversación.
+                Abajo, activa Bienvenida a leads de formulario y selecciona una
+                plantilla aprobada en Meta sin variables. Se envía una sola vez
+                si el lead aún no tiene conversación.
               </p>
             </Step>
             <Step n={4} title="Prueba la conexión">
