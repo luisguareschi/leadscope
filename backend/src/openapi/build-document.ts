@@ -435,7 +435,7 @@ export function buildOpenApiDocumentFromApp(
     responseSchemas?: ReadonlyMap<string, JsonObject>;
   } = {},
 ): OpenApiDocument {
-  const serverUrl = options.serverUrl ?? "http://localhost:3001";
+  const serverUrl = options.serverUrl ?? "/";
   const responseSchemas = options.responseSchemas ?? extractResponseSchemas();
   const discovered = collectAppEndpoints(app);
 
@@ -493,7 +493,7 @@ export function buildOpenApiDocumentFromApp(
       version: "0.1.0",
       description: INFO_DESCRIPTION,
     },
-    servers: [{ url: serverUrl, description: "Servidor local / actual" }],
+    servers: [{ url: serverUrl, description: "Servidor actual" }],
     tags: [...TAG_DEFINITIONS],
     components: {
       securitySchemes: {

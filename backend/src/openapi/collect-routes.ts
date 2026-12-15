@@ -129,6 +129,11 @@ function walkAppRoutes(app: Express): {
         }
       } else if (layer.handle && Array.isArray(layer.handle.stack)) {
         const mountMeta = layer.handle[MOUNT_META];
+        if (!mountMeta) {
+          undocumented.push(
+            `UNMOUNTED_ROUTER under ${normalizeOpenApiPath(prefix || "/")}`,
+          );
+        }
         const nextPrefix = mountMeta?.prefix
           ? `${prefix}/${mountMeta.prefix}`
           : prefix;

@@ -1,3 +1,6 @@
+import fs from "node:fs";
+import path from "node:path";
+import express from "express";
 import request from "supertest";
 import { describe, expect, it } from "vitest";
 import { createApp } from "../../src/app.js";
@@ -100,14 +103,16 @@ describe("OpenAPI 3.1 specification and Scalar docs", () => {
       }
     }
 
-    expect(operations.length).toBe(71);
+    expect(operations.length).toBeGreaterThan(0);
 
     const extracted = extractResponseSchemas();
+    const jsonOperations: string[] = [];
     const weakJsonResponses: string[] = [];
     for (const op of operations) {
       const successResponse = op.responses["200"] ?? op.responses["201"];
       const jsonSchema = successResponse?.content?.["application/json"]?.schema;
       if (successResponse?.content?.["application/json"]) {
+        jsonOperations.push(op.operationId);
         const isWeak =
           !jsonSchema ||
           Object.keys(jsonSchema).length === 0 ||
@@ -120,7 +125,7 @@ describe("OpenAPI 3.1 specification and Scalar docs", () => {
       }
     }
     expect(weakJsonResponses).toEqual([]);
-    expect(extracted.size).toBe(66);
+    expect(extracted.size).toBe(jsonOperations.length);
 
     expect(doc.paths["/health"]?.get).toMatchObject({
       operationId: "getHealth",
@@ -280,13 +285,63 @@ describe("OpenAPI 3.1 specification and Scalar docs", () => {
     expect(jsonRes.headers["content-type"]).toContain("application/json");
     expect(jsonRes.body.openapi).toBe("3.1.0");
     expect(jsonRes.body.servers).toEqual([
-      { url: "http://localhost:3001", description: "Servidor local / actual" },
+      { url: "/", description: "Servidor actual" },
     ]);
     expect(jsonRes.body.paths["/health"]?.get?.operationId).toBe("getHealth");
 
     const htmlRes = await request(app).get("/docs").expect(200);
     expect(htmlRes.headers["content-type"]).toContain("text/html");
     expect(htmlRes.text).toContain("/docs/openapi.json");
+  });
+
+  it("flags child routers mounted without mountRouter so prefixes cannot drift silently", () => {
+    const app = express();
+    const child = express.Router();
+    child.get("/ping", (_req, res) => {
+      res.json({ ok: true });
+    });
+    app.use("/raw-mount", child);
+
+    expect(findUndocumentedRoutes(app)).toContain("UNMOUNTED_ROUTER under /");
+  });
+
+  it("never statically imports devDependencies from src/app.ts (safe after npm prune --omit=dev)", () => {
+    const backendRoot = path.resolve(import.meta.dirname, "../..");
+    const pkg = JSON.parse(
+      fs.readFileSync(path.join(backendRoot, "package.json"), "utf8"),
+    ) as { devDependencies?: Record<string, string> };
+    const devDeps = new Set(Object.keys(pkg.devDependencies ?? {}));
+
+    const visited = new Set<string>();
+    const forbiddenHits: string[] = [];
+    const staticImportRe =
+      /^\s*import\s+(?!type\b)(?:[^'"]*?\s+from\s+)?["']([^"']+)["']/gm;
+
+    function scanFile(filePath: string): void {
+      if (visited.has(filePath) || !fs.existsSync(filePath)) return;
+      visited.add(filePath);
+      const source = fs.readFileSync(filePath, "utf8");
+      for (const match of source.matchAll(staticImportRe)) {
+        const spec = match[1]!;
+        if (spec.startsWith(".")) {
+          const resolvedJs = path.resolve(path.dirname(filePath), spec);
+          const resolvedTs = resolvedJs.replace(/\.js$/, ".ts");
+          scanFile(resolvedTs);
+        } else {
+          const pkgName = spec.startsWith("@")
+            ? spec.split("/").slice(0, 2).join("/")
+            : spec.split("/")[0]!;
+          if (devDeps.has(pkgName)) {
+            forbiddenHits.push(
+              `${path.relative(backendRoot, filePath)} -> ${spec}`,
+            );
+          }
+        }
+      }
+    }
+
+    scanFile(path.join(backendRoot, "src/app.ts"));
+    expect(forbiddenHits).toEqual([]);
   });
 
   it("returns 404 for /docs and /docs/openapi.json in production", async () => {

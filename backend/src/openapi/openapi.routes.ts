@@ -1,36 +1,32 @@
-import { Scalar } from "@scalar/express-api-reference";
-import { Router, type Express, type Request } from "express";
-import { buildOpenApiDocumentFromApp, type OpenApiDocument } from "./index.js";
-
-function baseUrlOf(req: Request): string {
-  const host = req.get("host");
-  if (!host) return "http://localhost:3001";
-  return `${req.protocol}://${host}`;
-}
+import { Router, type Express, type RequestHandler } from "express";
+import type { OpenApiDocument } from "./build-document.js";
 
 export function openapiRoutes(app: Express): Router {
   const router = Router();
-  let cachedDoc: OpenApiDocument | null = null;
+  let docPromise: Promise<OpenApiDocument> | null = null;
+  let scalarHandlerPromise: Promise<RequestHandler> | null = null;
 
-  router.get("/openapi.json", (req, res) => {
-    cachedDoc ??= buildOpenApiDocumentFromApp(app);
-    res.json({
-      ...cachedDoc,
-      servers: [
-        { url: baseUrlOf(req), description: "Servidor local / actual" },
-      ],
-    });
+  router.get("/openapi.json", async (_req, res) => {
+    docPromise ??= import("./build-document.js").then(
+      ({ buildOpenApiDocumentFromApp }) =>
+        buildOpenApiDocumentFromApp(app, { serverUrl: "/" }),
+    );
+    res.json(await docPromise);
   });
 
-  router.get(
-    "/",
-    Scalar({
-      pageTitle: "LeadScope API Reference",
-      url: "/docs/openapi.json",
-      theme: "default",
-      persistAuth: true,
-    }),
-  );
+  router.get("/", async (req, res, next) => {
+    scalarHandlerPromise ??= import("@scalar/express-api-reference").then(
+      ({ Scalar }) =>
+        Scalar({
+          pageTitle: "LeadScope API Reference",
+          url: "/docs/openapi.json",
+          theme: "default",
+          persistAuth: true,
+        }) as RequestHandler,
+    );
+    const handler = await scalarHandlerPromise;
+    handler(req, res, next);
+  });
 
   return router;
 }

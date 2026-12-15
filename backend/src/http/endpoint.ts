@@ -45,11 +45,18 @@ type EndpointMetadataOptions = {
   responseDescription?: string;
 };
 
-export type JsonEndpointOptions<TResult> = EndpointMetadataOptions & {
-  status?: number | ((result: TResult) => number);
-  handler: (req: Request, res: Response) => TResult | Promise<TResult>;
-  rawHandler?: never;
-};
+export type JsonEndpointOptions<TResult> =
+  | (EndpointMetadataOptions & {
+      status?: number;
+      handler: (req: Request, res: Response) => TResult | Promise<TResult>;
+      rawHandler?: never;
+    })
+  | (EndpointMetadataOptions & {
+      status: (result: TResult) => number;
+      statuses: readonly [number, ...number[]];
+      handler: (req: Request, res: Response) => TResult | Promise<TResult>;
+      rawHandler?: never;
+    });
 
 export type RawEndpointOptions = EndpointMetadataOptions & {
   rawHandler: (req: Request, res: Response) => unknown | Promise<unknown>;

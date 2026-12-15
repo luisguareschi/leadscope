@@ -20,7 +20,7 @@ const getPushStatusQuerySchema = z.object({
 });
 
 const deletePushSubscriptionQuerySchema = z.object({
-  endpoint: z.url().optional(),
+  endpoint: z.string().trim().min(1).max(2048).optional(),
 });
 
 export function getPushStatusController(ctx: AppContext): DocumentedHandler {

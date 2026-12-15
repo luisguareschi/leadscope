@@ -9,7 +9,7 @@ export function isCompanySecretName(value: string): value is CompanySecretName {
 }
 
 export const secretParamsSchema = z.object({
-  name: z.string().refine(isCompanySecretName, { message: "desconocido" }),
+  name: z.enum(COMPANY_SECRET_NAMES, { error: "desconocido" }),
 });
 
 /** A blank value is rejected here so it cannot be used to wipe a stored secret. */
