@@ -7,6 +7,7 @@ export function formLeadsRoutes(ctx: AppContext): Router {
   router.post(
     "/:companySlug",
     express.json({ limit: "100kb" }),
+    express.urlencoded({ extended: false, limit: "100kb" }),
     createFormLeadController(ctx),
   );
   return router;

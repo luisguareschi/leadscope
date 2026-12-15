@@ -546,7 +546,7 @@ export function WelcomeTemplatePanel() {
   return (
     <Panel
       title="Bienvenida a leads de formulario"
-      description="Plantilla aprobada en Meta que se envía una vez a leads de formulario."
+      description="Plantilla aprobada en Meta (sin variables) que se envía una vez a leads de formulario."
       actions={
         <Switch
           id={fieldId("welcomeEnabled")}
