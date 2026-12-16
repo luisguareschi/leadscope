@@ -608,10 +608,9 @@ function PostWindowFollowUpPanel() {
             <Alert role="note">
               <TriangleAlertIcon className="text-primary" />
               <AlertDescription className="text-foreground/90">
-                Meta cobra cada plantilla enviada (en Uruguay, aprox. USD 0,085
-                por envío de marketing). Se envía como máximo una vez por cada
-                silencio del lead y nunca a hilos pausados ni derivados a
-                ventas.
+                Meta cobra cada plantilla enviada según su categoría y el país
+                del destinatario. Se envía como máximo una vez por cada silencio
+                del lead y nunca a hilos pausados ni derivados a ventas.
               </AlertDescription>
             </Alert>
           </div>
