@@ -132,7 +132,7 @@ CI runs both on every pull request.
 
 ## Going live
 
-1. **Supabase (us-east-1).** Turn off public signups. Note the pooled URL (port 6543, `?pgbouncer=true`), the direct URL (5432), the project URL, the anon key, and the service role key (Project Settings → API keys; server only). In Auth → URL Configuration, set Site URL to the production panel and add every panel that can send an invitation to Redirect URLs. For Render with PR previews:
+1. **Supabase (us-east-1).** Turn off public signups. Optionally disable the Data API in Project Settings → Data API (LeadScope talks to Postgres only through Prisma, and migrations also enable default-deny RLS on all `public` tables). Note the pooled URL (port 6543, `?pgbouncer=true`), the direct URL (5432), the project URL, the anon key, and the service role key (Project Settings → API keys; server only). In Auth → URL Configuration, set Site URL to the production panel and add every panel that can send an invitation to Redirect URLs. For Render with PR previews:
 
    ```
    https://leadscope-backoffice.onrender.com/auth/set-password
