@@ -304,6 +304,10 @@ async function recordOnce(
             lastFollowUpAt: null,
             followUpAttempts: 0,
             followUpNextAttemptAt: null,
+            postWindowFollowUpCount: 0,
+            lastPostWindowFollowUpAt: null,
+            postWindowFollowUpAttempts: 0,
+            postWindowFollowUpNextAttemptAt: null,
           },
           select: contactThreadSelect,
         })
@@ -319,6 +323,10 @@ async function recordOnce(
             lastFollowUpAt: null,
             followUpAttempts: 0,
             followUpNextAttemptAt: null,
+            postWindowFollowUpCount: 0,
+            lastPostWindowFollowUpAt: null,
+            postWindowFollowUpAttempts: 0,
+            postWindowFollowUpNextAttemptAt: null,
           },
           select: contactThreadSelect,
         });
@@ -437,6 +445,8 @@ async function recordEchoOnce(
           needsHumanReason: null,
           followUpAttempts: 0,
           followUpNextAttemptAt: null,
+          postWindowFollowUpAttempts: 0,
+          postWindowFollowUpNextAttemptAt: null,
           // A late echo never covers a newer message in the list.
           ...(!existing.lastMessageAt || existing.lastMessageAt <= echo.sentAt
             ? { lastMessageAt: echo.sentAt, lastMessagePreview: preview }

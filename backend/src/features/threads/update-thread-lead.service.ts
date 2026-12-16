@@ -62,8 +62,17 @@ export async function updateThreadLead(
     Object.keys(setKeys).length > 0 || clearKeys.length > 0;
 
   const data: Prisma.ThreadUpdateInput = {};
-  if (input.name !== undefined && input.name !== thread.name)
+  if (input.name !== undefined && input.name !== thread.name) {
     data.name = input.name;
+    // Rescue a thread skipped only because the lead had no name for a 1-variable template.
+    if (
+      input.name?.trim() &&
+      thread.postWindowFollowUpCount > 0 &&
+      thread.lastPostWindowFollowUpAt === null
+    ) {
+      data.postWindowFollowUpCount = 0;
+    }
+  }
   if (input.email !== undefined && input.email !== thread.email)
     data.email = input.email;
   if (input.callTime !== undefined && input.callTime !== thread.callTime)

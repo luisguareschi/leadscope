@@ -1,13 +1,19 @@
 "use client";
 
 import { useMemo, useState, type ReactNode } from "react";
-import { CircleAlertIcon, ExternalLinkIcon, RefreshCwIcon } from "lucide-react";
+import {
+  CircleAlertIcon,
+  ExternalLinkIcon,
+  RefreshCwIcon,
+  TriangleAlertIcon,
+} from "lucide-react";
 import { cn } from "cn";
 import {
   PauseAssistantDialog,
   pausedByDetail,
   useToggleAssistantPaused,
 } from "@/components/assistant-pause-dialog";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -23,6 +29,7 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { ApiError } from "@/lib/api";
 import { formatNumber } from "@/lib/format";
+import type { WhatsAppTemplate } from "@/lib/types";
 import {
   useMe,
   useSettings,
@@ -371,7 +378,7 @@ function FollowUpSection() {
   return (
     <Section
       title="Seguimiento"
-      description="Recordatorios automáticos dentro de las 24 h de WhatsApp y cierre por inactividad."
+      description="Recordatorios automáticos dentro y fuera de las 24 h de WhatsApp, y cierre por inactividad."
     >
       <Panel
         title="Seguimiento automático (dentro de 24 h)"
@@ -440,7 +447,272 @@ function FollowUpSection() {
           </p>
         )}
       </Panel>
+
+      <PostWindowFollowUpPanel />
     </Section>
+  );
+}
+
+const hourLabel = (hour: number) => `${String(hour).padStart(2, "0")}:00`;
+const START_HOURS: SearchableOption[] = Array.from(
+  { length: 24 },
+  (_, hour) => ({
+    value: String(hour),
+    label: hourLabel(hour),
+  }),
+);
+const END_HOURS: SearchableOption[] = Array.from(
+  { length: 24 },
+  (_, index) => ({
+    value: String(index + 1),
+    label: hourLabel(index + 1),
+  }),
+);
+
+/** Approved, body-only, and at most one variable, which the lead's name fills. */
+const isPostWindowEligible = (template: WhatsAppTemplate) =>
+  template.status === "APPROVED" &&
+  template.unsupportedReason === null &&
+  template.variables.length <= 1;
+
+/** One approved template once WhatsApp's 24-hour window has closed. Fields of the config draft. */
+function PostWindowFollowUpPanel() {
+  const { draft, errors, set } = useConfigEditor();
+  const enabled = draft.postWindowFollowUpEnabled;
+  const templates = useWhatsappTemplates(enabled);
+  const eligible = useMemo(
+    () =>
+      templates.isError
+        ? []
+        : (templates.data?.templates ?? []).filter(isPostWindowEligible),
+    [templates.data?.templates, templates.isError],
+  );
+  const options = useMemo<SearchableOption[]>(
+    () =>
+      eligible.map((template) => ({
+        value: templateKey(template),
+        label: template.name,
+        detail: `${template.language} · ${templateCategoryLabel(template.category)} · ${
+          template.variables.length === 0
+            ? "(sin variables)"
+            : "(1 variable: nombre del lead)"
+        }`,
+      })),
+    [eligible],
+  );
+  const savedName = draft.postWindowTemplateName.trim();
+  const savedLanguage = draft.postWindowTemplateLanguage.trim();
+  const matchedTemplate =
+    eligible.find(
+      (template) =>
+        template.name === savedName && template.language === savedLanguage,
+    ) ?? null;
+  const notConfigured =
+    templates.error instanceof ApiError &&
+    templates.error.code === "whatsapp_not_configured";
+  const templateError =
+    errors.postWindowTemplateName ??
+    errors.postWindowTemplateLanguage ??
+    errors.postWindowTemplateBody;
+  const hoursError =
+    errors.postWindowSendStartHour ?? errors.postWindowSendEndHour;
+  const needsFallback = matchedTemplate
+    ? matchedTemplate.variables.length === 1
+    : Boolean(draft.postWindowLeadNameFallback.trim()) ||
+      /\{\{[^{}]+\}\}/.test(draft.postWindowTemplateBody);
+
+  const applyTemplate = (key: string) => {
+    const picked = eligible.find((template) => templateKey(template) === key);
+    if (!picked) return;
+    set("postWindowTemplateName", picked.name);
+    set("postWindowTemplateLanguage", picked.language);
+    set("postWindowTemplateBody", clipUtf16(templatePreviewText(picked), 1024));
+    if (picked.variables.length === 0) set("postWindowLeadNameFallback", "");
+  };
+
+  const refresh = (
+    <Button
+      type="button"
+      variant="outline"
+      size="icon"
+      aria-label="Actualizar plantillas"
+      disabled={templates.isFetching}
+      onClick={() => void templates.refetch()}
+    >
+      <RefreshCwIcon className={cn(templates.isFetching && "animate-spin")} />
+    </Button>
+  );
+
+  let picker: ReactNode;
+  if (templates.isPending) {
+    picker = <Skeleton className="h-9 w-full" />;
+  } else if (notConfigured) {
+    picker = (
+      <p className="text-sm text-muted-foreground">
+        Conecta WhatsApp primero: guarda el Phone number ID y la clave de API de
+        Kapso en Integraciones → WhatsApp (Kapso) para listar las plantillas
+        aprobadas de este número.
+      </p>
+    );
+  } else if (templates.isError) {
+    picker = (
+      <div className="flex items-start gap-2">
+        <p className="flex flex-1 items-start gap-2 text-sm text-destructive">
+          <CircleAlertIcon className="mt-0.5 size-4 shrink-0" />
+          <span>{templates.error.message}</span>
+        </p>
+        {refresh}
+      </div>
+    );
+  } else {
+    picker = (
+      <div className="flex min-w-0 gap-2">
+        <div className="min-w-0 flex-1">
+          <SearchableSelect
+            id={fieldId("postWindowTemplateName")}
+            value={matchedTemplate ? templateKey(matchedTemplate) : ""}
+            onValueChange={applyTemplate}
+            options={options}
+            placeholder={
+              eligible.length > 0
+                ? "Selecciona una plantilla aprobada…"
+                : "No hay plantillas aprobadas que se puedan usar"
+            }
+            invalid={Boolean(templateError)}
+            mono
+          />
+        </div>
+        {refresh}
+      </div>
+    );
+  }
+
+  return (
+    <Panel
+      title="Seguimiento fuera de las 24 horas"
+      description="Envía como máximo una plantilla aprobada de WhatsApp si el lead en Calificando o Sin respuesta sigue sin responder pasadas las 24 horas."
+      actions={
+        <Switch
+          id={fieldId("postWindowFollowUpEnabled")}
+          aria-label="Activar seguimiento fuera de las 24 horas"
+          checked={enabled}
+          onCheckedChange={(checked) =>
+            set("postWindowFollowUpEnabled", checked)
+          }
+        />
+      }
+    >
+      {enabled ? (
+        <>
+          <div className="px-5 py-4">
+            <Alert role="note">
+              <TriangleAlertIcon className="text-primary" />
+              <AlertDescription className="text-foreground/90">
+                Meta cobra cada plantilla enviada según su categoría y el país
+                del destinatario. Se envía como máximo una vez por cada silencio
+                del lead y nunca a hilos pausados ni derivados a ventas.
+              </AlertDescription>
+            </Alert>
+          </div>
+
+          <FieldRow
+            label="Plantilla"
+            hint="Plantillas aprobadas en Meta, de solo texto, sin variables o con una variable para el nombre del lead."
+            htmlFor={fieldId("postWindowTemplateName")}
+            error={templateError}
+          >
+            {picker}
+            {templates.isSuccess && savedName && !matchedTemplate ? (
+              <p
+                role="alert"
+                className="flex items-start gap-1.5 text-xs text-destructive"
+              >
+                <CircleAlertIcon className="mt-0.5 size-3.5 shrink-0" />
+                <span>
+                  La plantilla guardada ({savedName}
+                  {savedLanguage ? ` · ${savedLanguage}` : ""}) ya no está
+                  aprobada en Kapso/Meta o no se puede enviar automáticamente.
+                  Elige otra de la lista; mientras tanto no se envía nada.
+                </span>
+              </p>
+            ) : null}
+            {savedName ? (
+              <div className="flex flex-col gap-1 rounded-xl bg-muted/50 px-3.5 py-2.5 text-[13px] leading-relaxed dark:bg-muted/30">
+                {matchedTemplate || draft.postWindowTemplateBody.trim() ? (
+                  <p className="wrap-break-word whitespace-pre-wrap text-foreground/90">
+                    {renderWhatsapp(
+                      matchedTemplate
+                        ? templatePreviewText(matchedTemplate)
+                        : draft.postWindowTemplateBody,
+                    )}
+                  </p>
+                ) : (
+                  <p className="text-muted-foreground">
+                    Sin vista previa guardada.
+                  </p>
+                )}
+              </div>
+            ) : null}
+          </FieldRow>
+
+          {needsFallback ? (
+            <TextRow
+              name="postWindowLeadNameFallback"
+              label="Texto de respaldo si el lead no tiene nombre"
+              hint={`Completa {{${matchedTemplate?.variables[0]?.key ?? "1"}}} cuando el lead no tiene nombre en WhatsApp. Si lo dejas vacío, a esos leads no se les envía la plantilla.`}
+              placeholder="cliente"
+              maxLength={80}
+              narrow
+            />
+          ) : null}
+
+          <TextRow
+            name="postWindowDelayHours"
+            label="Esperar antes de enviar"
+            hint="Entre 25 y 168 horas desde el último mensaje."
+            inputMode="numeric"
+            suffix="horas"
+            narrow
+          />
+
+          <FieldRow
+            label="Franja horaria de envío"
+            hint={`Se evalúa en la zona horaria configurada (${draft.timezone}). Si el plazo vence fuera de horario, se envía al abrir la franja.`}
+            htmlFor={fieldId("postWindowSendStartHour")}
+            error={hoursError}
+          >
+            <div className="flex max-w-80 items-center gap-2">
+              <div className="min-w-0 flex-1">
+                <SearchableSelect
+                  id={fieldId("postWindowSendStartHour")}
+                  value={draft.postWindowSendStartHour}
+                  onValueChange={(value) =>
+                    set("postWindowSendStartHour", value)
+                  }
+                  options={START_HOURS}
+                  invalid={Boolean(errors.postWindowSendStartHour)}
+                />
+              </div>
+              <span className="text-sm text-muted-foreground">a</span>
+              <div className="min-w-0 flex-1">
+                <SearchableSelect
+                  id={fieldId("postWindowSendEndHour")}
+                  value={draft.postWindowSendEndHour}
+                  onValueChange={(value) => set("postWindowSendEndHour", value)}
+                  options={END_HOURS}
+                  invalid={Boolean(errors.postWindowSendEndHour)}
+                />
+              </div>
+            </div>
+          </FieldRow>
+        </>
+      ) : (
+        <p className="px-5 py-4 text-sm text-muted-foreground">
+          Desactivado. Pasadas las 24 horas, solo un asesor puede volver a
+          escribir al lead, con una plantilla desde la conversación.
+        </p>
+      )}
+    </Panel>
   );
 }
 

@@ -229,6 +229,13 @@ model Thread {
   followUpAttempts      Int               @default(0)
   /// Earliest time the sweeper may retry a transiently failed follow-up. Null when no retry is pending.
   followUpNextAttemptAt DateTime?
+  /// Automatic post-24h template follow-ups sent since the lead's last inbound message (resets on reply).
+  postWindowFollowUpCount         Int       @default(0)
+  lastPostWindowFollowUpAt        DateTime?
+  /// Consecutive transient WhatsApp send failures for the pending post-24h template (resets on send or reply).
+  postWindowFollowUpAttempts      Int       @default(0)
+  /// Earliest time the sweeper may retry a transiently failed post-24h template. Null when none is pending.
+  postWindowFollowUpNextAttemptAt DateTime?
   /// Lease that keeps two processes from answering the same thread at once.
   processingUntil     DateTime?
   crmContactId        String?

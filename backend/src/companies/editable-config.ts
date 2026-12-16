@@ -11,6 +11,7 @@ import { HttpError } from "../lib/http-error.js";
 import {
   DEFAULT_FOLLOW_UP,
   DEFAULT_INACTIVITY,
+  DEFAULT_POST_WINDOW_FOLLOW_UP,
   DEFAULT_UNAVAILABLE_MESSAGE,
   MAX_COLLECT_ITEMS,
   MAX_UPLOAD_BYTES,
@@ -57,6 +58,57 @@ function isTimeZone(value: string): boolean {
     return false;
   }
 }
+
+const templateNameSchema = z
+  .string()
+  .trim()
+  .min(1, "Selecciona una plantilla aprobada.")
+  .max(512, "Máximo 512 caracteres.")
+  .regex(
+    /^[a-z0-9_]+$/,
+    "Usa el nombre exacto de la plantilla aprobada en Meta, con minúsculas, números y guiones bajos.",
+  );
+
+const templateLanguageSchema = z
+  .string()
+  .trim()
+  .regex(
+    /^[a-z]{2,3}(_[A-Z]{2})?$/,
+    "Usa el código de idioma de la plantilla en Meta, por ejemplo es o es_LA.",
+  );
+
+const postWindowFollowUpSchema = z
+  .strictObject({
+    enabled: z.boolean(),
+    // Always past WhatsApp's 24-hour window, at most a week.
+    delayHours: integer(25, 168),
+    sendStartHour: integer(0, 23),
+    sendEndHour: integer(1, 24),
+    template: z
+      .strictObject({
+        name: templateNameSchema,
+        language: templateLanguageSchema,
+        bodyPreview: optional(1_024),
+        leadNameFallback: optional(80),
+      })
+      .nullable(),
+  })
+  .superRefine((value, issue) => {
+    if (value.sendStartHour >= value.sendEndHour)
+      issue.addIssue({
+        code: "custom",
+        path: ["sendEndHour"],
+        message: "La hora de fin debe ser posterior a la hora de inicio.",
+      });
+    if (value.enabled && value.template === null)
+      issue.addIssue({
+        code: "custom",
+        path: ["template"],
+        message:
+          "Selecciona una plantilla aprobada para activar el seguimiento fuera de las 24 horas.",
+      });
+  })
+  .default(DEFAULT_POST_WINDOW_FOLLOW_UP);
 
 const collectItemSchema = z.strictObject({
   key: z
@@ -179,22 +231,8 @@ export const editableConfigSchema = z.strictObject({
   whatsapp: z.strictObject({
     welcomeTemplate: z
       .strictObject({
-        name: z
-          .string()
-          .trim()
-          .min(1, "Selecciona una plantilla aprobada.")
-          .max(512, "Máximo 512 caracteres.")
-          .regex(
-            /^[a-z0-9_]+$/,
-            "Usa el nombre exacto de la plantilla aprobada en Meta, con minúsculas, números y guiones bajos.",
-          ),
-        language: z
-          .string()
-          .trim()
-          .regex(
-            /^[a-z]{2,3}(_[A-Z]{2})?$/,
-            "Usa el código de idioma de la plantilla en Meta, por ejemplo es o es_LA.",
-          ),
+        name: templateNameSchema,
+        language: templateLanguageSchema,
         bodyPreview: optional(1_024),
       })
       .nullable(),
@@ -283,6 +321,7 @@ export const editableConfigSchema = z.strictObject({
       maxCount: integer(1, 2),
     })
     .default(DEFAULT_FOLLOW_UP),
+  postWindowFollowUp: postWindowFollowUpSchema,
   inactivity: z
     .strictObject({
       noResponseHours: integer(1, 720).nullable(),

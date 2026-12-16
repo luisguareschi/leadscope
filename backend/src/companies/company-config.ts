@@ -19,6 +19,25 @@ export const DEFAULT_FOLLOW_UP = {
   maxCount: 1,
 };
 
+/** An approved WhatsApp template sent automatically once the 24-hour window has closed. */
+export type PostWindowFollowUpTemplate = {
+  name: string;
+  language: string;
+  /** The approved text, so the panel shows what the lead will receive. */
+  bodyPreview: string;
+  /** Fills a 1-variable template when the lead has no name; empty for 0-variable templates. */
+  leadNameFallback: string;
+};
+
+export const DEFAULT_POST_WINDOW_FOLLOW_UP = {
+  enabled: false,
+  delayHours: 48,
+  /** Local hours in `timezone`, half-open: sends from `sendStartHour:00` until before `sendEndHour:00`. */
+  sendStartHour: 9,
+  sendEndHour: 20,
+  template: null as PostWindowFollowUpTemplate | null,
+};
+
 export const DEFAULT_INACTIVITY = {
   noResponseHours: 24 as number | null,
 };
@@ -228,6 +247,42 @@ const configShape = z.object({
         .default(DEFAULT_FOLLOW_UP.maxCount),
     })
     .default(DEFAULT_FOLLOW_UP),
+  /**
+   * One automatic approved-template follow-up once WhatsApp's 24-hour window has closed, for a lead
+   * in Calificando or the assistant's own Sin respuesta. Meta bills every template sent.
+   */
+  postWindowFollowUp: z
+    .object({
+      enabled: z.boolean().default(DEFAULT_POST_WINDOW_FOLLOW_UP.enabled),
+      delayHours: z
+        .number()
+        .int()
+        .min(25)
+        .max(168)
+        .default(DEFAULT_POST_WINDOW_FOLLOW_UP.delayHours),
+      sendStartHour: z
+        .number()
+        .int()
+        .min(0)
+        .max(23)
+        .default(DEFAULT_POST_WINDOW_FOLLOW_UP.sendStartHour),
+      sendEndHour: z
+        .number()
+        .int()
+        .min(1)
+        .max(24)
+        .default(DEFAULT_POST_WINDOW_FOLLOW_UP.sendEndHour),
+      template: z
+        .object({
+          name: z.string().min(1),
+          language: z.string().min(1),
+          bodyPreview: z.string().default(""),
+          leadNameFallback: z.string().default(""),
+        })
+        .nullable()
+        .default(null),
+    })
+    .default(DEFAULT_POST_WINDOW_FOLLOW_UP),
   /** Auto-transition silent qualifying threads to `no_response` after N hours (null disables). */
   inactivity: z
     .object({

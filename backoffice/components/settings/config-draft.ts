@@ -1,5 +1,14 @@
 import type { CollectItem, CompanyConfig, StageConfig } from "@/lib/types";
 
+/** What a config saved before the post-24h follow-up reads as. */
+const DEFAULT_POST_WINDOW_FOLLOW_UP: CompanyConfig["postWindowFollowUp"] = {
+  enabled: false,
+  delayHours: 48,
+  sendStartHour: 9,
+  sendEndHour: 20,
+  template: null,
+};
+
 const MEGABYTE = 1024 * 1024;
 
 /** An item as the form edits it. `id` only keeps React rows stable while items move. */
@@ -24,6 +33,14 @@ export type ConfigDraft = {
   followUpMaxCount: string;
   noResponseEnabled: boolean;
   noResponseHours: string;
+  postWindowFollowUpEnabled: boolean;
+  postWindowDelayHours: string;
+  postWindowSendStartHour: string;
+  postWindowSendEndHour: string;
+  postWindowTemplateName: string;
+  postWindowTemplateLanguage: string;
+  postWindowTemplateBody: string;
+  postWindowLeadNameFallback: string;
   forbiddenDescribe: string;
   needsHuman: string;
   fallback: string;
@@ -60,6 +77,14 @@ export const FIELD_PATHS: Record<keyof ConfigDraft, string> = {
   followUpMaxCount: "followUp.maxCount",
   noResponseEnabled: "inactivity.noResponseHours",
   noResponseHours: "inactivity.noResponseHours",
+  postWindowFollowUpEnabled: "postWindowFollowUp.enabled",
+  postWindowDelayHours: "postWindowFollowUp.delayHours",
+  postWindowSendStartHour: "postWindowFollowUp.sendStartHour",
+  postWindowSendEndHour: "postWindowFollowUp.sendEndHour",
+  postWindowTemplateName: "postWindowFollowUp.template.name",
+  postWindowTemplateLanguage: "postWindowFollowUp.template.language",
+  postWindowTemplateBody: "postWindowFollowUp.template.bodyPreview",
+  postWindowLeadNameFallback: "postWindowFollowUp.template.leadNameFallback",
   forbiddenDescribe: "forbiddenTopics.describe",
   needsHuman: "messages.needsHuman",
   fallback: "messages.fallback",
@@ -87,6 +112,10 @@ export function errorsByField(
   for (const [key, path] of Object.entries(FIELD_PATHS)) {
     if (fields[path]) errors[key as keyof ConfigDraft] = fields[path];
   }
+  // "Pick a template" is reported on the template itself; the picker shows it.
+  const pickTemplate = fields["postWindowFollowUp.template"];
+  if (pickTemplate && !errors.postWindowTemplateName)
+    errors.postWindowTemplateName = pickTemplate;
   if (!errors.collect && Object.keys(itemErrors(fields)).length > 0)
     errors.collect = "Revisa los datos marcados.";
   if (!errors.stages && Object.keys(stageErrors(fields)).length > 0)
@@ -175,6 +204,7 @@ export function toDraft(
   companyName: string,
 ): ConfigDraft {
   const template = config.whatsapp.welcomeTemplate;
+  const postWindow = config.postWindowFollowUp ?? DEFAULT_POST_WINDOW_FOLLOW_UP;
   return {
     assistantName: config.assistantName,
     companyName,
@@ -191,6 +221,14 @@ export function toDraft(
     followUpMaxCount: String(config.followUp.maxCount),
     noResponseEnabled: config.inactivity.noResponseHours !== null,
     noResponseHours: String(config.inactivity.noResponseHours ?? 24),
+    postWindowFollowUpEnabled: postWindow.enabled,
+    postWindowDelayHours: String(postWindow.delayHours),
+    postWindowSendStartHour: String(postWindow.sendStartHour),
+    postWindowSendEndHour: String(postWindow.sendEndHour),
+    postWindowTemplateName: postWindow.template?.name ?? "",
+    postWindowTemplateLanguage: postWindow.template?.language ?? "",
+    postWindowTemplateBody: postWindow.template?.bodyPreview ?? "",
+    postWindowLeadNameFallback: postWindow.template?.leadNameFallback ?? "",
     forbiddenDescribe: lines(config.forbiddenTopics.describe),
     needsHuman: config.messages.needsHuman,
     fallback: config.messages.fallback,
@@ -230,6 +268,21 @@ export function fromDraft(draft: ConfigDraft): CompanyConfig {
     inactivity: {
       noResponseHours: draft.noResponseEnabled
         ? toNumber(draft.noResponseHours)
+        : null,
+    },
+    postWindowFollowUp: {
+      enabled: draft.postWindowFollowUpEnabled,
+      delayHours: toNumber(draft.postWindowDelayHours),
+      sendStartHour: toNumber(draft.postWindowSendStartHour),
+      sendEndHour: toNumber(draft.postWindowSendEndHour),
+      // Turning it off without a template still saves; the API asks for one only when it is on.
+      template: draft.postWindowTemplateName.trim()
+        ? {
+            name: draft.postWindowTemplateName,
+            language: draft.postWindowTemplateLanguage,
+            bodyPreview: draft.postWindowTemplateBody,
+            leadNameFallback: draft.postWindowLeadNameFallback,
+          }
         : null,
     },
     forbiddenTopics: {

@@ -517,6 +517,7 @@ describe("POST /internal/whatsapp/sync-history", () => {
         crmRetried: 0,
         followUpsSent: 0,
         markedNoResponse: 0,
+        postWindowFollowUpsSent: 0,
       });
     }
     await settle(ctx);
