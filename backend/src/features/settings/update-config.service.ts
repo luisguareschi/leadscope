@@ -32,5 +32,16 @@ export async function updateConfig(
       whatsappPhoneNumberId: extras.whatsappPhoneNumberId,
     });
   const changed = await saveCompanySettings(ctx, access, changes);
+  if (changed && config.postWindowFollowUp.enabled) {
+    // Re-open threads skipped only because the lead had no name and no fallback was configured yet.
+    await ctx.db.thread.updateMany({
+      where: {
+        companyId: access.companyId,
+        postWindowFollowUpCount: { gt: 0 },
+        lastPostWindowFollowUpAt: null,
+      },
+      data: { postWindowFollowUpCount: 0 },
+    });
+  }
   return { changed, settings: await getSettings(ctx, access.companyId) };
 }

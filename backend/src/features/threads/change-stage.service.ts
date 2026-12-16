@@ -54,6 +54,8 @@ export async function changeThreadStage(
     stageChangedByEmail: actorEmail,
     followUpAttempts: 0,
     followUpNextAttemptAt: null,
+    postWindowFollowUpAttempts: 0,
+    postWindowFollowUpNextAttemptAt: null,
     ...(hubspot ? crmRequest(thread.crmPendingAction ?? "update") : {}),
   };
   if (stage === "to_contact") data.handedOffAt = thread.handedOffAt ?? now;

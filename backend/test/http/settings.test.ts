@@ -553,6 +553,98 @@ describe("company settings", () => {
       .expect(404);
   });
 
+  it("validates the post-24h template follow-up and restores versions saved before it", async () => {
+    const config = await currentConfig(operator);
+    expect(config.postWindowFollowUp).toEqual({
+      enabled: false,
+      delayHours: 48,
+      sendStartHour: 9,
+      sendEndHour: 20,
+      template: null,
+    });
+    const template = {
+      name: "retomar_conversacion",
+      language: "es",
+      bodyPreview: "¡Hola! Te escribimos para retomar tu consulta.",
+      leadNameFallback: "  cliente ",
+    };
+    const save = (postWindowFollowUp: unknown) =>
+      request(app)
+        .put("/internal/settings/config")
+        .set(operator)
+        .send({ ...config, postWindowFollowUp });
+
+    const invalid = await save({
+      enabled: true,
+      delayHours: 24,
+      sendStartHour: 20,
+      sendEndHour: 9,
+      template: null,
+    }).expect(400);
+    expect(invalid.body.error.fields).toEqual({
+      "postWindowFollowUp.delayHours": "El mínimo es 25.",
+      "postWindowFollowUp.sendEndHour":
+        "La hora de fin debe ser posterior a la hora de inicio.",
+      "postWindowFollowUp.template":
+        "Selecciona una plantilla aprobada para activar el seguimiento fuera de las 24 horas.",
+    });
+    const tooLong = await save({
+      enabled: false,
+      delayHours: 169,
+      sendStartHour: 9,
+      sendEndHour: 9,
+      template: { ...template, name: "Retomar Conversación" },
+    }).expect(400);
+    expect(Object.keys(tooLong.body.error.fields).sort()).toEqual([
+      "postWindowFollowUp.delayHours",
+      "postWindowFollowUp.sendEndHour",
+      "postWindowFollowUp.template.name",
+    ]);
+
+    // Off with no template saves cleanly.
+    await save({ ...config.postWindowFollowUp, delayHours: 72 }).expect(200);
+    expect(
+      (await settingsOf(altamiraId)).config.postWindowFollowUp.delayHours,
+    ).toBe(72);
+
+    const saved = await save({
+      enabled: true,
+      delayHours: 48,
+      sendStartHour: 0,
+      sendEndHour: 24,
+      template,
+    }).expect(200);
+    expect(saved.body.settings.config.postWindowFollowUp).toEqual({
+      enabled: true,
+      delayHours: 48,
+      sendStartHour: 0,
+      sendEndHour: 24,
+      template: { ...template, leadNameFallback: "cliente" },
+    });
+
+    // A config version from before the setting still restores, with it off.
+    const { postWindowFollowUp: _omitted, ...legacy } = config;
+    const before = await db.companySettingsVersion.create({
+      data: {
+        companyId: altamiraId,
+        kind: "config",
+        config: legacy,
+        createdAt: new Date("2026-01-02"),
+      },
+    });
+    await request(app)
+      .post(`/internal/settings/versions/${before.id}/restore`)
+      .set(operator)
+      .expect(200);
+    expect((await settingsOf(altamiraId)).config.postWindowFollowUp).toEqual({
+      enabled: false,
+      delayHours: 48,
+      sendStartHour: 9,
+      sendEndHour: 20,
+      template: null,
+    });
+  });
+
   it("refuses to restore a version that no longer passes validation", async () => {
     const stale = await db.companySettingsVersion.create({
       data: {

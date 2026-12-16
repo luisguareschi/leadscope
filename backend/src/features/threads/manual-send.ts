@@ -22,6 +22,8 @@ export async function takeOverThreadForManualSend(
         needsHumanReason: null,
         followUpAttempts: 0,
         followUpNextAttemptAt: null,
+        postWindowFollowUpAttempts: 0,
+        postWindowFollowUpNextAttemptAt: null,
       },
     }),
     ...(operatorId
