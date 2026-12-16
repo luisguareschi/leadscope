@@ -209,6 +209,7 @@ function DeliveryStatus({ status }: { status: string | null }) {
 function Bubble({
   threadId,
   message,
+  first,
   continued,
   showDelivery,
   rightSide,
@@ -216,6 +217,8 @@ function Bubble({
 }: {
   threadId?: string;
   message: ChatMessage;
+  /** The conversation's first message: the only place the form welcome can be. */
+  first: boolean;
   /** Same side as the message before it: tighter spacing, no tail. */
   continued: boolean;
   showDelivery: boolean;
@@ -230,8 +233,10 @@ function Bubble({
       ? null
       : message.type === "audio" && message.body
         ? { label: "Nota de voz (transcripción)", icon: <MicIcon /> }
-        : // Only the automatic form welcome is sent by nobody; a person sent the rest.
-          message.type === "template" && (message.sentBy || message.imported)
+        : // The form welcome opens the conversation and nobody sent it. A person's template, an
+          // imported one, or the automatic follow-up after 24 hours is just "Plantilla".
+          message.type === "template" &&
+            (!first || message.sentBy || message.imported)
           ? { label: "Plantilla", icon: <LayoutTemplateIcon /> }
           : TYPE_META[message.type];
   const placeholder = emptyPlaceholder(message, Boolean(meta));
@@ -430,6 +435,10 @@ export function ChatTranscript({
   }, [threadId, count, trailing]);
 
   const days = items.map((item) => formatDayLabel(item.at));
+  const firstMessageId = items.find(
+    (item): item is Extract<TimelineItem, { kind: "message" }> =>
+      item.kind === "message",
+  )?.message.id;
   return (
     <>
       <div className="flex flex-col px-3 pt-2 pb-5 lg:px-5">
@@ -455,6 +464,7 @@ export function ChatTranscript({
                   <Bubble
                     threadId={threadId}
                     message={item.message}
+                    first={item.message.id === firstMessageId}
                     continued={
                       !showDay &&
                       previous?.kind === "message" &&

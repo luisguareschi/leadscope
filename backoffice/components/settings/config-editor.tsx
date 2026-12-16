@@ -129,7 +129,26 @@ export function useConfigEditorState(
     saving: mutation.isPending,
     set: (key, value) => {
       setDraft((current) => ({ ...current, [key]: value }));
-      setErrors((current) => ({ ...current, [key]: undefined }));
+      setErrors((current) => {
+        const next: Errors = { ...current, [key]: undefined };
+        if (
+          key === "postWindowSendStartHour" ||
+          key === "postWindowSendEndHour"
+        ) {
+          next.postWindowSendStartHour = undefined;
+          next.postWindowSendEndHour = undefined;
+        }
+        if (key === "postWindowFollowUpEnabled" && value === false) {
+          next.postWindowDelayHours = undefined;
+          next.postWindowSendStartHour = undefined;
+          next.postWindowSendEndHour = undefined;
+          next.postWindowTemplateName = undefined;
+          next.postWindowTemplateLanguage = undefined;
+          next.postWindowTemplateBody = undefined;
+          next.postWindowLeadNameFallback = undefined;
+        }
+        return next;
+      });
       if (key === "collect") setItemErrors({});
       if (key === "stages") setStageErrors({});
       setFormError(null);
@@ -156,6 +175,11 @@ export function useConfigEditorState(
           ? ([
               ["followUpDelayHours", parsed.followUp.delayHours],
               ["followUpMaxCount", parsed.followUp.maxCount],
+            ] as Array<[keyof ConfigDraft, number]>)
+          : []),
+        ...(parsed.postWindowFollowUp.enabled
+          ? ([
+              ["postWindowDelayHours", parsed.postWindowFollowUp.delayHours],
             ] as Array<[keyof ConfigDraft, number]>)
           : []),
         ...(parsed.inactivity.noResponseHours !== null

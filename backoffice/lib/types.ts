@@ -386,9 +386,27 @@ export type CompanyConfig = {
     delayHours: number;
     maxCount: number;
   };
+  /** One approved template once WhatsApp's 24-hour window has closed. Meta bills each send. */
+  postWindowFollowUp: {
+    enabled: boolean;
+    /** Hours since the last message, 25 to 168. */
+    delayHours: number;
+    /** Local hours in `timezone`: sends from `sendStartHour:00` until before `sendEndHour:00`. */
+    sendStartHour: number;
+    sendEndHour: number;
+    template: PostWindowFollowUpTemplate | null;
+  };
   inactivity: {
     noResponseHours: number | null;
   };
+};
+
+export type PostWindowFollowUpTemplate = {
+  name: string;
+  language: string;
+  bodyPreview: string;
+  /** Fills a 1-variable template when the lead has no name; empty for 0-variable templates. */
+  leadNameFallback: string;
 };
 
 export type CompanySettings = {
