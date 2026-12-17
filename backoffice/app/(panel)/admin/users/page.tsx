@@ -48,6 +48,13 @@ import {
 } from "@/components/ui/empty";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import {
@@ -71,8 +78,16 @@ import {
 } from "@/lib/queries";
 import type { AdminUserRow, AuthUserRemoval } from "@/lib/types";
 
-const SELECT_CLASS =
-  "h-9 rounded-md border border-(--field-border) bg-(--field) px-3 text-sm text-foreground outline-none transition-colors focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/20";
+const ALL_COMPANIES = "__all__";
+
+const USER_STATUS_OPTIONS: Array<{
+  value: "active" | "archived" | "all";
+  label: string;
+}> = [
+  { value: "active", label: "Activos" },
+  { value: "archived", label: "Archivados" },
+  { value: "all", label: "Todos" },
+];
 
 type GroupedUser = {
   emailKey: string;
@@ -214,6 +229,11 @@ function AddOperatorDialog({
 
   const effectiveCompanyId = companyId || companies[0]?.id || "";
   const lockedEmail = Boolean(presetEmail);
+  const companyItems = useMemo(
+    () =>
+      companies.map((company) => ({ value: company.id, label: company.name })),
+    [companies],
+  );
 
   const onSubmit = (event: FormEvent) => {
     event.preventDefault();
@@ -252,18 +272,24 @@ function AddOperatorDialog({
         >
           <Field>
             <FieldLabel htmlFor="add-op-company">Empresa</FieldLabel>
-            <select
-              id="add-op-company"
-              className={`${SELECT_CLASS} w-full`}
+            <Select
+              items={companyItems}
               value={effectiveCompanyId}
-              onChange={(event) => setCompanyId(event.target.value)}
+              onValueChange={(value) => {
+                if (value) setCompanyId(value);
+              }}
             >
-              {companies.map((company) => (
-                <option key={company.id} value={company.id}>
-                  {company.name}
-                </option>
-              ))}
-            </select>
+              <SelectTrigger id="add-op-company" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {companyItems.map((company) => (
+                  <SelectItem key={company.value} value={company.value}>
+                    {company.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </Field>
           <Field>
             <FieldLabel htmlFor="add-op-email">Correo electrónico</FieldLabel>
@@ -567,6 +593,17 @@ function AdminUsersContent() {
     [allGroupedUsers, managingEmail],
   );
 
+  const companyFilterItems = useMemo(
+    () => [
+      { value: ALL_COMPANIES, label: "Todas las empresas" },
+      ...allCompanies.map((company) => ({
+        value: company.id,
+        label: `${company.name}${company.archivedAt ? " (archivada)" : ""}`,
+      })),
+    ],
+    [allCompanies],
+  );
+
   const availableCompaniesFor = (user: GroupedUser) => {
     const memberIds = new Set(user.memberships.map((m) => m.companyId));
     return activeCompanies.filter((c) => !memberIds.has(c.id));
@@ -600,32 +637,48 @@ function AdminUsersContent() {
               onChange={(event) => setSearch(event.target.value)}
             />
           </div>
-          <select
-            aria-label="Filtrar por empresa"
-            className={cn(SELECT_CLASS, "max-w-full")}
-            value={companyId}
-            onChange={(event) => setCompanyId(event.target.value)}
-          >
-            <option value="">Todas las empresas</option>
-            {allCompanies.map((company) => (
-              <option key={company.id} value={company.id}>
-                {company.name}
-                {company.archivedAt ? " (archivada)" : ""}
-              </option>
-            ))}
-          </select>
-          <select
-            aria-label="Filtrar por estado"
-            className={cn(SELECT_CLASS, "max-w-full")}
-            value={status}
-            onChange={(event) =>
-              setStatus(event.target.value as "active" | "archived" | "all")
+          <Select
+            items={companyFilterItems}
+            value={companyId || ALL_COMPANIES}
+            onValueChange={(value) =>
+              setCompanyId(!value || value === ALL_COMPANIES ? "" : value)
             }
           >
-            <option value="active">Activos</option>
-            <option value="archived">Archivados</option>
-            <option value="all">Todos</option>
-          </select>
+            <SelectTrigger
+              aria-label="Filtrar por empresa"
+              className="max-w-full"
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {companyFilterItems.map((item) => (
+                <SelectItem key={item.value} value={item.value}>
+                  {item.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Select
+            items={USER_STATUS_OPTIONS}
+            value={status}
+            onValueChange={(value) => {
+              if (value) setStatus(value);
+            }}
+          >
+            <SelectTrigger
+              aria-label="Filtrar por estado"
+              className="max-w-full"
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {USER_STATUS_OPTIONS.map((option) => (
+                <SelectItem key={option.value} value={option.value}>
+                  {option.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </div>
 
         {usersQuery.isError ? (

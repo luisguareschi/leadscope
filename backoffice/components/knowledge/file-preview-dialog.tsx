@@ -238,7 +238,11 @@ export function MediaPreviewDialog({
     : null;
 
   return (
-    <Dialog open={item !== null} onOpenChange={(open) => !open && onClose()}>
+    <Dialog
+      mobileVariant="dialog"
+      open={item !== null}
+      onOpenChange={(open) => !open && onClose()}
+    >
       <DialogContent className="flex max-h-[calc(100dvh-2rem-var(--safe-top)-var(--safe-bottom))] flex-col gap-4 overflow-y-auto sm:max-w-4xl">
         {item && kind ? (
           <MediaPreviewBody key={item.id} item={item} kind={kind} />
@@ -342,7 +346,11 @@ export function FilePreviewDialog({
   const isVisualDialog = kind === "image" || kind === "pdf";
 
   return (
-    <Dialog open={file !== null} onOpenChange={(open) => !open && onClose()}>
+    <Dialog
+      mobileVariant="dialog"
+      open={file !== null}
+      onOpenChange={(open) => !open && onClose()}
+    >
       <DialogContent
         className={cn(
           "flex max-h-[calc(100dvh-2rem-var(--safe-top)-var(--safe-bottom))] flex-col gap-4 overflow-y-auto",

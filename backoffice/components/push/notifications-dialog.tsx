@@ -18,16 +18,8 @@ import {
 } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-} from "@/components/ui/sheet";
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
-import { useIsMobile } from "@/hooks/use-mobile";
 import type { PushPreferences } from "@/lib/types";
 import { usePushDevice } from "./use-push-device";
 
@@ -81,7 +73,6 @@ export function NotificationsDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  const isMobile = useIsMobile();
   const push = usePushDevice(open);
   const data = push.status.data;
   const loading = !push.browserChecked || push.status.isPending;
@@ -255,28 +246,6 @@ export function NotificationsDialog({
       )}
     </div>
   );
-
-  if (isMobile) {
-    return (
-      <Sheet open={open} onOpenChange={onOpenChange}>
-        <SheetContent side="bottom" className="gap-0 px-0 pt-0">
-          <div
-            aria-hidden
-            className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-muted-foreground/30"
-          />
-          <SheetHeader className="px-5 pt-3 pr-12 pb-3">
-            <SheetTitle className="flex items-center gap-2 text-lg leading-tight">
-              {title}
-            </SheetTitle>
-            <SheetDescription>{description}</SheetDescription>
-          </SheetHeader>
-          <div className="overflow-y-auto overscroll-contain px-5 pt-1 pb-3">
-            {body}
-          </div>
-        </SheetContent>
-      </Sheet>
-    );
-  }
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

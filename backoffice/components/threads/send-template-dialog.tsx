@@ -28,14 +28,6 @@ import {
   InputGroupInput,
 } from "@/components/ui/input-group";
 import { Label } from "@/components/ui/label";
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetFooter,
-  SheetHeader,
-  SheetTitle,
-} from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { useIsMobile } from "@/hooks/use-mobile";
@@ -126,31 +118,6 @@ export function SendTemplateDialog({
     onOpenChange(next);
   };
 
-  if (isMobile) {
-    return (
-      <Sheet open={open} onOpenChange={handleOpenChange}>
-        <SheetContent
-          side="bottom"
-          showCloseButton={!send.isPending}
-          className="gap-0 p-0 data-[side=bottom]:max-h-[88dvh] data-[side=bottom]:pb-0"
-        >
-          <div
-            aria-hidden
-            className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-muted-foreground/30"
-          />
-          {open ? (
-            <TemplateSender
-              thread={thread}
-              send={send}
-              isMobile
-              onDone={() => onOpenChange(false)}
-            />
-          ) : null}
-        </SheetContent>
-      </Sheet>
-    );
-  }
-
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
@@ -161,7 +128,7 @@ export function SendTemplateDialog({
           <TemplateSender
             thread={thread}
             send={send}
-            isMobile={false}
+            isMobile={isMobile}
             onDone={() => onOpenChange(false)}
           />
         ) : null}
@@ -238,27 +205,22 @@ function TemplateSender({
     );
   };
 
-  const Header = isMobile ? SheetHeader : DialogHeader;
-  const Title = isMobile ? SheetTitle : DialogTitle;
-  const Description = isMobile ? SheetDescription : DialogDescription;
-  const Footer = isMobile ? SheetFooter : DialogFooter;
-
   return (
     <>
-      <Header
+      <DialogHeader
         className={cn(
           "shrink-0 border-b",
           isMobile ? "pt-2.5 pr-14 pb-3 pl-4" : "p-4 pr-12",
         )}
       >
-        <Title className={isMobile ? "text-lg leading-tight" : undefined}>
+        <DialogTitle className={isMobile ? "text-lg leading-tight" : undefined}>
           Enviar plantilla
-        </Title>
-        <Description>
+        </DialogTitle>
+        <DialogDescription>
           Pasadas 24 horas desde el último mensaje del lead, WhatsApp solo
           permite escribirle con una plantilla aprobada por Meta.
-        </Description>
-      </Header>
+        </DialogDescription>
+      </DialogHeader>
       {selected ? (
         <TemplateForm
           thread={thread}
@@ -284,7 +246,7 @@ function TemplateSender({
           onPick={pick}
         />
       )}
-      <Footer
+      <DialogFooter
         className={cn(
           "mt-0 shrink-0 border-t p-3",
           isMobile &&
@@ -305,7 +267,7 @@ function TemplateSender({
             Enviar plantilla
           </Button>
         ) : null}
-      </Footer>
+      </DialogFooter>
     </>
   );
 }

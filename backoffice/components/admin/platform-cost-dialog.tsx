@@ -17,6 +17,13 @@ import {
 } from "@/components/ui/dialog";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -32,9 +39,6 @@ import type {
   PlatformCostDto,
   PlatformCostFrequency,
 } from "@/lib/types";
-
-const SELECT_CLASS =
-  "h-9 w-full rounded-md border border-(--field-border) bg-(--field) px-3 text-sm text-foreground outline-none transition-colors focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/20";
 
 export function PlatformCostDialog({
   open,
@@ -194,45 +198,53 @@ export function PlatformCostDialog({
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Field>
               <FieldLabel htmlFor="cost-category">Categoría</FieldLabel>
-              <select
-                id="cost-category"
-                className={SELECT_CLASS}
+              <Select
+                items={COST_CATEGORY_LABEL}
                 value={category}
-                onChange={(event) =>
-                  setCategory(event.target.value as PlatformCostCategory)
-                }
+                onValueChange={(value) => {
+                  if (value) setCategory(value);
+                }}
               >
-                {(
-                  Object.entries(COST_CATEGORY_LABEL) as Array<
-                    [PlatformCostCategory, string]
-                  >
-                ).map(([key, label]) => (
-                  <option key={key} value={key}>
-                    {label}
-                  </option>
-                ))}
-              </select>
+                <SelectTrigger id="cost-category" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {(
+                    Object.entries(COST_CATEGORY_LABEL) as Array<
+                      [PlatformCostCategory, string]
+                    >
+                  ).map(([key, label]) => (
+                    <SelectItem key={key} value={key}>
+                      {label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </Field>
             <Field>
               <FieldLabel htmlFor="cost-frequency">Frecuencia</FieldLabel>
-              <select
-                id="cost-frequency"
-                className={SELECT_CLASS}
+              <Select
+                items={COST_FREQUENCY_LABEL}
                 value={frequency}
-                onChange={(event) =>
-                  setFrequency(event.target.value as PlatformCostFrequency)
-                }
+                onValueChange={(value) => {
+                  if (value) setFrequency(value);
+                }}
               >
-                {(
-                  Object.entries(COST_FREQUENCY_LABEL) as Array<
-                    [PlatformCostFrequency, string]
-                  >
-                ).map(([key, label]) => (
-                  <option key={key} value={key}>
-                    {label}
-                  </option>
-                ))}
-              </select>
+                <SelectTrigger id="cost-frequency" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {(
+                    Object.entries(COST_FREQUENCY_LABEL) as Array<
+                      [PlatformCostFrequency, string]
+                    >
+                  ).map(([key, label]) => (
+                    <SelectItem key={key} value={key}>
+                      {label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </Field>
           </div>
 

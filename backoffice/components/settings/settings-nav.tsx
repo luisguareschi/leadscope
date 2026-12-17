@@ -102,12 +102,8 @@ export function SettingsNav({
         <ChevronsUpDownIcon className="size-4 shrink-0 text-muted-foreground" />
       </button>
 
-      <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
+      <Sheet swipeDirection="down" open={sheetOpen} onOpenChange={setSheetOpen}>
         <SheetContent side="bottom" className="gap-0">
-          <div
-            aria-hidden
-            className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-muted-foreground/30"
-          />
           <SheetHeader className="px-5 pt-2 pr-14 pb-2">
             <SheetTitle className="text-base">
               Secciones de configuración

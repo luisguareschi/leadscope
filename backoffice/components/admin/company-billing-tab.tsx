@@ -27,6 +27,13 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
 import {
@@ -59,8 +66,15 @@ import type {
   CompanyBillingProfileDto,
 } from "@/lib/types";
 
-const SELECT_CLASS =
-  "h-9 w-full max-w-xs rounded-md border border-(--field-border) bg-(--field) px-3 text-sm text-foreground outline-none transition-colors focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/20";
+const BILLING_STATUS_OPTIONS: Array<{
+  value: ClientBillingStatus;
+  label: string;
+}> = [
+  { value: "active", label: "Activo" },
+  { value: "trial", label: "Prueba" },
+  { value: "paused", label: "Pausado" },
+  { value: "cancelled", label: "Cancelado" },
+];
 
 export function CompanyBillingTab({
   companyId,
@@ -249,19 +263,24 @@ export function CompanyBillingTab({
             hint="Solo los clientes en estado Activo suman al MRR contratado."
             htmlFor="billing-status"
           >
-            <select
-              id="billing-status"
-              className={SELECT_CLASS}
+            <Select
+              items={BILLING_STATUS_OPTIONS}
               value={status}
-              onChange={(event) =>
-                setStatus(event.target.value as ClientBillingStatus)
-              }
+              onValueChange={(value) => {
+                if (value) setStatus(value);
+              }}
             >
-              <option value="active">Activo</option>
-              <option value="trial">Prueba</option>
-              <option value="paused">Pausado</option>
-              <option value="cancelled">Cancelado</option>
-            </select>
+              <SelectTrigger id="billing-status" className="w-full max-w-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {BILLING_STATUS_OPTIONS.map((option) => (
+                  <SelectItem key={option.value} value={option.value}>
+                    {option.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </FieldRow>
 
           <FieldRow
