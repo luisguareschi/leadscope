@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { Suspense } from "react";
+import { useMemo, Suspense } from "react";
 import { ArrowLeftIcon, ScrollTextIcon } from "lucide-react";
 import { AdminGuard } from "@/components/admin/admin-guard";
 import { Panel, Section, StatusPill } from "@/components/panel";
@@ -14,6 +14,13 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   Table,
@@ -26,8 +33,7 @@ import {
 import { formatDateTime } from "@/lib/format";
 import { useAdminAudit, useCompanies, useMe } from "@/lib/queries";
 
-const SELECT_CLASS =
-  "h-9 max-w-full rounded-md border border-(--field-border) bg-(--field) px-3 text-sm text-foreground outline-none transition-colors focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/20";
+const ALL_COMPANIES = "__all__";
 
 function httpStatusTone(status: number | null): "ok" | "error" | "muted" {
   if (status == null) return "muted";
@@ -67,7 +73,16 @@ function AdminAuditContent() {
     router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
   };
 
-  const companies = companiesQuery.data?.companies ?? [];
+  const companyItems = useMemo(
+    () => [
+      { value: ALL_COMPANIES, label: "Todas las empresas" },
+      ...(companiesQuery.data?.companies ?? []).map((company) => ({
+        value: company.id,
+        label: `${company.name}${company.archivedAt ? " (archivada)" : ""}`,
+      })),
+    ],
+    [companiesQuery.data?.companies],
+  );
   const entries = auditQuery.data?.entries ?? [];
 
   return (
@@ -85,20 +100,34 @@ function AdminAuditContent() {
         className="max-md:[&>header_h2]:sr-only"
         description="Registro de solo lectura de escrituras administrativas y acciones en acceso de soporte."
         actions={
-          <select
-            aria-label="Filtrar por empresa"
-            className={SELECT_CLASS}
-            value={companyId}
-            onChange={(event) => setCompanyId(event.target.value)}
+          <Select
+            items={companyItems}
+            value={companyId || ALL_COMPANIES}
+            onValueChange={(value) =>
+              setCompanyId(!value || value === ALL_COMPANIES ? "" : value)
+            }
           >
-            <option value="">Todas las empresas</option>
-            {companies.map((company) => (
-              <option key={company.id} value={company.id}>
-                {company.name}
-                {company.archivedAt ? " (archivada)" : ""}
-              </option>
-            ))}
-          </select>
+            <SelectTrigger
+              aria-label="Filtrar por empresa"
+              className="max-w-full"
+            >
+              <SelectValue>
+                {(value: string) =>
+                  companyItems.find((item) => item.value === value)?.label ??
+                  (companiesQuery.isPending
+                    ? "Cargando…"
+                    : "Todas las empresas")
+                }
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent align="end">
+              {companyItems.map((item) => (
+                <SelectItem key={item.value} value={item.value}>
+                  {item.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         }
       >
         {auditQuery.isError ? (

@@ -93,6 +93,7 @@ export function PickerSheet<T>({
 
   return (
     <Sheet
+      swipeDirection="down"
       open={open}
       onOpenChange={(next) => {
         if (next) setQuery("");
@@ -113,10 +114,6 @@ export function PickerSheet<T>({
         className="gap-0 px-0 pt-0"
         initialFocus={() => selected.current ?? list.current}
       >
-        <div
-          aria-hidden
-          className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-muted-foreground/30"
-        />
         <SheetHeader className="px-4 pt-2.5 pb-2">
           <SheetTitle className="text-base">{title}</SheetTitle>
         </SheetHeader>

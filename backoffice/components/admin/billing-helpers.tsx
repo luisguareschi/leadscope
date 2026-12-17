@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useMemo, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { StatusPill, type Tone } from "@/components/panel";
 import { Button } from "@/components/ui/button";
@@ -14,6 +14,13 @@ import {
 } from "@/components/ui/dialog";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -122,8 +129,20 @@ export function isPersistedCharge(charge: ClientChargeDto): boolean {
   return Boolean(charge.id && !charge.synthetic);
 }
 
-const SELECT_CLASS =
-  "h-9 w-full rounded-md border border-(--field-border) bg-(--field) px-3 text-sm text-foreground outline-none transition-colors focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/20";
+const CHARGE_KIND_OPTIONS: Array<{ value: ClientChargeKind; label: string }> = [
+  { value: "one_time", label: "Cobro único" },
+  { value: "subscription", label: "Abono mensual" },
+  { value: "anthropic_reimbursement", label: "Reembolso Anthropic" },
+];
+
+const CHARGE_STATUS_OPTIONS: Array<{
+  value: ClientChargeStatus;
+  label: string;
+}> = [
+  { value: "pending", label: "Pendiente" },
+  { value: "paid", label: "Pagado" },
+  { value: "waived", label: "Exonerado" },
+];
 
 export function ClientChargeDialog({
   open,
@@ -240,6 +259,12 @@ export function ClientChargeDialog({
     );
   };
 
+  const companyItems = useMemo(
+    () =>
+      (companies ?? []).map((item) => ({ value: item.id, label: item.name })),
+    [companies],
+  );
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md">
@@ -264,21 +289,26 @@ export function ClientChargeDialog({
           !defaultCompanyId ? (
             <Field>
               <FieldLabel htmlFor="charge-company">Empresa</FieldLabel>
-              <select
-                id="charge-company"
-                className={SELECT_CLASS}
+              <Select
+                items={companyItems}
                 value={companyId}
-                onChange={(event) => {
-                  setCompanyId(event.target.value);
+                onValueChange={(value) => {
+                  if (!value) return;
+                  setCompanyId(value);
                   setError(null);
                 }}
               >
-                {companies.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.name}
-                  </option>
-                ))}
-              </select>
+                <SelectTrigger id="charge-company" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {companyItems.map((item) => (
+                    <SelectItem key={item.value} value={item.value}>
+                      {item.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </Field>
           ) : null}
 
@@ -299,12 +329,11 @@ export function ClientChargeDialog({
               </Field>
               <Field>
                 <FieldLabel htmlFor="charge-kind">Tipo</FieldLabel>
-                <select
-                  id="charge-kind"
-                  className={SELECT_CLASS}
+                <Select
+                  items={CHARGE_KIND_OPTIONS}
                   value={kind}
-                  onChange={(event) => {
-                    const next = event.target.value as ClientChargeKind;
+                  onValueChange={(next) => {
+                    if (!next) return;
                     setKind(next);
                     if (
                       description === "Cobro único" ||
@@ -321,12 +350,17 @@ export function ClientChargeDialog({
                     }
                   }}
                 >
-                  <option value="one_time">Cobro único</option>
-                  <option value="subscription">Abono mensual</option>
-                  <option value="anthropic_reimbursement">
-                    Reembolso Anthropic
-                  </option>
-                </select>
+                  <SelectTrigger id="charge-kind" className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {CHARGE_KIND_OPTIONS.map((option) => (
+                      <SelectItem key={option.value} value={option.value}>
+                        {option.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </Field>
             </div>
           ) : null}
@@ -365,18 +399,24 @@ export function ClientChargeDialog({
             </Field>
             <Field>
               <FieldLabel htmlFor="charge-status">Estado</FieldLabel>
-              <select
-                id="charge-status"
-                className={SELECT_CLASS}
+              <Select
+                items={CHARGE_STATUS_OPTIONS}
                 value={status}
-                onChange={(event) =>
-                  setStatus(event.target.value as ClientChargeStatus)
-                }
+                onValueChange={(value) => {
+                  if (value) setStatus(value);
+                }}
               >
-                <option value="pending">Pendiente</option>
-                <option value="paid">Pagado</option>
-                <option value="waived">Exonerado</option>
-              </select>
+                <SelectTrigger id="charge-status" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {CHARGE_STATUS_OPTIONS.map((option) => (
+                    <SelectItem key={option.value} value={option.value}>
+                      {option.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </Field>
           </div>
 

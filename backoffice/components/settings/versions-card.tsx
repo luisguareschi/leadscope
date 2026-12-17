@@ -265,6 +265,7 @@ export function VersionsCard() {
       )}
 
       <Dialog
+        mobileVariant="dialog"
         open={viewing !== null}
         onOpenChange={(open) => !open && setViewing(null)}
       >

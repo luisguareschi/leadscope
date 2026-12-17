@@ -202,7 +202,7 @@ function MovePicker({
           );
         })}
       </ul>
-      <DialogFooter className="border-t p-3">
+      <DialogFooter className="border-t p-3 max-md:pb-[max(0.75rem,var(--safe-bottom))]">
         <Button type="button" variant="outline" onClick={onClose}>
           Cancelar
         </Button>

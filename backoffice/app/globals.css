@@ -181,6 +181,7 @@
       [data-slot="alert-dialog-content"],
       [data-slot="sheet-content"],
       [data-slot="combobox-content"],
+      [data-slot="select-content"],
       [data-slot="dropdown-menu-content"],
       .bg-card,
       .bg-popover
