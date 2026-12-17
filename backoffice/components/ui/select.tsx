@@ -15,10 +15,7 @@ function SelectValue({ className, ...props }: SelectPrimitive.Value.Props) {
   return (
     <SelectPrimitive.Value
       data-slot="select-value"
-      className={cn(
-        "flex flex-1 items-center gap-2 truncate text-left",
-        className,
-      )}
+      className={cn("block min-w-0 flex-1 truncate text-left", className)}
       {...props}
     />
   );
@@ -129,7 +126,7 @@ function SelectItem({
       )}
       {...props}
     >
-      <SelectPrimitive.ItemText className="flex flex-1 items-center gap-2 truncate">
+      <SelectPrimitive.ItemText className="block min-w-0 flex-1 truncate">
         {children}
       </SelectPrimitive.ItemText>
       <SelectPrimitive.ItemIndicator

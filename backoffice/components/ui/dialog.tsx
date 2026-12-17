@@ -22,8 +22,18 @@ function Dialog({
   onOpenChange?: (open: boolean) => void;
 }) {
   const isMobile = useIsMobile();
-  const mode: DialogMode =
+  const desiredMode: DialogMode =
     isMobile && mobileVariant === "drawer" ? "drawer" : "dialog";
+  const isOpen = Boolean(props.open);
+  const [latchedMode, setLatchedMode] = React.useState<DialogMode>(desiredMode);
+  const [prevOpen, setPrevOpen] = React.useState(isOpen);
+
+  if (isOpen !== prevOpen) {
+    setPrevOpen(isOpen);
+    if (isOpen) setLatchedMode(desiredMode);
+  }
+
+  const mode: DialogMode = props.open === undefined ? desiredMode : latchedMode;
 
   const handleOpenChange = React.useCallback(
     (open: boolean) => {
@@ -137,7 +147,7 @@ function DialogContent({
         <DrawerPrimitive.Viewport className="fixed inset-0 z-50 flex items-end justify-center">
           <DrawerPrimitive.Popup
             data-slot="dialog-content"
-            className="relative flex max-h-[90dvh] w-full flex-col rounded-t-2xl bg-popover text-sm text-popover-foreground shadow-2xl shadow-black/25 ring-1 ring-foreground/8 outline-none [transform:translateY(var(--drawer-swipe-movement-y,0px))] transition-transform duration-350 ease-[cubic-bezier(0.32,0.72,0,1)] after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-20 after:bg-popover dark:ring-white/8 data-swiping:transition-none data-starting-style:translate-y-full data-ending-style:translate-y-full data-ending-style:duration-[calc(var(--drawer-swipe-strength,1)*300ms)]"
+            className="relative flex max-h-[90dvh] w-full flex-col rounded-t-2xl bg-popover text-sm text-popover-foreground shadow-2xl shadow-black/25 ring-1 ring-foreground/8 outline-none [transform:translateY(var(--drawer-swipe-movement-y,0px))] transition-transform duration-350 ease-[cubic-bezier(0.32,0.72,0,1)] after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-20 after:bg-popover dark:ring-white/8 data-swiping:transition-none data-starting-style:[transform:translateY(100%)] data-ending-style:[transform:translateY(100%)] data-ending-style:duration-[calc(var(--drawer-swipe-strength,1)*300ms)]"
             {...(props as DrawerPrimitive.Popup.Props)}
           >
             <div
@@ -146,28 +156,28 @@ function DialogContent({
             />
             <DrawerPrimitive.Content
               className={cn(
-                "flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto overscroll-contain px-5 pt-2 pb-[max(1.25rem,var(--safe-bottom))]",
+                "relative flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto overscroll-contain px-5 pt-2 pb-[max(1.25rem,var(--safe-bottom))]",
                 className,
-                "max-md:max-w-none",
+                "max-w-none!",
               )}
             >
               {children}
+              {showCloseButton && (
+                <DrawerPrimitive.Close
+                  data-slot="dialog-close"
+                  render={
+                    <Button
+                      variant="ghost"
+                      className="absolute top-1.5 right-3 size-10"
+                      size="icon-sm"
+                    />
+                  }
+                >
+                  <XIcon />
+                  <span className="sr-only">Close</span>
+                </DrawerPrimitive.Close>
+              )}
             </DrawerPrimitive.Content>
-            {showCloseButton && (
-              <DrawerPrimitive.Close
-                data-slot="dialog-close"
-                render={
-                  <Button
-                    variant="ghost"
-                    className="absolute top-2.5 right-3 size-10"
-                    size="icon-sm"
-                  />
-                }
-              >
-                <XIcon />
-                <span className="sr-only">Close</span>
-              </DrawerPrimitive.Close>
-            )}
           </DrawerPrimitive.Popup>
         </DrawerPrimitive.Viewport>
       </DrawerPrimitive.Portal>

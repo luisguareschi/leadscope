@@ -123,7 +123,7 @@ function SheetContent({
 }) {
   const swipeable = React.useContext(SheetSwipeContext);
 
-  if (swipeable && side === "bottom") {
+  if (swipeable) {
     return (
       <DrawerPrimitive.Portal>
         <SheetOverlay />
@@ -131,7 +131,7 @@ function SheetContent({
           <DrawerPrimitive.Popup
             data-slot="sheet-content"
             data-side="bottom"
-            className="relative flex max-h-[85dvh] w-full flex-col rounded-t-2xl border-t bg-popover bg-clip-padding pb-[max(1rem,var(--safe-bottom))] text-sm text-popover-foreground shadow-lg outline-none [transform:translateY(var(--drawer-swipe-movement-y,0px))] transition-transform duration-350 ease-[cubic-bezier(0.32,0.72,0,1)] after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-20 after:bg-popover data-swiping:transition-none data-starting-style:translate-y-full data-ending-style:translate-y-full data-ending-style:duration-[calc(var(--drawer-swipe-strength,1)*300ms)]"
+            className="relative flex max-h-[85dvh] w-full flex-col rounded-t-2xl border-t bg-popover bg-clip-padding pb-[max(1rem,var(--safe-bottom))] text-sm text-popover-foreground shadow-lg outline-none [transform:translateY(var(--drawer-swipe-movement-y,0px))] transition-transform duration-350 ease-[cubic-bezier(0.32,0.72,0,1)] after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-20 after:bg-popover data-swiping:transition-none data-starting-style:[transform:translateY(100%)] data-ending-style:[transform:translateY(100%)] data-ending-style:duration-[calc(var(--drawer-swipe-strength,1)*300ms)]"
             {...(props as DrawerPrimitive.Popup.Props)}
           >
             <div

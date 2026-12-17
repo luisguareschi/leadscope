@@ -111,7 +111,14 @@ function AdminAuditContent() {
               aria-label="Filtrar por empresa"
               className="max-w-full"
             >
-              <SelectValue />
+              <SelectValue>
+                {(value: string) =>
+                  companyItems.find((item) => item.value === value)?.label ??
+                  (companiesQuery.isPending
+                    ? "Cargando…"
+                    : "Todas las empresas")
+                }
+              </SelectValue>
             </SelectTrigger>
             <SelectContent align="end">
               {companyItems.map((item) => (
