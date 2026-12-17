@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { PanelLeftCloseIcon, PanelLeftOpenIcon } from "lucide-react";
 import { AppLogoTile } from "@/components/app-logo";
 import {
@@ -23,11 +24,13 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { useNavItems } from "@/lib/nav-items";
+import { isAdminPath, useNavItems } from "@/lib/nav-items";
 import { useMe } from "@/lib/queries";
 
 export function AppSidebar(props: React.ComponentProps<typeof Sidebar>) {
+  const pathname = usePathname();
   const me = useMe();
+  const inAdmin = isAdminPath(pathname);
   const hasCompany = Boolean(me.data?.company);
   // An operator of several companies gets the company row below; the brand row then drops its name.
   const switcher = useCompanySwitcher().enabled;
@@ -63,7 +66,9 @@ export function AppSidebar(props: React.ComponentProps<typeof Sidebar>) {
                   size="lg"
                   className="pr-12 text-sidebar-foreground hover:bg-transparent hover:text-sidebar-foreground active:bg-transparent active:text-sidebar-foreground"
                   render={
-                    <Link href={hasCompany ? "/threads" : "/companies"} />
+                    <Link
+                      href={inAdmin || !hasCompany ? "/admin" : "/threads"}
+                    />
                   }
                 >
                   <AppLogoTile />

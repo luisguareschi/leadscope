@@ -1,12 +1,16 @@
 "use client";
 
+import { usePathname } from "next/navigation";
 import {
   BookOpenTextIcon,
   Building2Icon,
   ChartColumnIcon,
   FlaskConicalIcon,
+  LayoutDashboardIcon,
   MessagesSquareIcon,
   SlidersHorizontalIcon,
+  UsersIcon,
+  WalletIcon,
   type LucideIcon,
 } from "lucide-react";
 import { useMe, useThreadsSummary } from "@/lib/queries";
@@ -23,72 +27,103 @@ export type NavItem = {
   badgeLabel?: string;
 };
 
-const METRICS: NavItem = {
-  title: "Métricas",
-  shortTitle: "Métricas",
-  url: "/metrics",
-  icon: ChartColumnIcon,
-};
+export function isAdminPath(pathname: string): boolean {
+  return pathname === "/admin" || pathname.startsWith("/admin/");
+}
+
+const PLATFORM_NAV_ITEMS: NavItem[] = [
+  {
+    title: "Resumen",
+    shortTitle: "Resumen",
+    url: "/admin",
+    icon: LayoutDashboardIcon,
+  },
+  {
+    title: "Empresas",
+    shortTitle: "Empresas",
+    url: "/admin/companies",
+    icon: Building2Icon,
+  },
+  {
+    title: "Usuarios",
+    shortTitle: "Usuarios",
+    url: "/admin/users",
+    icon: UsersIcon,
+  },
+  {
+    title: "Finanzas",
+    shortTitle: "Finanzas",
+    url: "/admin/finance",
+    icon: WalletIcon,
+  },
+  {
+    title: "Métricas",
+    shortTitle: "Métricas",
+    url: "/admin/metrics",
+    icon: ChartColumnIcon,
+  },
+];
 
 export function buildNavItems({
+  pathname,
   hasCompany,
   platformAdmin,
   unassignedToContact,
 }: {
+  pathname: string;
   hasCompany: boolean;
   platformAdmin: boolean;
   unassignedToContact?: number;
 }): NavItem[] {
-  const items: NavItem[] = [];
-  if (hasCompany) {
-    items.push(
-      {
-        title: "Conversaciones",
-        shortTitle: "Chats",
-        url: "/threads",
-        icon: MessagesSquareIcon,
-        badge: unassignedToContact || undefined,
-        badgeLabel: "leads por contactar sin asesor",
-      },
-      METRICS,
-      {
-        title: "Conocimiento",
-        shortTitle: "Archivos",
-        url: "/knowledge",
-        icon: BookOpenTextIcon,
-      },
-      {
-        title: "Probar asistente",
-        shortTitle: "Probar",
-        url: "/probar",
-        icon: FlaskConicalIcon,
-      },
-      {
-        title: "Configuración",
-        shortTitle: "Ajustes",
-        url: "/settings",
-        icon: SlidersHorizontalIcon,
-      },
-    );
+  if (platformAdmin && (isAdminPath(pathname) || !hasCompany)) {
+    return PLATFORM_NAV_ITEMS;
   }
-  if (platformAdmin) {
-    if (!hasCompany) items.push(METRICS);
-    items.push({
-      title: "Empresas",
-      shortTitle: "Empresas",
-      url: "/companies",
-      icon: Building2Icon,
-    });
-  }
-  return items;
+  if (!hasCompany) return [];
+  return [
+    {
+      title: "Conversaciones",
+      shortTitle: "Chats",
+      url: "/threads",
+      icon: MessagesSquareIcon,
+      badge: unassignedToContact || undefined,
+      badgeLabel: "leads por contactar sin asesor",
+    },
+    {
+      title: "Métricas",
+      shortTitle: "Métricas",
+      url: "/metrics",
+      icon: ChartColumnIcon,
+    },
+    {
+      title: "Conocimiento",
+      shortTitle: "Archivos",
+      url: "/knowledge",
+      icon: BookOpenTextIcon,
+    },
+    {
+      title: "Probar asistente",
+      shortTitle: "Probar",
+      url: "/probar",
+      icon: FlaskConicalIcon,
+    },
+    {
+      title: "Configuración",
+      shortTitle: "Ajustes",
+      url: "/settings",
+      icon: SlidersHorizontalIcon,
+    },
+  ];
 }
 
-/** The signed-in person's pages, with the Por contactar badge. */
+/** The signed-in person's pages, switching cleanly between Platform mode and Company mode. */
 export function useNavItems(): NavItem[] {
+  const pathname = usePathname();
   const me = useMe();
+  const inAdmin = isAdminPath(pathname);
   const hasCompany = Boolean(me.data?.company);
-  const summary = useThreadsSummary(hasCompany);
+  const summary = useThreadsSummary(hasCompany && !inAdmin);
   return buildNavItems({
+    pathname,
     hasCompany,
     platformAdmin: me.data?.platformAdmin === true,
     unassignedToContact: summary.data?.unassignedToContact,
@@ -96,6 +131,7 @@ export function useNavItems(): NavItem[] {
 }
 
 export function isNavItemActive(pathname: string, url: string): boolean {
+  if (url === "/admin") return pathname === "/admin";
   return pathname === url || pathname.startsWith(`${url}/`);
 }
 

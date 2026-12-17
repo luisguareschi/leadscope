@@ -13,6 +13,7 @@ export default function robots(): MetadataRoute.Robots {
         "/knowledge",
         "/settings",
         "/probar",
+        "/admin",
         "/companies",
         "/metrics",
         "/integrations",

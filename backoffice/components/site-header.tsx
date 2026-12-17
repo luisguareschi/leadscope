@@ -16,11 +16,22 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { isThreadDetailPath } from "@/lib/nav-items";
+import { isAdminPath, isThreadDetailPath } from "@/lib/nav-items";
 import { useMe } from "@/lib/queries";
 import { cn } from "cn";
 
 function titleFor(pathname: string, platformAdmin: boolean): string {
+  if (isAdminPath(pathname)) {
+    if (!platformAdmin) return "Sin acceso";
+    if (pathname === "/admin") return "Resumen de plataforma";
+    if (pathname === "/admin/companies") return "Empresas";
+    if (pathname.startsWith("/admin/companies/")) return "Empresa";
+    if (pathname.startsWith("/admin/users")) return "Usuarios";
+    if (pathname.startsWith("/admin/finance")) return "Finanzas";
+    if (pathname.startsWith("/admin/metrics")) return "Métricas de plataforma";
+    if (pathname.startsWith("/admin/audit")) return "Auditoría";
+    return "Plataforma";
+  }
   if (pathname.startsWith("/metrics")) return "Métricas";
   if (pathname.startsWith("/knowledge")) return "Conocimiento";
   if (pathname.startsWith("/probar")) return "Probar asistente";
@@ -69,6 +80,7 @@ export function SiteHeader({ className }: { className?: string }) {
   const me = useMe();
   const company = me.data?.company;
   const hasCompany = Boolean(company);
+  const inAdmin = isAdminPath(pathname);
   const supportAccess = me.data?.supportAccess === true;
   const title = titleFor(pathname, me.data?.platformAdmin === true);
 
@@ -92,7 +104,8 @@ export function SiteHeader({ className }: { className?: string }) {
             <h1 className="truncate font-heading text-[22px] leading-tight font-medium tracking-tight lg:text-2xl">
               {title}
             </h1>
-            {pathname.startsWith("/metrics") ? (
+            {pathname.startsWith("/metrics") ||
+            pathname.startsWith("/admin/metrics") ? (
               <HelpTip label="Cómo se cuentan las métricas">
                 Cada lead se cuenta el día de su primer mensaje, con su etapa
                 actual. &quot;Ahora mismo&quot; muestra el estado actual sin
@@ -104,7 +117,7 @@ export function SiteHeader({ className }: { className?: string }) {
           <MobileCompanySwitcher />
         </div>
         <div className="flex min-w-0 items-center justify-end gap-2">
-          {company?.assistantPaused ? (
+          {!inAdmin && company?.assistantPaused ? (
             <AssistantPausedButton
               pausedAt={company.assistantPausedAt}
               pausedByEmail={company.assistantPausedByEmail}
@@ -115,7 +128,9 @@ export function SiteHeader({ className }: { className?: string }) {
             <NavUser
               email={me.data?.operator?.email ?? ""}
               label={
-                hasCompany && !supportAccess ? "Operador" : "Administración"
+                !inAdmin && hasCompany && !supportAccess
+                  ? "Operador"
+                  : "Administración"
               }
             />
           </div>

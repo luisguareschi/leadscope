@@ -1,0 +1,551 @@
+"use client";
+
+import { useState, type FormEvent } from "react";
+import { toast } from "sonner";
+import {
+  CheckCircle2Icon,
+  PencilIcon,
+  PlusIcon,
+  Trash2Icon,
+} from "lucide-react";
+import {
+  ClientChargeDialog,
+  isPersistedCharge,
+  PaymentStatusPill,
+  resolveChargeDisplayStatus,
+} from "@/components/admin/billing-helpers";
+import { FieldRow, Panel } from "@/components/panel";
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Spinner } from "@/components/ui/spinner";
+import { Switch } from "@/components/ui/switch";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { Textarea } from "@/components/ui/textarea";
+import { formatDate } from "@/lib/format";
+import {
+  centsToUsdInput,
+  currentYearMonth,
+  formatCentsUsd,
+  formatYearMonth,
+  isValidYearMonth,
+  parseUsdToCents,
+} from "@/lib/kapso-plans";
+import {
+  useDeleteClientCharge,
+  useMarkCompanyPaid,
+  useUpdateAdminCompanyBilling,
+  useUpdateClientCharge,
+} from "@/lib/queries";
+import type {
+  ClientBillingStatus,
+  ClientChargeDto,
+  CompanyBillingProfileDto,
+} from "@/lib/types";
+
+const SELECT_CLASS =
+  "h-9 w-full max-w-xs rounded-md border border-(--field-border) bg-(--field) px-3 text-sm text-foreground outline-none transition-colors focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/20";
+
+export function CompanyBillingTab({
+  companyId,
+  billingProfile,
+  charges,
+}: {
+  companyId: string;
+  billingProfile: CompanyBillingProfileDto | null;
+  charges: ClientChargeDto[];
+}) {
+  const saveProfile = useUpdateAdminCompanyBilling(companyId);
+  const markCompanyPaid = useMarkCompanyPaid();
+  const updateCharge = useUpdateClientCharge();
+  const deleteCharge = useDeleteClientCharge();
+
+  const initial: CompanyBillingProfileDto = billingProfile ?? {
+    monthlyFeeCents: 0,
+    billingDay: 1,
+    billingStartMonth: currentYearMonth(),
+    status: "active",
+    anthropicPaidByPlatform: false,
+    notes: null,
+  };
+
+  const [monthlyFeeUsd, setMonthlyFeeUsd] = useState(
+    centsToUsdInput(initial.monthlyFeeCents),
+  );
+  const [billingDay, setBillingDay] = useState(String(initial.billingDay));
+  const [billingStartMonth, setBillingStartMonth] = useState(
+    initial.billingStartMonth ?? "",
+  );
+  const [status, setStatus] = useState<ClientBillingStatus>(initial.status);
+  const [anthropicPaidByPlatform, setAnthropicPaidByPlatform] = useState(
+    initial.anthropicPaidByPlatform,
+  );
+  const [notes, setNotes] = useState(initial.notes ?? "");
+  const [error, setError] = useState<string | null>(null);
+
+  const [creatingCharge, setCreatingCharge] = useState(false);
+  const [editingCharge, setEditingCharge] = useState<ClientChargeDto | null>(
+    null,
+  );
+  const [deletingCharge, setDeletingCharge] = useState<ClientChargeDto | null>(
+    null,
+  );
+
+  const onSaveProfile = (event: FormEvent) => {
+    event.preventDefault();
+    const monthlyFeeCents = parseUsdToCents(monthlyFeeUsd);
+    if (!Number.isFinite(monthlyFeeCents) || monthlyFeeCents < 0) {
+      setError("Ingresa un abono mensual válido en USD.");
+      return;
+    }
+    const day = Math.round(Number(billingDay));
+    if (!Number.isFinite(day) || day < 1 || day > 28) {
+      setError("El día de vencimiento debe estar entre 1 y 28.");
+      return;
+    }
+    const trimmedMonth = billingStartMonth.trim();
+    if (trimmedMonth && !isValidYearMonth(trimmedMonth)) {
+      setError("El mes de inicio debe tener formato AAAA-MM.");
+      return;
+    }
+
+    setError(null);
+    saveProfile.mutate(
+      {
+        monthlyFeeCents,
+        billingDay: day,
+        billingStartMonth: trimmedMonth || null,
+        status,
+        anthropicPaidByPlatform,
+        notes: notes.trim() || null,
+      },
+      {
+        onSuccess: () => toast.success("Acuerdo comercial guardado."),
+        onError: (err) => toast.error(err.message),
+      },
+    );
+  };
+
+  const handleMarkPaid = (charge: ClientChargeDto) => {
+    if (isPersistedCharge(charge) && charge.id) {
+      updateCharge.mutate(
+        {
+          chargeId: charge.id,
+          patch: { status: "paid", paidAt: new Date().toISOString() },
+        },
+        {
+          onSuccess: () => toast.success("Cobro marcado como pagado."),
+          onError: (err) => toast.error(err.message),
+        },
+      );
+      return;
+    }
+
+    markCompanyPaid.mutate(
+      {
+        companyId,
+        month: charge.month,
+        amountCents: charge.amountCents,
+      },
+      {
+        onSuccess: () => toast.success("Abono marcado como pagado."),
+        onError: (err) => toast.error(err.message),
+      },
+    );
+  };
+
+  return (
+    <div className="flex flex-col gap-5">
+      <Panel
+        title="Acuerdo comercial"
+        description="Define el abono mensual, vencimiento y si la plataforma absorbe el consumo de Anthropic."
+      >
+        <form onSubmit={onSaveProfile} className="divide-y divide-border/70">
+          <FieldRow
+            label="Abono mensual (USD)"
+            hint="Monto mensual recurrente que aporta al MRR cuando el estado está activo."
+            htmlFor="billing-monthly-fee"
+          >
+            <Input
+              id="billing-monthly-fee"
+              type="number"
+              min="0"
+              step="0.01"
+              className="max-w-xs tabular-nums"
+              value={monthlyFeeUsd}
+              onChange={(event) => {
+                setMonthlyFeeUsd(event.target.value);
+                setError(null);
+              }}
+            />
+          </FieldRow>
+
+          <FieldRow
+            label="Día de vencimiento"
+            hint="Día del mes (1 a 28) a partir del cual un abono impago se marca vencido."
+            htmlFor="billing-day"
+          >
+            <Input
+              id="billing-day"
+              type="number"
+              min={1}
+              max={28}
+              step={1}
+              className="max-w-32 tabular-nums"
+              value={billingDay}
+              onChange={(event) => {
+                setBillingDay(event.target.value);
+                setError(null);
+              }}
+            />
+          </FieldRow>
+
+          <FieldRow
+            label="Mes de inicio"
+            hint="Primer mes facturable (AAAA-MM). Déjalo vacío si aún no comenzó a facturar."
+            htmlFor="billing-start-month"
+          >
+            <Input
+              id="billing-start-month"
+              type="month"
+              className="max-w-xs"
+              value={billingStartMonth}
+              onChange={(event) => {
+                setBillingStartMonth(event.target.value);
+                setError(null);
+              }}
+            />
+          </FieldRow>
+
+          <FieldRow
+            label="Estado comercial"
+            hint="Solo los clientes en estado Activo suman al MRR contratado."
+            htmlFor="billing-status"
+          >
+            <select
+              id="billing-status"
+              className={SELECT_CLASS}
+              value={status}
+              onChange={(event) =>
+                setStatus(event.target.value as ClientBillingStatus)
+              }
+            >
+              <option value="active">Activo</option>
+              <option value="trial">Prueba</option>
+              <option value="paused">Pausado</option>
+              <option value="cancelled">Cancelado</option>
+            </select>
+          </FieldRow>
+
+          <FieldRow
+            label="La plataforma cubre el gasto de Anthropic"
+            hint="Si está activo, el consumo de Anthropic de esta empresa se suma a los costos de plataforma para calcular el margen neto."
+          >
+            <div className="flex items-center gap-3 pt-1">
+              <Switch
+                id="billing-absorb-anthropic"
+                checked={anthropicPaidByPlatform}
+                onCheckedChange={setAnthropicPaidByPlatform}
+              />
+              <label
+                htmlFor="billing-absorb-anthropic"
+                className="text-sm text-muted-foreground"
+              >
+                {anthropicPaidByPlatform
+                  ? "Absorbido por LeadScope"
+                  : "Pagado directamente por el cliente"}
+              </label>
+            </div>
+          </FieldRow>
+
+          <FieldRow
+            label="Notas internas"
+            hint="Condiciones especiales, datos de facturación o comentarios del acuerdo."
+            htmlFor="billing-notes"
+          >
+            <Textarea
+              id="billing-notes"
+              rows={3}
+              maxLength={1000}
+              placeholder="Ej.: Factura los días 5 por transferencia bancaria."
+              value={notes}
+              onChange={(event) => setNotes(event.target.value)}
+            />
+          </FieldRow>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
+            <div>
+              {error ? (
+                <p role="alert" className="text-sm text-destructive">
+                  {error}
+                </p>
+              ) : null}
+            </div>
+            <Button type="submit" disabled={saveProfile.isPending}>
+              {saveProfile.isPending ? <Spinner /> : null}
+              Guardar acuerdo
+            </Button>
+          </div>
+        </form>
+      </Panel>
+
+      <Panel
+        title="Historial de cobros"
+        description="Abonos mensuales y cobros únicos registrados para esta empresa."
+        actions={
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => setCreatingCharge(true)}
+          >
+            <PlusIcon />
+            Cobro único
+          </Button>
+        }
+      >
+        {charges.length === 0 ? (
+          <p className="px-5 py-8 text-center text-sm text-muted-foreground">
+            Todavía no hay cobros registrados para esta empresa.
+          </p>
+        ) : (
+          <div>
+            <ul className="divide-y divide-border/70 md:hidden">
+              {charges.map((charge, index) => {
+                const displayStatus = resolveChargeDisplayStatus(charge);
+                const persisted = isPersistedCharge(charge);
+                return (
+                  <li
+                    key={charge.id ?? `${charge.month}-${charge.kind}-${index}`}
+                    className="flex flex-col gap-2.5 px-5 py-3.5"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium">
+                          {charge.description}
+                        </p>
+                        <p className="text-xs text-muted-foreground">
+                          {formatYearMonth(charge.month)} ·{" "}
+                          {charge.kind === "subscription" ? "Abono" : "Único"}
+                        </p>
+                      </div>
+                      <span className="shrink-0 text-sm font-semibold tabular-nums">
+                        {formatCentsUsd(charge.amountCents)}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <PaymentStatusPill status={displayStatus} />
+                      <div className="flex items-center gap-1.5">
+                        {displayStatus !== "paid" &&
+                        displayStatus !== "waived" ? (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={
+                              markCompanyPaid.isPending ||
+                              updateCharge.isPending
+                            }
+                            onClick={() => handleMarkPaid(charge)}
+                          >
+                            <CheckCircle2Icon />
+                            Marcar pagado
+                          </Button>
+                        ) : null}
+                        {persisted ? (
+                          <>
+                            <Button
+                              size="icon-sm"
+                              variant="ghost"
+                              aria-label="Editar cobro"
+                              onClick={() => setEditingCharge(charge)}
+                            >
+                              <PencilIcon />
+                            </Button>
+                            <Button
+                              size="icon-sm"
+                              variant="ghost"
+                              aria-label="Eliminar cobro"
+                              onClick={() => setDeletingCharge(charge)}
+                            >
+                              <Trash2Icon className="text-destructive" />
+                            </Button>
+                          </>
+                        ) : null}
+                      </div>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+
+            <div className="max-md:hidden">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Mes</TableHead>
+                    <TableHead>Concepto</TableHead>
+                    <TableHead>Estado</TableHead>
+                    <TableHead>Pago</TableHead>
+                    <TableHead className="text-right">Importe</TableHead>
+                    <TableHead className="text-right">Acciones</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {charges.map((charge, index) => {
+                    const displayStatus = resolveChargeDisplayStatus(charge);
+                    const persisted = isPersistedCharge(charge);
+                    return (
+                      <TableRow
+                        key={
+                          charge.id ?? `${charge.month}-${charge.kind}-${index}`
+                        }
+                      >
+                        <TableCell className="whitespace-nowrap">
+                          {formatYearMonth(charge.month)}
+                        </TableCell>
+                        <TableCell>
+                          <span className="block font-medium">
+                            {charge.description}
+                          </span>
+                          <span className="block text-xs text-muted-foreground">
+                            {charge.kind === "subscription"
+                              ? "Abono mensual"
+                              : "Cobro único"}
+                            {charge.notes ? ` · ${charge.notes}` : ""}
+                          </span>
+                        </TableCell>
+                        <TableCell>
+                          <PaymentStatusPill status={displayStatus} />
+                        </TableCell>
+                        <TableCell className="text-xs text-muted-foreground">
+                          {charge.paidAt
+                            ? `${formatDate(charge.paidAt)}${charge.paymentMethod ? ` · ${charge.paymentMethod}` : ""}`
+                            : charge.dueDate
+                              ? `Vence ${formatDate(charge.dueDate)}`
+                              : "—"}
+                        </TableCell>
+                        <TableCell className="text-right font-medium tabular-nums">
+                          {formatCentsUsd(charge.amountCents)}
+                        </TableCell>
+                        <TableCell className="text-right">
+                          <div className="inline-flex items-center justify-end gap-1">
+                            {displayStatus !== "paid" &&
+                            displayStatus !== "waived" ? (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                disabled={
+                                  markCompanyPaid.isPending ||
+                                  updateCharge.isPending
+                                }
+                                onClick={() => handleMarkPaid(charge)}
+                              >
+                                <CheckCircle2Icon />
+                                Marcar pagado
+                              </Button>
+                            ) : null}
+                            {persisted ? (
+                              <>
+                                <Button
+                                  size="icon-sm"
+                                  variant="ghost"
+                                  aria-label="Editar cobro"
+                                  onClick={() => setEditingCharge(charge)}
+                                >
+                                  <PencilIcon />
+                                </Button>
+                                <Button
+                                  size="icon-sm"
+                                  variant="ghost"
+                                  aria-label="Eliminar cobro"
+                                  onClick={() => setDeletingCharge(charge)}
+                                >
+                                  <Trash2Icon className="text-destructive" />
+                                </Button>
+                              </>
+                            ) : null}
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            </div>
+          </div>
+        )}
+      </Panel>
+
+      {creatingCharge ? (
+        <ClientChargeDialog
+          open={creatingCharge}
+          onOpenChange={setCreatingCharge}
+          mode="create"
+          defaultCompanyId={companyId}
+          defaultMonth={currentYearMonth()}
+        />
+      ) : null}
+
+      {editingCharge ? (
+        <ClientChargeDialog
+          key={editingCharge.id ?? "edit"}
+          open={editingCharge !== null}
+          onOpenChange={(open) => !open && setEditingCharge(null)}
+          mode="edit"
+          charge={editingCharge}
+        />
+      ) : null}
+
+      <AlertDialog
+        open={deletingCharge !== null}
+        onOpenChange={(open) => !open && setDeletingCharge(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>¿Eliminar este cobro?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Se eliminará &quot;{deletingCharge?.description}&quot; de{" "}
+              {deletingCharge ? formatYearMonth(deletingCharge.month) : ""}.
+              Esta acción no se puede deshacer.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancelar</AlertDialogCancel>
+            <Button
+              variant="destructive"
+              disabled={deleteCharge.isPending}
+              onClick={() => {
+                const targetId = deletingCharge?.id;
+                if (!targetId) return;
+                deleteCharge.mutate(targetId, {
+                  onSuccess: () => {
+                    toast.success("Cobro eliminado.");
+                    setDeletingCharge(null);
+                  },
+                  onError: (err) => toast.error(err.message),
+                });
+              }}
+            >
+              {deleteCharge.isPending ? <Spinner /> : null}
+              Eliminar
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
+  );
+}

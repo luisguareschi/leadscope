@@ -1,4 +1,10 @@
-import type { CollectItem, CompanyConfig, StageConfig } from "@/lib/types";
+import { DEFAULT_KAPSO_PLAN, sameKapsoPlan } from "@/lib/kapso-plans";
+import type {
+  CollectItem,
+  CompanyConfig,
+  KapsoPlan,
+  StageConfig,
+} from "@/lib/types";
 
 /** What a config saved before the post-24h follow-up reads as. */
 const DEFAULT_POST_WINDOW_FOLLOW_UP: CompanyConfig["postWindowFollowUp"] = {
@@ -50,6 +56,7 @@ export type ConfigDraft = {
   templateName: string;
   templateLanguage: string;
   templateBody: string;
+  kapsoPlan: KapsoPlan;
   transcriptProperty: string;
   model: string;
   temperature: string;
@@ -94,6 +101,7 @@ export const FIELD_PATHS: Record<keyof ConfigDraft, string> = {
   templateName: "whatsapp.welcomeTemplate.name",
   templateLanguage: "whatsapp.welcomeTemplate.language",
   templateBody: "whatsapp.welcomeTemplate.bodyPreview",
+  kapsoPlan: "whatsapp.kapsoPlan",
   transcriptProperty: "crm.transcriptProperty",
   model: "llm.model",
   temperature: "llm.temperature",
@@ -185,6 +193,9 @@ export function sameDraftValue<K extends keyof ConfigDraft>(
       JSON.stringify(stages.map(withoutStageId));
     return strip(a as StageConfigDraft[]) === strip(b as StageConfigDraft[]);
   }
+  if (key === "kapsoPlan") {
+    return sameKapsoPlan(a as KapsoPlan, b as KapsoPlan);
+  }
   return a === b;
 }
 
@@ -238,6 +249,7 @@ export function toDraft(
     templateName: template?.name ?? "",
     templateLanguage: template?.language ?? "es",
     templateBody: template?.bodyPreview ?? "",
+    kapsoPlan: config.whatsapp.kapsoPlan ?? DEFAULT_KAPSO_PLAN,
     transcriptProperty: config.crm.transcriptProperty,
     model: config.llm.model,
     temperature: String(config.llm.temperature),
@@ -315,6 +327,7 @@ export function fromDraft(draft: ConfigDraft): CompanyConfig {
             bodyPreview: draft.templateBody,
           }
         : null,
+      kapsoPlan: draft.kapsoPlan,
     },
   };
 }

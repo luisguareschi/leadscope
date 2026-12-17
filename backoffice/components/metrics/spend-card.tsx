@@ -3,8 +3,10 @@
 import { useState } from "react";
 import { cn } from "cn";
 import { HelpTip } from "@/components/help-tip";
-import { Panel } from "@/components/panel";
+import { Panel, StatusPill } from "@/components/panel";
 import { Button } from "@/components/ui/button";
+import { ProgressIndicator, ProgressTrack } from "@/components/ui/progress";
+import { Progress as ProgressPrimitive } from "@base-ui/react/progress";
 import {
   Table,
   TableBody,
@@ -13,10 +15,25 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { formatCount, formatUsd } from "@/lib/metrics-format";
-import type { CompanyMetrics } from "@/lib/types";
+import { KAPSO_PLAN_PRESETS, kapsoStatusTone } from "@/lib/kapso-plans";
+import { formatCount, formatPercent, formatUsd } from "@/lib/metrics-format";
+import type { CompanyMetrics, KapsoSpendMetrics } from "@/lib/types";
 
-const KAPSO_FREE_TIER_WARNING = 1800;
+function fallbackKapso(currentMonthTotalMessages: number): KapsoSpendMetrics {
+  const limit = KAPSO_PLAN_PRESETS.free.monthlyMessageLimit;
+  const usageRatio = limit > 0 ? currentMonthTotalMessages / limit : 0;
+  return {
+    ...KAPSO_PLAN_PRESETS.free,
+    currentMonthMessages: currentMonthTotalMessages,
+    usageRatio,
+    status:
+      usageRatio >= 0.95 ? "critical" : usageRatio >= 0.8 ? "warning" : "ok",
+    projectedMonthMessages: null,
+    overageMessages: Math.max(0, currentMonthTotalMessages - limit),
+    overageUsd: 0,
+    rangeUsd: 0,
+  };
+}
 
 function ModelStat({ label, value }: { label: string; value: string }) {
   return (
@@ -30,26 +47,35 @@ function ModelStat({ label, value }: { label: string; value: string }) {
 export function SpendCard({ spend }: { spend: CompanyMetrics["spend"] }) {
   const [open, setOpen] = useState(false);
   const { anthropic, whatsapp } = spend;
+  const kapso =
+    spend.kapso ?? fallbackKapso(whatsapp.currentMonthTotalMessages);
   const callsLabel =
     anthropic.calls === 1
       ? "1 llamada"
       : `${formatCount(anthropic.calls)} llamadas`;
-  const nearKapsoCap =
-    whatsapp.currentMonthTotalMessages >= KAPSO_FREE_TIER_WARNING;
+
+  const progressPct = Math.min(100, Math.round(kapso.usageRatio * 100));
+  const indicatorClass =
+    kapso.status === "critical"
+      ? "bg-destructive"
+      : kapso.status === "warning"
+        ? "bg-amber-500 dark:bg-amber-400"
+        : "bg-status-ok";
 
   return (
     <Panel
       title="Gasto estimado"
-      description="Costes variables de Anthropic y Meta en el período."
+      description="Costos estimados de Anthropic, Meta y Kapso en el período."
       actions={
         <HelpTip label="Cómo se estima el gasto">
-          Estimación con precios de lista de Anthropic y Meta. La factura real
-          puede variar. Las plantillas de WhatsApp se calculan con tarifa de
-          marketing. El coste por lead usa solo conversaciones reales.
+          Estimación con precios de lista de Anthropic, Meta y el plan de Kapso
+          configurado (prorrateado al período). La factura real puede variar.
+          Las plantillas de WhatsApp se calculan con tarifa de marketing y el
+          costo por lead usa solo conversaciones reales.
         </HelpTip>
       }
     >
-      <div className="grid gap-5 px-5 py-4 sm:grid-cols-3">
+      <div className="grid gap-5 px-5 py-4 sm:grid-cols-2 xl:grid-cols-4">
         <div className="flex min-w-0 flex-col gap-1">
           <p className="text-[13px] text-muted-foreground">Total estimado</p>
           <p className="font-heading text-2xl font-semibold tracking-tight tabular-nums">
@@ -111,6 +137,88 @@ export function SpendCard({ spend }: { spend: CompanyMetrics["spend"] }) {
             </p>
           ) : null}
         </div>
+
+        <div className="flex min-w-0 flex-col gap-1">
+          <div className="flex items-center gap-2">
+            <p className="text-[13px] text-muted-foreground">Kapso</p>
+            <StatusPill
+              tone={kapsoStatusTone(kapso.status)}
+              className="px-2 py-0.5 text-[11px]"
+            >
+              Plan {kapso.label}
+            </StatusPill>
+          </div>
+          <p className="font-heading text-2xl font-semibold tracking-tight tabular-nums">
+            {formatUsd(kapso.rangeUsd)}
+          </p>
+          <p className="text-xs text-muted-foreground tabular-nums">
+            Base: {formatUsd(kapso.monthlyPriceUsd)}/mes ·{" "}
+            {formatCount(kapso.monthlyMessageLimit)} msgs
+          </p>
+          {kapso.overageMessages > 0 ? (
+            <p className="text-xs font-medium text-destructive tabular-nums">
+              +{formatCount(kapso.overageMessages)} excedente
+              {kapso.overageUsd > 0 ? ` (${formatUsd(kapso.overageUsd)})` : ""}
+            </p>
+          ) : null}
+        </div>
+      </div>
+
+      {/* Dedicated monthly Kapso usage bar */}
+      <div
+        className={cn(
+          "flex flex-col gap-2.5 px-5 py-4",
+          kapso.status === "critical" && "bg-destructive/5",
+          kapso.status === "warning" && "bg-amber-500/5",
+        )}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-sm font-medium">Consumo mensual de Kapso</p>
+            <span className="text-xs text-muted-foreground">
+              Plan {kapso.label}
+            </span>
+          </div>
+          <p
+            className={cn(
+              "text-xs font-medium tabular-nums",
+              kapso.status === "critical"
+                ? "text-destructive"
+                : kapso.status === "warning"
+                  ? "text-amber-600 dark:text-amber-400"
+                  : "text-foreground",
+            )}
+          >
+            {formatCount(kapso.currentMonthMessages)} /{" "}
+            {formatCount(kapso.monthlyMessageLimit)} mensajes este mes (
+            {formatPercent(kapso.usageRatio)})
+          </p>
+        </div>
+
+        <ProgressPrimitive.Root
+          value={progressPct}
+          max={100}
+          aria-label="Consumo mensual de Kapso"
+        >
+          <ProgressTrack className="h-2">
+            <ProgressIndicator className={indicatorClass} />
+          </ProgressTrack>
+        </ProgressPrimitive.Root>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+          <span className="tabular-nums">
+            {kapso.projectedMonthMessages != null
+              ? `Proyección fin de mes: ~${formatCount(kapso.projectedMonthMessages)} mensajes`
+              : "Proyección mensual disponible al acumular actividad."}
+          </span>
+          <span>
+            {kapso.status === "critical"
+              ? "Cerca o por encima del límite del plan. Evalúa cambiar de plan."
+              : kapso.status === "warning"
+                ? "Superaste el 80 % del límite mensual del plan."
+                : "Estimación basada en mensajes procesados este mes calendario."}
+          </span>
+        </div>
       </div>
 
       <div className="flex flex-col gap-3 px-5 py-3.5">
@@ -131,17 +239,6 @@ export function SpendCard({ spend }: { spend: CompanyMetrics["spend"] }) {
           >
             {open ? "Ocultar detalle por modelo" : "Ver detalle por modelo"}
           </Button>
-          <p
-            className={cn(
-              "text-xs tabular-nums",
-              nearKapsoCap
-                ? "font-medium text-primary"
-                : "text-muted-foreground",
-            )}
-          >
-            Kapso: {formatCount(whatsapp.currentMonthTotalMessages)} mensajes
-            este mes (plan gratis hasta 2.000/mes; suscripción aparte).
-          </p>
         </div>
 
         {open ? (
