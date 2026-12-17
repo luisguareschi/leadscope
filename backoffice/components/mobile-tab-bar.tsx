@@ -13,11 +13,7 @@ import { cn } from "cn";
 export function MobileTabBar() {
   const pathname = usePathname();
   const allItems = useNavItems();
-  // On phones, keep the tab bar to 5 tabs: platform admins reach Empresas from the header switcher.
-  const items =
-    allItems.length > 5
-      ? allItems.filter((item) => item.url !== "/companies")
-      : allItems;
+  const items = allItems.slice(0, 5);
 
   if (isThreadDetailPath(pathname) || items.length === 0) return null;
 

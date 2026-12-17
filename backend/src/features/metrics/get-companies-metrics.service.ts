@@ -1,3 +1,7 @@
+import type {
+  KapsoPlanTier,
+  KapsoUsageStatus,
+} from "../../companies/kapso-plan.js";
 import type { AppContext } from "../../context.js";
 import {
   computeCompanyMetrics,
@@ -31,6 +35,14 @@ export type CompaniesMetrics = {
     daysSinceLastUpload: number | null;
     spendUsd: number;
     anthropicUsd: number | null;
+    kapso: {
+      tier: KapsoPlanTier;
+      label: string;
+      currentMonthMessages: number;
+      monthlyMessageLimit: number;
+      usageRatio: number;
+      status: KapsoUsageStatus;
+    };
   }[];
 };
 
@@ -79,6 +91,14 @@ function toRow(company: MetricsCompany, metrics: CompanyMetrics) {
     daysSinceLastUpload: metrics.knowledge.daysSinceLastUpload,
     spendUsd: metrics.spend.totalUsd,
     anthropicUsd: metrics.spend.anthropic.usd,
+    kapso: {
+      tier: metrics.spend.kapso.tier,
+      label: metrics.spend.kapso.label,
+      currentMonthMessages: metrics.spend.kapso.currentMonthMessages,
+      monthlyMessageLimit: metrics.spend.kapso.monthlyMessageLimit,
+      usageRatio: metrics.spend.kapso.usageRatio,
+      status: metrics.spend.kapso.status,
+    },
   };
 }
 

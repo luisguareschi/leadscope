@@ -1,4 +1,7 @@
-import { upgradeLegacyConfig } from "../../companies/company-config.js";
+import {
+  parseCompanyConfig,
+  upgradeLegacyConfig,
+} from "../../companies/company-config.js";
 import {
   parseEditableConfig,
   parseSettingsInput,
@@ -28,12 +31,19 @@ async function changeFor(
   if (version.kind === "config") {
     const company = await ctx.db.company.findUniqueOrThrow({
       where: { id: companyId },
-      select: { name: true },
+      select: { name: true, config: true },
     });
-    const config = parseEditableConfig(
-      upgradeLegacyConfig(version.config, company.name),
-      422,
-    );
+    const rawSnapshot =
+      typeof version.config === "object" && version.config !== null
+        ? (version.config as { whatsapp?: { kapsoPlan?: unknown } })
+        : null;
+    const upgraded = upgradeLegacyConfig(version.config, company.name);
+    const config = parseEditableConfig(upgraded, 422);
+    // Preserve current Kapso plan if restoring a legacy snapshot recorded before kapsoPlan existed.
+    if (rawSnapshot?.whatsapp?.kapsoPlan === undefined) {
+      const current = parseCompanyConfig(company.config, company.name);
+      config.whatsapp.kapsoPlan = current.whatsapp.kapsoPlan;
+    }
     await assertKnowledgeLimitsFit(ctx, companyId, config.knowledge, 422);
     return { kind: "config", config };
   }

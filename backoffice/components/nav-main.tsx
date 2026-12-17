@@ -11,6 +11,7 @@ import {
   SidebarMenuItem,
   useSidebar,
 } from "@/components/ui/sidebar";
+import { isNavItemActive } from "@/lib/nav-items";
 
 type NavItem = {
   title: string;
@@ -31,9 +32,7 @@ export function NavMain({ items }: { items: NavItem[] }) {
             <SidebarMenuItem key={item.title}>
               <SidebarMenuButton
                 tooltip={item.title}
-                isActive={
-                  pathname === item.url || pathname.startsWith(`${item.url}/`)
-                }
+                isActive={isNavItemActive(pathname, item.url)}
                 render={
                   <Link
                     href={item.url}

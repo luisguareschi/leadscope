@@ -13,6 +13,7 @@ import {
   TestActions,
   testStatus,
 } from "@/components/integrations/integration-parts";
+import { KapsoPlanPicker } from "@/components/integrations/kapso-plan-picker";
 import { SecretRow } from "@/components/integrations/secret-row";
 import { fromDraft, toDraft } from "@/components/settings/config-draft";
 import { InlineCode, Panel, FieldRow } from "@/components/panel";
@@ -29,6 +30,7 @@ import {
 } from "@/lib/queries";
 import type {
   CompanySettings,
+  KapsoPlan,
   SecretStatus,
   WhatsappHistorySyncResult,
 } from "@/lib/types";
@@ -219,6 +221,46 @@ function HistorySyncRow({ ready }: { ready: boolean }) {
   );
 }
 
+function KapsoPlanRow({ settings }: { settings: CompanySettings }) {
+  const save = useSaveConfig();
+
+  const onSave = (kapsoPlan: KapsoPlan) => {
+    const base = fromDraft(toDraft(settings.config, settings.companyName));
+    return save
+      .mutateAsync({
+        config: {
+          ...base,
+          whatsapp: {
+            ...base.whatsapp,
+            kapsoPlan,
+          },
+        },
+      })
+      .then(
+        () => {
+          toast.success("Plan de Kapso guardado.");
+        },
+        (cause: Error) => {
+          toast.error(cause.message);
+        },
+      );
+  };
+
+  return (
+    <FieldRow
+      label="Plan de Kapso"
+      hint="Se usa para calcular el límite mensual de mensajes, las alertas y el gasto estimado en Métricas."
+    >
+      <KapsoPlanPicker
+        savedPlan={settings.config.whatsapp.kapsoPlan}
+        pending={save.isPending}
+        compact
+        onSave={onSave}
+      />
+    </FieldRow>
+  );
+}
+
 /** Configuración → Integraciones → WhatsApp: what Kapso needs, the test, and the setup guide. */
 export function WhatsappSetupCard({
   secrets,
@@ -301,6 +343,15 @@ export function WhatsappSetupCard({
           secret={webhookSecret}
           generate
           hint="Debe coincidir con la clave secreta del webhook en Kapso."
+        />
+      ) : (
+        <RowSkeleton />
+      )}
+
+      {data ? (
+        <KapsoPlanRow
+          key={`kapso-plan-${data.currentVersions.config ?? "default"}`}
+          settings={data}
         />
       ) : (
         <RowSkeleton />

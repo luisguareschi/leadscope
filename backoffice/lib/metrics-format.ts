@@ -127,6 +127,13 @@ const usdFormat = new Intl.NumberFormat("es", {
   minimumFractionDigits: 2,
   maximumFractionDigits: 2,
 });
+const unitUsdFormat = new Intl.NumberFormat("es", {
+  style: "currency",
+  currency: "USD",
+  currencyDisplay: "code",
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 4,
+});
 const dayFormat = new Intl.DateTimeFormat("es", {
   day: "numeric",
   month: "short",
@@ -152,6 +159,12 @@ export function formatPercent(rate: number | null): string {
 export function formatUsd(amount: number | null): string {
   if (amount == null) return "—";
   return usdFormat.format(amount);
+}
+
+/** Formats small per-unit rates (e.g. $0.002/msg) without rounding down to 0,00 USD. */
+export function formatUnitUsd(amount: number | null): string {
+  if (amount == null) return "—";
+  return unitUsdFormat.format(amount);
 }
 
 /** `45 min`, `3 h 20 min`, `2 d 4 h`. */

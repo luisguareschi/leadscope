@@ -1,6 +1,7 @@
 import cors from "cors";
 import express, { type Express, type RequestHandler } from "express";
 import type { AppContext } from "./context.js";
+import { adminRoutes } from "./features/admin/admin.routes.js";
 import { assistantTestRoutes } from "./features/assistant-test/assistant-test.routes.js";
 import { companiesRoutes } from "./features/companies/companies.routes.js";
 import { formLeadsRoutes } from "./features/form-leads/form-leads.routes.js";
@@ -85,6 +86,7 @@ export function createApp(ctx: AppContext): Express {
   backoffice.use("/assistant-test", company, assistantTestRoutes(ctx));
   backoffice.use("/metrics", metricsRoutes(ctx));
   backoffice.use("/companies", requirePlatformAdmin(ctx), companiesRoutes(ctx));
+  backoffice.use("/admin", requirePlatformAdmin(ctx), adminRoutes(ctx));
   app.use("/internal", backoffice);
 
   app.use(errorHandler(ctx));

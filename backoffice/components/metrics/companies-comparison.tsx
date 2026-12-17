@@ -128,6 +128,17 @@ function CompanyCard({
           value={formatDaysAgo(row.daysSinceLastUpload)}
         />
         <Stat label="Gasto" value={formatUsd(row.spendUsd)} />
+        {row.kapso ? (
+          <Stat
+            label={`Kapso (${row.kapso.label})`}
+            value={`${formatCount(row.kapso.currentMonthMessages)} / ${formatCount(row.kapso.monthlyMessageLimit)} (${Math.round(row.kapso.usageRatio * 100)}%)`}
+            className={cn(
+              row.kapso.status === "critical" && "font-medium text-destructive",
+              row.kapso.status === "warning" &&
+                "font-medium text-amber-600 dark:text-amber-400",
+            )}
+          />
+        ) : null}
       </span>
     </>
   );
@@ -230,23 +241,20 @@ export function CompaniesComparison({
                   />
                 ))}
               </ul>
-              <div className="max-md:hidden">
-                <Table className="min-w-[66rem]">
+              <div className="overflow-x-auto max-md:hidden">
+                <Table className="min-w-[64rem]">
                   <TableHeader>
                     <TableRow>
                       <TableHead>Empresa</TableHead>
-                      <TableHead className="text-right">Leads nuevos</TableHead>
-                      <TableHead className="text-right">Calificados</TableHead>
-                      <TableHead className="text-right">Contactados</TableHead>
-                      <TableHead className="text-right">
-                        Tiempo hasta contactar
-                      </TableHead>
+                      <TableHead className="text-right">Leads</TableHead>
+                      <TableHead className="text-right">Calif.</TableHead>
+                      <TableHead className="text-right">Contact.</TableHead>
+                      <TableHead className="text-right">Mediana</TableHead>
                       <TableHead className="text-right">Sin asesor</TableHead>
                       <TableHead className="text-right">Detenido</TableHead>
                       <TableHead className="text-right">Errores</TableHead>
-                      <TableHead className="text-right">
-                        Última subida
-                      </TableHead>
+                      <TableHead className="text-right">Últ. subida</TableHead>
+                      <TableHead className="text-right">Kapso (mes)</TableHead>
                       <TableHead className="text-right">Gasto</TableHead>
                     </TableRow>
                   </TableHeader>
@@ -328,6 +336,30 @@ export function CompaniesComparison({
                         </TableCell>
                         <TableCell className="text-right">
                           {formatDaysAgo(row.daysSinceLastUpload)}
+                        </TableCell>
+                        <TableCell className="text-right tabular-nums">
+                          {row.kapso ? (
+                            <>
+                              <span
+                                className={cn(
+                                  "block",
+                                  row.kapso.status === "critical" &&
+                                    "font-medium text-destructive",
+                                  row.kapso.status === "warning" &&
+                                    "font-medium text-amber-600 dark:text-amber-400",
+                                )}
+                              >
+                                {formatCount(row.kapso.currentMonthMessages)} /{" "}
+                                {formatCount(row.kapso.monthlyMessageLimit)} (
+                                {Math.round(row.kapso.usageRatio * 100)}%)
+                              </span>
+                              <span className="block text-xs text-muted-foreground">
+                                Plan {row.kapso.label}
+                              </span>
+                            </>
+                          ) : (
+                            "—"
+                          )}
                         </TableCell>
                         <TableCell className="text-right tabular-nums">
                           <span className="block">

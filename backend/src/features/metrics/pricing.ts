@@ -1,3 +1,10 @@
+import {
+  kapsoUsageStatus,
+  resolveKapsoPlan,
+  type KapsoPlan,
+  type KapsoPlanTier,
+  type KapsoUsageStatus,
+} from "../../companies/kapso-plan.js";
 import { localParts } from "./time-zone.js";
 
 /**
@@ -210,4 +217,96 @@ export function whatsappSpend(
 /** Two decimal places. Line items stay unrounded; only the combined total uses this. */
 export function roundUsd(value: number): number {
   return Math.round(value * 100) / 100;
+}
+
+export type KapsoSpendMetrics = {
+  tier: KapsoPlanTier;
+  label: string;
+  monthlyMessageLimit: number;
+  monthlyPriceUsd: number;
+  overagePerMessageUsd: number;
+  currentMonthMessages: number;
+  usageRatio: number;
+  status: KapsoUsageStatus;
+  projectedMonthMessages: number | null;
+  overageMessages: number;
+  overageUsd: number;
+  rangeUsd: number;
+};
+
+export type KapsoSpendInput = {
+  plan?: KapsoPlan | null;
+  currentMonthMessages: number;
+  rangeFrom: string;
+  rangeTo: string;
+  rangeDays: number;
+  todayStr: string;
+};
+
+function daysInCalendarMonth(year: number, month: number): number {
+  return new Date(Date.UTC(year, month, 0)).getUTCDate();
+}
+
+function isExactSingleCalendarMonth(from: string, to: string): boolean {
+  if (from.slice(0, 7) !== to.slice(0, 7)) return false;
+  if (from.slice(8, 10) !== "01") return false;
+  const year = Number(from.slice(0, 4));
+  const month = Number(from.slice(5, 7));
+  return Number(to.slice(8, 10)) === daysInCalendarMonth(year, month);
+}
+
+/**
+ * Estimates Kapso plan usage and monthly/range cost. Fixed monthly base fee applies
+ * directly when the selected range is an exact single calendar month, or prorated by
+ * `rangeDays / 30` otherwise. Overage is computed from the current calendar month's messages.
+ */
+export function kapsoSpend(input: KapsoSpendInput): KapsoSpendMetrics {
+  const plan = resolveKapsoPlan(input.plan);
+  const currentMonthMessages = Math.max(0, input.currentMonthMessages);
+  const usageRatio =
+    plan.monthlyMessageLimit > 0
+      ? currentMonthMessages / plan.monthlyMessageLimit
+      : 0;
+  const status = kapsoUsageStatus(usageRatio);
+  const overageMessages = Math.max(
+    0,
+    currentMonthMessages - plan.monthlyMessageLimit,
+  );
+  const overageUsd = overageMessages * plan.overagePerMessageUsd;
+  const currentMonthKey = input.todayStr.slice(0, 7);
+  const rangeOverlapsCurrentMonth =
+    input.rangeFrom.slice(0, 7) <= currentMonthKey &&
+    input.rangeTo.slice(0, 7) >= currentMonthKey;
+  const appliedOverageUsd = rangeOverlapsCurrentMonth ? overageUsd : 0;
+
+  const rangeUsd =
+    plan.monthlyPriceUsd === 0 && appliedOverageUsd === 0
+      ? 0
+      : isExactSingleCalendarMonth(input.rangeFrom, input.rangeTo)
+        ? plan.monthlyPriceUsd + appliedOverageUsd
+        : plan.monthlyPriceUsd * (input.rangeDays / 30) + appliedOverageUsd;
+
+  const todayYear = Number(input.todayStr.slice(0, 4));
+  const todayMonth = Number(input.todayStr.slice(5, 7));
+  const dayOfMonth = Number(input.todayStr.slice(8, 10));
+  const totalDaysInMonth = daysInCalendarMonth(todayYear, todayMonth);
+  const projectedMonthMessages =
+    dayOfMonth >= 2
+      ? Math.round((currentMonthMessages / dayOfMonth) * totalDaysInMonth)
+      : null;
+
+  return {
+    tier: plan.tier,
+    label: plan.label,
+    monthlyMessageLimit: plan.monthlyMessageLimit,
+    monthlyPriceUsd: plan.monthlyPriceUsd,
+    overagePerMessageUsd: plan.overagePerMessageUsd,
+    currentMonthMessages,
+    usageRatio,
+    status,
+    projectedMonthMessages,
+    overageMessages,
+    overageUsd,
+    rangeUsd,
+  };
 }

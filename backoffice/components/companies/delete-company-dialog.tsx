@@ -22,9 +22,11 @@ import type { CompanySummary } from "@/lib/types";
 export function DeleteCompanyDialog({
   company,
   onClose,
+  onDeleted,
 }: {
-  company: CompanySummary | null;
+  company: Pick<CompanySummary, "id" | "name" | "slug"> | null;
   onClose: () => void;
+  onDeleted?: () => void;
 }) {
   const remove = useDeleteCompany();
   const [typed, setTyped] = useState("");
@@ -66,6 +68,7 @@ export function DeleteCompanyDialog({
                       : undefined,
                   });
                   close();
+                  onDeleted?.();
                 },
                 onError: (error) => toast.error(error.message),
               },

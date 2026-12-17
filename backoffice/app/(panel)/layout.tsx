@@ -2,6 +2,7 @@
 
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { AppSidebar } from "@/components/app-sidebar";
 import { AssistantTestProvider } from "@/components/assistant-test/assistant-test-provider";
 import { MobileTabBar } from "@/components/mobile-tab-bar";
@@ -13,7 +14,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { cn } from "cn";
 import { ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { isThreadDetailPath } from "@/lib/nav-items";
+import { isAdminPath, isThreadDetailPath } from "@/lib/nav-items";
 import { useMe } from "@/lib/queries";
 import {
   clearActiveCompany,
@@ -35,15 +36,17 @@ export default function PanelLayout({
   children: React.ReactNode;
 }) {
   const { status, signOut, email } = useAuth();
+  const queryClient = useQueryClient();
   const me = useMe();
   const router = useRouter();
   const pathname = usePathname();
   const isThreadDetail = isThreadDetailPath(pathname);
   const adminWithoutCompany =
     me.data?.platformAdmin === true && me.data.company == null;
-  // Empresas is the admin home. Métricas is the other page they can open from there.
   const adminPlatformPage =
-    pathname.startsWith("/companies") || pathname.startsWith("/metrics");
+    isAdminPath(pathname) ||
+    pathname.startsWith("/companies") ||
+    pathname.startsWith("/metrics");
   const staleCompany =
     me.error instanceof ApiError &&
     (me.error.status === 404 ||
@@ -63,7 +66,7 @@ export default function PanelLayout({
 
   useEffect(() => {
     if (adminWithoutCompany && !adminPlatformPage) {
-      router.replace("/companies");
+      router.replace("/admin");
     }
   }, [adminWithoutCompany, adminPlatformPage, router]);
 
@@ -78,13 +81,30 @@ export default function PanelLayout({
         ? undefined
         : { onlyIfLastCompanyId: selection.companyId },
     );
+    if (isAdminPath(pathname)) {
+      // Already in the platform panel: evict all company-scoped queries (keeping only
+      // platform/admin caches) and reset `/internal/me` in place without flashing errors
+      // or wiping active toasts.
+      queryClient.removeQueries({
+        predicate: ({ queryKey }) => {
+          const root = queryKey[0];
+          if (root === "me" || root === "admin" || root === "companies") {
+            return false;
+          }
+          if (root === "metrics" && queryKey[1] !== "own") {
+            return false;
+          }
+          return true;
+        },
+      });
+      void queryClient.resetQueries({ queryKey: ["me"] });
+      return;
+    }
     // A full load drops every cached query of that company.
     window.location.assign(
-      wasSupport || pathname.startsWith("/companies")
-        ? "/companies"
-        : "/threads",
+      wasSupport || pathname.startsWith("/companies") ? "/admin" : "/threads",
     );
-  }, [staleCompany, email, pathname]);
+  }, [staleCompany, email, pathname, queryClient]);
 
   useEffect(() => {
     if (!me.isSuccess || !requestedCompanyFromLocation()) return;

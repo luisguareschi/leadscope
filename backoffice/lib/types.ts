@@ -343,6 +343,46 @@ export type CollectItem = {
 /** Mirrors `MAX_COLLECT_ITEMS` in the backend. */
 export const MAX_COLLECT_ITEMS = 10;
 
+export type KapsoPlanTier = "free" | "pro" | "platform" | "custom";
+
+export type KapsoPlan =
+  | { tier: "free" }
+  | { tier: "pro" }
+  | { tier: "platform" }
+  | {
+      tier: "custom";
+      label: string;
+      monthlyMessageLimit: number;
+      monthlyPriceUsd: number;
+      overagePerMessageUsd: number;
+    };
+
+export type KapsoUsageStatus = "ok" | "warning" | "critical";
+
+export type KapsoSpendMetrics = {
+  tier: KapsoPlanTier;
+  label: string;
+  monthlyMessageLimit: number;
+  monthlyPriceUsd: number;
+  overagePerMessageUsd: number;
+  currentMonthMessages: number;
+  usageRatio: number;
+  status: KapsoUsageStatus;
+  projectedMonthMessages: number | null;
+  overageMessages: number;
+  overageUsd: number;
+  rangeUsd: number;
+};
+
+export type KapsoUsageSummary = {
+  tier: KapsoPlanTier;
+  label: string;
+  currentMonthMessages: number;
+  monthlyMessageLimit: number;
+  usageRatio: number;
+  status: KapsoUsageStatus;
+};
+
 /** Mirrors the backend's `CompanyConfig` (companies/company-config.ts). */
 export type CompanyConfig = {
   /** The assistant's own name, e.g. "Almira". Empty: it has none. The company's is `companyName`. */
@@ -379,6 +419,7 @@ export type CompanyConfig = {
       language: string;
       bodyPreview: string;
     } | null;
+    kapsoPlan?: KapsoPlan;
   };
   stages: StageConfig[];
   followUp: {
@@ -647,6 +688,7 @@ export type CompanyMetrics = {
       testCalls: number;
       byModel: ModelSpend[];
       unpricedModels: string[];
+      billedByPlatform?: boolean;
     };
     whatsapp: {
       usd: number;
@@ -656,6 +698,7 @@ export type CompanyMetrics = {
       billableServiceMessages: number;
       currentMonthTotalMessages: number;
     };
+    kapso?: KapsoSpendMetrics;
     totalUsd: number;
     projectedMonthlyUsd: number | null;
     perLeadUsd: number | null;
@@ -684,6 +727,7 @@ export type CompaniesMetrics = {
     daysSinceLastUpload: number | null;
     spendUsd: number;
     anthropicUsd: number | null;
+    kapso?: KapsoUsageSummary;
   }[];
 };
 
@@ -770,4 +814,304 @@ export type PushTestResult = {
   sent: number;
   failed: number;
   removed: number;
+};
+
+/* -------------------------------------------------------------------------- */
+/* Superadmin Platform Dashboard (`/internal/admin/*`)                         */
+/* -------------------------------------------------------------------------- */
+
+export type ClientBillingStatus = "active" | "trial" | "paused" | "cancelled";
+export type ClientChargeKind =
+  "subscription" | "anthropic_reimbursement" | "one_time";
+export type ClientChargeStatus = "pending" | "paid" | "waived";
+export type MonthPaymentStatus =
+  "paid" | "pending" | "overdue" | "waived" | "none";
+
+export type PlatformCostCategory =
+  "infrastructure" | "ai" | "messaging" | "domain" | "software" | "other";
+
+export type PlatformCostFrequency = "monthly" | "yearly" | "one_time";
+
+export type AdminAlertKind =
+  | "assistant_paused"
+  | "integration_error"
+  | "kapso_near_limit"
+  | "stale_knowledge"
+  | "overdue_charge";
+
+export type AdminAlert = {
+  kind: AdminAlertKind;
+  severity: "warning" | "error";
+  companyId: string;
+  companyName: string;
+  message: string;
+};
+
+export type AdminMonthlyFinancePoint = {
+  month: string;
+  billedCents: number;
+  collectedCents: number;
+  fixedCostsCents: number;
+  absorbedAnthropicCents: number;
+  totalCostsCents: number;
+  netMarginCents: number;
+};
+
+export type AdminCompanyRow = {
+  id: string;
+  name: string;
+  slug: string;
+  createdAt: string;
+  archivedAt: string | null;
+  assistantPaused: boolean;
+  assistantPausedAt: string | null;
+  assistantPausedByEmail: string | null;
+  activeOperators: number;
+  totalOperators: number;
+  integrations: {
+    whatsapp: boolean;
+    anthropic: boolean;
+    hubspot: "enabled" | "disabled" | "unconfigured" | boolean;
+    knowledgeFiles: number;
+  };
+  kapso: KapsoUsageSummary;
+  billing: {
+    configured: boolean;
+    monthlyFeeCents: number;
+    status: ClientBillingStatus;
+    anthropicPaidByPlatform: boolean;
+    monthPaymentStatus: MonthPaymentStatus;
+    monthAmountCents: number;
+  };
+};
+
+export type AdminOverview = {
+  month: string;
+  currentMonth: string;
+  kpis: {
+    activeCompanies: number;
+    archivedCompanies: number;
+    totalActiveOperators: number;
+    mrrCents: number;
+    billedCents: number;
+    collectedCents: number;
+    pendingCents: number;
+    overdueCents: number;
+    overdueCount: number;
+    fixedCostsCents: number;
+    absorbedAnthropicCents: number;
+    totalCostsCents: number;
+    netMarginCents: number;
+  };
+  alerts: AdminAlert[];
+  monthlyHistory: AdminMonthlyFinancePoint[];
+  companies: AdminCompanyRow[];
+};
+
+export type CompanyBillingProfileDto = {
+  configured?: boolean;
+  monthlyFeeCents: number;
+  billingDay: number;
+  billingStartMonth: string | null;
+  status: ClientBillingStatus;
+  anthropicPaidByPlatform: boolean;
+  notes: string | null;
+};
+
+export type ClientChargeDto = {
+  /** Null or prefixed when synthesized from a company's billing profile before being recorded. */
+  id: string | null;
+  companyId: string;
+  companyName?: string;
+  companySlug?: string;
+  month: string;
+  kind: ClientChargeKind;
+  description: string;
+  amountCents: number;
+  status: ClientChargeStatus;
+  overdue?: boolean;
+  effectiveStatus?: MonthPaymentStatus;
+  synthetic?: boolean;
+  dueDate: string | null;
+  paidAt: string | null;
+  paymentMethod: string | null;
+  notes: string | null;
+  createdAt?: string;
+  updatedAt?: string;
+};
+
+export type AdminAuditEntryDto = {
+  id: string;
+  companyId: string | null;
+  companySlug: string;
+  companyName?: string | null;
+  adminEmail: string;
+  action: string;
+  status: number | null;
+  createdAt: string;
+};
+
+export type AdminCompanyDetail = {
+  company: {
+    id: string;
+    name: string;
+    slug: string;
+    createdAt: string;
+    archivedAt: string | null;
+    assistantPaused: boolean;
+    assistantPausedAt: string | null;
+    assistantPausedByEmail: string | null;
+    whatsappPhoneNumberId: string | null;
+    hubspotEnabled: boolean;
+  };
+  integrations: {
+    whatsapp: boolean;
+    anthropic: boolean;
+    hubspot: "enabled" | "disabled" | "unconfigured" | boolean;
+    formLead: boolean;
+    knowledgeFiles: number;
+    lastKnowledgeUploadAt: string | null;
+  };
+  kapsoPlan: KapsoPlan;
+  kapsoUsage: {
+    tier: KapsoPlanTier;
+    label: string;
+    monthlyMessageLimit: number;
+    monthlyPriceUsd: number;
+    overagePerMessageUsd: number;
+    currentMonthMessages: number;
+    usageRatio: number;
+    status: KapsoUsageStatus;
+    projectedMonthMessages: number | null;
+  };
+  billingProfile: CompanyBillingProfileDto | null;
+  charges: ClientChargeDto[];
+  quickStats: {
+    leadsLast30d: number;
+    unassignedToContact: number;
+    needsHuman: number;
+    anthropicUsdLast30d: number | null;
+    anthropicUsdCurrentMonth: number | null;
+  };
+  recentAudit: AdminAuditEntryDto[];
+};
+
+export type AdminUserRow = {
+  id: string;
+  companyId: string;
+  companyName: string;
+  companySlug: string;
+  companyArchived: boolean;
+  email: string;
+  hasLogin: boolean;
+  confirmed: boolean;
+  lastSignInAt: string | null;
+  platformAdmin: boolean;
+  archivedAt: string | null;
+  invitedAt: string | null;
+  inviteError: string | null;
+  createdAt: string;
+};
+
+export type AdminBillingMonthResponse = {
+  month: string;
+  summary: {
+    mrrCents: number;
+    billedCents: number;
+    collectedCents: number;
+    pendingCents: number;
+    overdueCents: number;
+    overdueCount: number;
+    paidCount: number;
+    pendingCount: number;
+  };
+  charges: ClientChargeDto[];
+  monthlyHistory: AdminMonthlyFinancePoint[];
+};
+
+export type PlatformCostDto = {
+  id: string;
+  name: string;
+  category: PlatformCostCategory;
+  frequency: PlatformCostFrequency;
+  amountCents: number;
+  monthlyEquivalentCents?: number;
+  startMonth: string;
+  endMonth: string | null;
+  notes: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type AbsorbedAnthropicRow = {
+  companyId: string;
+  companyName: string;
+  companySlug: string;
+  calls: number;
+  usdCents: number;
+};
+
+export type AdminCostsMonthResponse = {
+  month: string;
+  summary: {
+    fixedCostsCents: number;
+    absorbedAnthropicCents: number;
+    totalCostsCents: number;
+  };
+  activeCosts: PlatformCostDto[];
+  allCosts: PlatformCostDto[];
+  absorbedAnthropic: AbsorbedAnthropicRow[];
+};
+
+export type CreateClientChargeInput = {
+  companyId: string;
+  month: string;
+  kind: ClientChargeKind;
+  description: string;
+  amountCents: number;
+  status?: ClientChargeStatus;
+  dueDate?: string | null;
+  paidAt?: string | null;
+  paymentMethod?: string | null;
+  notes?: string | null;
+};
+
+export type UpdateClientChargeInput = {
+  description?: string;
+  amountCents?: number;
+  status?: ClientChargeStatus;
+  dueDate?: string | null;
+  paidAt?: string | null;
+  paymentMethod?: string | null;
+  notes?: string | null;
+};
+
+export type MarkCompanyPaidInput = {
+  month: string;
+  kind?: "subscription" | "anthropic_reimbursement";
+  amountCents?: number;
+  paymentMethod?: string | null;
+  notes?: string | null;
+  paidAt?: string | null;
+};
+
+export type CreatePlatformCostInput = {
+  name: string;
+  category: PlatformCostCategory;
+  frequency: PlatformCostFrequency;
+  amountCents: number;
+  startMonth: string;
+  endMonth?: string | null;
+  notes?: string | null;
+};
+
+export type UpdatePlatformCostInput = {
+  name?: string;
+  category?: PlatformCostCategory;
+  frequency?: PlatformCostFrequency;
+  amountCents?: number;
+  startMonth?: string;
+  endMonth?: string | null;
+  notes?: string | null;
+  effectiveFromMonth?: string;
 };

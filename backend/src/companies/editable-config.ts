@@ -11,6 +11,7 @@ import { HttpError } from "../lib/http-error.js";
 import {
   DEFAULT_FOLLOW_UP,
   DEFAULT_INACTIVITY,
+  DEFAULT_KAPSO_PLAN,
   DEFAULT_POST_WINDOW_FOLLOW_UP,
   DEFAULT_UNAVAILABLE_MESSAGE,
   MAX_COLLECT_ITEMS,
@@ -236,6 +237,27 @@ export const editableConfigSchema = z.strictObject({
         bodyPreview: optional(1_024),
       })
       .nullable(),
+    kapsoPlan: z
+      .discriminatedUnion("tier", [
+        z.strictObject({ tier: z.literal("free") }),
+        z.strictObject({ tier: z.literal("pro") }),
+        z.strictObject({ tier: z.literal("platform") }),
+        z.strictObject({
+          tier: z.literal("custom"),
+          label: required(60),
+          monthlyMessageLimit: integer(1, 100_000_000),
+          monthlyPriceUsd: z
+            .number()
+            .min(0, "El mínimo es 0.")
+            .max(100_000, "El máximo es 100.000."),
+          overagePerMessageUsd: z
+            .number()
+            .min(0, "El mínimo es 0.")
+            .max(1, "El máximo es 1.")
+            .default(0),
+        }),
+      ])
+      .default(DEFAULT_KAPSO_PLAN),
   }),
   stages: z
     .array(

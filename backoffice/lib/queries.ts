@@ -17,16 +17,28 @@ import {
   pinOperatorCompany,
 } from "./support";
 import type {
+  AdminAuditEntryDto,
+  AdminBillingMonthResponse,
+  AdminCompanyDetail,
+  AdminCostsMonthResponse,
+  AdminOverview,
+  AdminUserRow,
   Assignee,
   AssistantStatus,
   AuthUserRemoval,
   ChatMessage,
+  ClientChargeDto,
+  CompanyBillingProfileDto,
+  CreateClientChargeInput,
+  CreatePlatformCostInput,
+  KapsoPlan,
   KnowledgeFile,
   KnowledgeFolder,
   KnowledgeList,
   KnowledgeVisibility,
   LeadField,
   LeadStage,
+  MarkCompanyPaidInput,
   CompaniesList,
   CompanyConfig,
   CompanyListStatus,
@@ -38,6 +50,7 @@ import type {
   Me,
   Operator,
   OperatorWrite,
+  PlatformCostDto,
   SettingsOptions,
   PromptPreview,
   SecretName,
@@ -65,6 +78,8 @@ import type {
   PushTestResult,
   TestTurnRequest,
   TestTurnResponse,
+  UpdateClientChargeInput,
+  UpdatePlatformCostInput,
   UpdateThreadLeadInput,
 } from "./types";
 
@@ -708,6 +723,7 @@ export function useCreateCompany() {
       }),
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: ["me"] });
+      void client.invalidateQueries({ queryKey: ["admin"] });
       return client.invalidateQueries({ queryKey: ["companies"] });
     },
   });
@@ -730,6 +746,7 @@ export function useCompanyAction() {
       ),
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: ["me"] });
+      void client.invalidateQueries({ queryKey: ["admin"] });
       return client.invalidateQueries({ queryKey: ["companies"] });
     },
   });
@@ -752,6 +769,7 @@ export function useDeleteCompany() {
       }),
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: ["me"] });
+      void client.invalidateQueries({ queryKey: ["admin"] });
       return client.invalidateQueries({ queryKey: ["companies"] });
     },
   });
@@ -778,6 +796,7 @@ function useOperatorMutation<TInput, TResult>(
     mutationFn: (input: TInput) => request(api, input),
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: ["me"] });
+      void client.invalidateQueries({ queryKey: ["admin"] });
       return client.invalidateQueries({ queryKey: ["companies"] });
     },
   });
@@ -870,6 +889,8 @@ function useSettingsMutation<T>(
       // The company's name also shows in the sidebar, the support bar, and Empresas.
       void client.invalidateQueries({ queryKey: ["me"] });
       void client.invalidateQueries({ queryKey: ["companies"] });
+      void client.invalidateQueries({ queryKey: ["metrics"] });
+      void client.invalidateQueries({ queryKey: ["admin"] });
       void client.invalidateQueries({ queryKey: ["whatsapp", "templates"] });
       return client.invalidateQueries({ queryKey: ["settings"] });
     },
@@ -1015,6 +1036,7 @@ export function useSetAssistantPaused() {
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: ["me"] });
       void client.invalidateQueries({ queryKey: ["companies"] });
+      void client.invalidateQueries({ queryKey: ["admin"] });
       return client.invalidateQueries({ queryKey: ["settings"] });
     },
   });
@@ -1041,6 +1063,7 @@ export function useSetCompanyAssistantPaused() {
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: ["me"] });
       void client.invalidateQueries({ queryKey: ["settings"] });
+      void client.invalidateQueries({ queryKey: ["admin"] });
       return client.invalidateQueries({ queryKey: ["companies"] });
     },
   });
@@ -1157,5 +1180,323 @@ export function useSendTestPush() {
         body: JSON.stringify(endpoint ? { endpoint } : {}),
       }),
     onSuccess: () => client.invalidateQueries({ queryKey: ["push"] }),
+  });
+}
+
+/* -------------------------------------------------------------------------- */
+/* Superadmin Platform Dashboard (`/internal/admin/*`)                         */
+/* -------------------------------------------------------------------------- */
+
+export function useAdminOverview(month: string, enabled = true) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["admin", "overview", month],
+    enabled,
+    placeholderData: keepPreviousData,
+    queryFn: () =>
+      api<AdminOverview>(withQuery("/internal/admin/overview", { month })),
+  });
+}
+
+export function useAdminCompanyDetail(companyId: string, enabled = true) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["admin", "company", companyId],
+    enabled: enabled && Boolean(companyId),
+    queryFn: () =>
+      api<AdminCompanyDetail>(`/internal/admin/companies/${companyId}`),
+    retry: (count, error) =>
+      !(error instanceof ApiError && error.status === 404) && count < 2,
+  });
+}
+
+export function useAdminCompanyMetrics(
+  params: { companyId: string; from?: string; to?: string },
+  enabled = true,
+) {
+  const api = useApi();
+  const { companyId, from, to } = params;
+  return useQuery({
+    queryKey: ["metrics", "admin", companyId, from, to],
+    enabled: enabled && Boolean(companyId),
+    queryFn: () =>
+      api<CompanyMetrics>(
+        withQuery(`/internal/admin/companies/${companyId}/metrics`, {
+          from,
+          to,
+        }),
+      ),
+  });
+}
+
+export function useUpdateAdminCompanyKapsoPlan(companyId: string) {
+  const api = useApi();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (kapsoPlan: KapsoPlan) =>
+      api<{ kapsoPlan: KapsoPlan }>(
+        `/internal/admin/companies/${companyId}/kapso-plan`,
+        {
+          method: "PUT",
+          body: JSON.stringify({ kapsoPlan }),
+        },
+      ),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ["admin"] });
+      void client.invalidateQueries({ queryKey: ["metrics"] });
+      void client.invalidateQueries({ queryKey: ["settings"] });
+    },
+  });
+}
+
+export function useUpdateAdminCompanyBilling(companyId: string) {
+  const api = useApi();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (profile: Omit<CompanyBillingProfileDto, "configured">) =>
+      api<{ billingProfile: CompanyBillingProfileDto }>(
+        `/internal/admin/companies/${companyId}/billing`,
+        {
+          method: "PUT",
+          body: JSON.stringify(profile),
+        },
+      ),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ["admin"] });
+      void client.invalidateQueries({ queryKey: ["metrics"] });
+    },
+  });
+}
+
+export function useAdminUsers(
+  filters: {
+    search?: string;
+    companyId?: string;
+    status: "active" | "archived" | "all";
+  },
+  enabled = true,
+) {
+  const api = useApi();
+  return useQuery({
+    queryKey: [
+      "admin",
+      "users",
+      filters.status,
+      filters.companyId ?? "",
+      filters.search ?? "",
+    ],
+    enabled,
+    placeholderData: keepPreviousData,
+    queryFn: () =>
+      api<{ users: AdminUserRow[] }>(
+        withQuery("/internal/admin/users", {
+          search: filters.search?.trim() || undefined,
+          companyId: filters.companyId || undefined,
+          status: filters.status,
+        }),
+      ),
+  });
+}
+
+/** Global operator mutations for `/admin/users` (where companyId varies per row). */
+export function useAdminAddOperator() {
+  return useOperatorMutation(
+    (api, input: { companyId: string; email: string }) =>
+      api<OperatorWrite>(`/internal/companies/${input.companyId}/operators`, {
+        method: "POST",
+        body: JSON.stringify({ email: input.email }),
+      }),
+  );
+}
+
+export function useAdminResendInvite() {
+  return useOperatorMutation(
+    (api, input: { companyId: string; operatorId: string }) =>
+      api<OperatorWrite>(
+        `/internal/companies/${input.companyId}/operators/${input.operatorId}/invite`,
+        { method: "POST" },
+      ),
+  );
+}
+
+export function useAdminOperatorArchive() {
+  return useOperatorMutation(
+    (
+      api,
+      input: {
+        companyId: string;
+        operatorId: string;
+        action: "archive" | "restore";
+      },
+    ) =>
+      api<{ operator: Operator }>(
+        `/internal/companies/${input.companyId}/operators/${input.operatorId}/${input.action}`,
+        { method: "POST" },
+      ),
+  );
+}
+
+export function useAdminDeleteOperator() {
+  return useOperatorMutation(
+    (api, input: { companyId: string; operatorId: string }) =>
+      api<{ authUser: AuthUserRemoval }>(
+        `/internal/companies/${input.companyId}/operators/${input.operatorId}`,
+        { method: "DELETE" },
+      ),
+  );
+}
+
+export function useAdminBilling(month: string, enabled = true) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["admin", "billing", month],
+    enabled,
+    placeholderData: keepPreviousData,
+    queryFn: () =>
+      api<AdminBillingMonthResponse>(
+        withQuery("/internal/admin/billing", { month }),
+      ),
+  });
+}
+
+export function useCreateClientCharge() {
+  const api = useApi();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: CreateClientChargeInput) =>
+      api<{ charge: ClientChargeDto }>("/internal/admin/billing/charges", {
+        method: "POST",
+        body: JSON.stringify(input),
+      }),
+    onSuccess: () => client.invalidateQueries({ queryKey: ["admin"] }),
+  });
+}
+
+export function useUpdateClientCharge() {
+  const api = useApi();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      chargeId,
+      patch,
+    }: {
+      chargeId: string;
+      patch: UpdateClientChargeInput;
+    }) =>
+      api<{ charge: ClientChargeDto }>(
+        `/internal/admin/billing/charges/${chargeId}`,
+        {
+          method: "PATCH",
+          body: JSON.stringify(patch),
+        },
+      ),
+    onSuccess: () => client.invalidateQueries({ queryKey: ["admin"] }),
+  });
+}
+
+export function useMarkCompanyPaid() {
+  const api = useApi();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      companyId,
+      ...body
+    }: MarkCompanyPaidInput & { companyId: string }) =>
+      api<{ charge: ClientChargeDto }>(
+        `/internal/admin/billing/companies/${companyId}/mark-paid`,
+        {
+          method: "POST",
+          body: JSON.stringify(body),
+        },
+      ),
+    onSuccess: () => client.invalidateQueries({ queryKey: ["admin"] }),
+  });
+}
+
+export function useDeleteClientCharge() {
+  const api = useApi();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (chargeId: string) =>
+      api<void>(`/internal/admin/billing/charges/${chargeId}`, {
+        method: "DELETE",
+      }),
+    onSuccess: () => client.invalidateQueries({ queryKey: ["admin"] }),
+  });
+}
+
+export function useAdminCosts(month: string, enabled = true) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["admin", "costs", month],
+    enabled,
+    placeholderData: keepPreviousData,
+    queryFn: () =>
+      api<AdminCostsMonthResponse>(
+        withQuery("/internal/admin/costs", { month }),
+      ),
+  });
+}
+
+export function useCreatePlatformCost() {
+  const api = useApi();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: CreatePlatformCostInput) =>
+      api<{ cost: PlatformCostDto }>("/internal/admin/costs", {
+        method: "POST",
+        body: JSON.stringify(input),
+      }),
+    onSuccess: () => client.invalidateQueries({ queryKey: ["admin"] }),
+  });
+}
+
+export function useUpdatePlatformCost() {
+  const api = useApi();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      costId,
+      patch,
+    }: {
+      costId: string;
+      patch: UpdatePlatformCostInput;
+    }) =>
+      api<{ cost: PlatformCostDto }>(`/internal/admin/costs/${costId}`, {
+        method: "PATCH",
+        body: JSON.stringify(patch),
+      }),
+    onSuccess: () => client.invalidateQueries({ queryKey: ["admin"] }),
+  });
+}
+
+export function useDeletePlatformCost() {
+  const api = useApi();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (costId: string) =>
+      api<void>(`/internal/admin/costs/${costId}`, {
+        method: "DELETE",
+      }),
+    onSuccess: () => client.invalidateQueries({ queryKey: ["admin"] }),
+  });
+}
+
+export function useAdminAudit(
+  params: { companyId?: string; limit?: number },
+  enabled = true,
+) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["admin", "audit", params.companyId ?? "", params.limit ?? 50],
+    enabled,
+    placeholderData: keepPreviousData,
+    queryFn: () =>
+      api<{ entries: AdminAuditEntryDto[] }>(
+        withQuery("/internal/admin/audit", {
+          companyId: params.companyId || undefined,
+          limit: params.limit ? String(params.limit) : undefined,
+        }),
+      ),
   });
 }
