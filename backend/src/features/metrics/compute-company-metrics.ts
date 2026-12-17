@@ -4,10 +4,12 @@ import { isSystemStage } from "../../engine/stages.js";
 import type { Prisma } from "../../generated/prisma/client.js";
 import type { MetricsRange } from "./metrics-range.js";
 import {
+  kapsoSpend,
   mergeAnthropicSpend,
   roundUsd,
   whatsappSpend,
   type DetailedAnthropicSpend,
+  type KapsoSpendMetrics,
   type ModelUsage,
   type WhatsappSpend,
 } from "./pricing.js";
@@ -146,6 +148,7 @@ export type CompanyMetrics = {
   spend: {
     anthropic: DetailedAnthropicSpend;
     whatsapp: WhatsappSpend & { currentMonthTotalMessages: number };
+    kapso: KapsoSpendMetrics;
     totalUsd: number;
     projectedMonthlyUsd: number | null;
     perLeadUsd: number | null;
@@ -670,13 +673,31 @@ export async function computeCompanyMetrics(
     ),
     currentMonthTotalMessages,
   };
-  const rawTotalUsd = (anthropic.usd ?? 0) + whatsapp.usd;
+  const kapso = kapsoSpend({
+    plan: config.whatsapp.kapsoPlan,
+    currentMonthMessages: currentMonthTotalMessages,
+    rangeFrom: range.from,
+    rangeTo: range.to,
+    rangeDays: range.days,
+    todayStr,
+  });
+  const variableUsd = (anthropic.usd ?? 0) + whatsapp.usd;
+  const rawTotalUsd = variableUsd + kapso.rangeUsd;
   const totalUsd = roundUsd(rawTotalUsd);
   const elapsedDays = elapsedCalendarDays(range.from, range.to, todayStr);
+  const projectedOverageUsd =
+    kapso.projectedMonthMessages !== null
+      ? Math.max(0, kapso.projectedMonthMessages - kapso.monthlyMessageLimit) *
+        kapso.overagePerMessageUsd
+      : kapso.overageUsd;
   const projectedMonthlyUsd =
     elapsedDays < MIN_DAYS_FOR_PROJECTION
       ? null
-      : roundUsd((rawTotalUsd / elapsedDays) * 30);
+      : roundUsd(
+          (variableUsd / elapsedDays) * 30 +
+            kapso.monthlyPriceUsd +
+            projectedOverageUsd,
+        );
 
   return {
     company: {
@@ -763,10 +784,13 @@ export async function computeCompanyMetrics(
     spend: {
       anthropic,
       whatsapp,
+      kapso,
       totalUsd,
       projectedMonthlyUsd,
       perLeadUsd:
-        leads > 0 ? ((anthropic.realUsd ?? 0) + whatsapp.usd) / leads : null,
+        leads > 0
+          ? ((anthropic.realUsd ?? 0) + whatsapp.usd + kapso.rangeUsd) / leads
+          : null,
       anthropicPerLeadUsd:
         leads > 0 && anthropic.realUsd !== null
           ? anthropic.realUsd / leads
