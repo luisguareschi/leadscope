@@ -5,6 +5,27 @@ import {
   STAGE_COLORS,
   type StageConfig,
 } from "../engine/stages.js";
+import {
+  DEFAULT_KAPSO_PLAN,
+  KAPSO_PLAN_PRESETS,
+  KAPSO_PLAN_TIERS,
+  kapsoPlanSchema,
+  resolveKapsoPlan,
+  type KapsoPlan,
+  type KapsoPlanTier,
+  type ResolvedKapsoPlan,
+} from "./kapso-plan.js";
+
+export {
+  DEFAULT_KAPSO_PLAN,
+  KAPSO_PLAN_PRESETS,
+  KAPSO_PLAN_TIERS,
+  kapsoPlanSchema,
+  resolveKapsoPlan,
+  type KapsoPlan,
+  type KapsoPlanTier,
+  type ResolvedKapsoPlan,
+};
 
 /** Default `messages.unavailable`: what the lead gets when WhatsApp loses their message (Meta 131060). */
 export const DEFAULT_UNAVAILABLE_MESSAGE =
@@ -222,8 +243,10 @@ const configShape = z.object({
         })
         .nullable()
         .default(null),
+      /** Kapso subscription plan for this company's WhatsApp project. */
+      kapsoPlan: kapsoPlanSchema.default(DEFAULT_KAPSO_PLAN),
     })
-    .default({ welcomeTemplate: null }),
+    .default({ welcomeTemplate: null, kapsoPlan: DEFAULT_KAPSO_PLAN }),
   /** Pipeline stages for this company: all 6 system stages plus optional custom stages. */
   stages: z
     .array(stageConfigSchema)

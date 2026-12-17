@@ -52,6 +52,8 @@ model Company {
   settingsVersions       CompanySettingsVersion[]
   leadStageChanges       LeadStageChange[]
   threadNotes            ThreadNote[]
+  billingProfile         CompanyBillingProfile?
+  charges                ClientCharge[]
 }
 
 /// Maps a backoffice login to the one company it belongs to.
@@ -451,4 +453,98 @@ model PushSubscription {
   lastUsedAt DateTime @default(now())
 
   @@index([userEmail])
+}
+
+enum PlatformCostCategory {
+  infrastructure
+  ai
+  messaging
+  domain
+  software
+  other
+}
+
+enum PlatformCostFrequency {
+  monthly
+  yearly
+  one_time
+}
+
+/// Platform operating cost paid by LeadScope (Supabase, Render, domains, email, etc.).
+/// Stored in USD cents with effective month bounds so price changes preserve historical months.
+model PlatformCost {
+  id          String                @id @default(cuid())
+  name        String
+  category    PlatformCostCategory  @default(infrastructure)
+  frequency   PlatformCostFrequency @default(monthly)
+  amountCents Int
+  /// First calendar month (`YYYY-MM`) this cost applies. For `one_time`, the only month.
+  startMonth  String
+  /// Inclusive last calendar month (`YYYY-MM`). Null means ongoing.
+  endMonth    String?
+  notes       String?               @db.Text
+  createdAt   DateTime              @default(now())
+  updatedAt   DateTime              @updatedAt
+
+  @@index([startMonth, endMonth])
+}
+
+enum ClientBillingStatus {
+  active
+  trial
+  paused
+  cancelled
+}
+
+/// Commercial agreement for a client company. Platform admin only.
+model CompanyBillingProfile {
+  id                      String              @id @default(cuid())
+  companyId               String              @unique
+  /// Monthly retainer / license fee in USD cents.
+  monthlyFeeCents         Int                 @default(0)
+  /// Day of the month payment is due (1..28).
+  billingDay              Int                 @default(1)
+  /// First billable month (`YYYY-MM`). Null until billing starts.
+  billingStartMonth       String?
+  status                  ClientBillingStatus @default(active)
+  /// True when the platform absorbs this client's Anthropic API spend out of the monthly fee.
+  anthropicPaidByPlatform Boolean             @default(false)
+  notes                   String?             @db.Text
+  createdAt               DateTime            @default(now())
+  updatedAt               DateTime            @updatedAt
+  company                 Company             @relation(fields: [companyId], references: [id], onDelete: Cascade)
+}
+
+enum ClientChargeKind {
+  subscription
+  one_time
+}
+
+enum ClientChargeStatus {
+  pending
+  paid
+  waived
+}
+
+/// A monthly subscription charge or one-time charge (setup, extra hours) billed to a client company.
+model ClientCharge {
+  id            String             @id @default(cuid())
+  companyId     String
+  /// Calendar month (`YYYY-MM`) this charge belongs to.
+  month         String
+  kind          ClientChargeKind   @default(subscription)
+  description   String             @default("Abono mensual")
+  amountCents   Int
+  status        ClientChargeStatus @default(pending)
+  dueDate       DateTime?
+  paidAt        DateTime?
+  paymentMethod String?
+  notes         String?            @db.Text
+  createdAt     DateTime           @default(now())
+  updatedAt     DateTime           @updatedAt
+  company       Company            @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, month], map: "ClientCharge_companyId_month_subscription_key", where: { kind: "subscription" })
+  @@index([month, status])
+  @@index([companyId, month])
 }
