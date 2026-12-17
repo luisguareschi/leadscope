@@ -267,6 +267,12 @@ export async function getAdminOverview(
   const absorbedCentsMap = new Map(
     absorbedByMonth.map((entry) => [entry.month, entry.totalCents]),
   );
+  const absorbedByCompanyByMonth = new Map(
+    absorbedByMonth.map((entry) => [
+      entry.month,
+      new Map(entry.rows.map((row) => [row.companyId, row.cents])),
+    ]),
+  );
   const totalOpMap = new Map(
     operatorCounts.map((row) => [row.companyId, row._count._all]),
   );
@@ -307,6 +313,7 @@ export async function getAdminOverview(
       companies,
       chargesByMonth.get(m) ?? [],
       now,
+      absorbedByCompanyByMonth.get(m),
     );
     const fixedCostsCents = allCosts.reduce(
       (sum, cost) => sum + monthlyCostCentsForMonth(cost, m),

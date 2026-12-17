@@ -8,7 +8,7 @@ CREATE TYPE "PlatformCostFrequency" AS ENUM ('monthly', 'yearly', 'one_time');
 CREATE TYPE "ClientBillingStatus" AS ENUM ('active', 'trial', 'paused', 'cancelled');
 
 -- CreateEnum
-CREATE TYPE "ClientChargeKind" AS ENUM ('subscription', 'one_time');
+CREATE TYPE "ClientChargeKind" AS ENUM ('subscription', 'anthropic_reimbursement', 'one_time');
 
 -- CreateEnum
 CREATE TYPE "ClientChargeStatus" AS ENUM ('pending', 'paid', 'waived');
@@ -78,6 +78,9 @@ CREATE INDEX "ClientCharge_companyId_month_idx" ON "ClientCharge"("companyId", "
 
 -- CreateIndex
 CREATE UNIQUE INDEX "ClientCharge_companyId_month_subscription_key" ON "ClientCharge"("companyId", "month") WHERE ("kind" = 'subscription');
+
+-- CreateIndex
+CREATE UNIQUE INDEX "ClientCharge_companyId_month_anthropic_key" ON "ClientCharge"("companyId", "month") WHERE ("kind" = 'anthropic_reimbursement');
 
 -- AddForeignKey
 ALTER TABLE "CompanyBillingProfile" ADD CONSTRAINT "CompanyBillingProfile_companyId_fkey" FOREIGN KEY ("companyId") REFERENCES "Company"("id") ON DELETE CASCADE ON UPDATE CASCADE;

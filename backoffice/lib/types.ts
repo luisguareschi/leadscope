@@ -688,6 +688,7 @@ export type CompanyMetrics = {
       testCalls: number;
       byModel: ModelSpend[];
       unpricedModels: string[];
+      billedByPlatform?: boolean;
     };
     whatsapp: {
       usd: number;
@@ -820,7 +821,8 @@ export type PushTestResult = {
 /* -------------------------------------------------------------------------- */
 
 export type ClientBillingStatus = "active" | "trial" | "paused" | "cancelled";
-export type ClientChargeKind = "subscription" | "one_time";
+export type ClientChargeKind =
+  "subscription" | "anthropic_reimbursement" | "one_time";
 export type ClientChargeStatus = "pending" | "paid" | "waived";
 export type MonthPaymentStatus =
   "paid" | "pending" | "overdue" | "waived" | "none";
@@ -1085,6 +1087,7 @@ export type UpdateClientChargeInput = {
 
 export type MarkCompanyPaidInput = {
   month: string;
+  kind?: "subscription" | "anthropic_reimbursement";
   amountCents?: number;
   paymentMethod?: string | null;
   notes?: string | null;

@@ -14,7 +14,7 @@ import {
   type ModelUsage,
 } from "../metrics/pricing.js";
 import { localParts } from "../metrics/time-zone.js";
-import { isBillingActiveForMonth } from "./finance-math.js";
+import { isBillingActiveForMonth, usdToCents } from "./finance-math.js";
 import {
   PLATFORM_TIME_ZONE,
   currentMonthInTz,
@@ -23,6 +23,7 @@ import {
 } from "./month-math.js";
 import {
   integrationFlags,
+  synthesizeExpectedAnthropicCharge,
   synthesizeExpectedCharge,
   toRealChargeDto,
   type AdminChargeDto,
@@ -250,9 +251,33 @@ export async function getAdminCompanyDetail(
   const flags = integrationFlags(company, ctx.encryptionKey);
   const profile = company.billingProfile;
 
+  const spend30d = anthropicSpend(toModelUsage(llmLast30d));
+  const spendMonth = anthropicSpend(toModelUsage(llmCurrentMonth));
+
   const chargeDtos: AdminChargeDto[] = realCharges.map((charge) =>
     toRealChargeDto(charge, now),
   );
+  const hasCurrentMonthAnthropic = realCharges.some(
+    (charge) =>
+      charge.month === billingCurrentMonth &&
+      charge.kind === "anthropic_reimbursement",
+  );
+  const currentMonthAnthropicCents = usdToCents(spendMonth.usd ?? 0);
+  if (
+    company.archivedAt === null &&
+    profile?.anthropicPaidByPlatform &&
+    currentMonthAnthropicCents > 0 &&
+    !hasCurrentMonthAnthropic
+  ) {
+    chargeDtos.unshift(
+      synthesizeExpectedAnthropicCharge(
+        company,
+        currentMonthAnthropicCents,
+        billingCurrentMonth,
+        now,
+      ),
+    );
+  }
   const hasCurrentMonthSub = realCharges.some(
     (charge) =>
       charge.month === billingCurrentMonth && charge.kind === "subscription",
@@ -267,9 +292,6 @@ export async function getAdminCompanyDetail(
       synthesizeExpectedCharge(company, profile, billingCurrentMonth, now),
     );
   }
-
-  const spend30d = anthropicSpend(toModelUsage(llmLast30d));
-  const spendMonth = anthropicSpend(toModelUsage(llmCurrentMonth));
 
   return {
     company: {

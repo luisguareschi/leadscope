@@ -20,6 +20,7 @@ import {
   PLATFORM_TIME_ZONE,
   billingDueDate,
   currentMonthInTz,
+  daysInMonth,
   isChargeOverdue,
   monthBoundsUtc,
 } from "./month-math.js";
@@ -182,6 +183,41 @@ export function synthesizeExpectedCharge(
   };
 }
 
+export function synthesizeExpectedAnthropicCharge(
+  company: { id: string; name: string; slug: string },
+  amountCents: number,
+  month: string,
+  now: Date,
+): AdminChargeDto {
+  const dueDate = billingDueDate(month, daysInMonth(month), PLATFORM_TIME_ZONE);
+  const overdue = isChargeOverdue(
+    { status: "pending", month, dueDate },
+    now,
+    PLATFORM_TIME_ZONE,
+  );
+  return {
+    id: null,
+    expected: true,
+    synthetic: true,
+    companyId: company.id,
+    companyName: company.name,
+    companySlug: company.slug,
+    month,
+    kind: "anthropic_reimbursement",
+    description: "Consumo Anthropic",
+    amountCents,
+    status: "pending",
+    overdue,
+    effectiveStatus: overdue ? "overdue" : "pending",
+    dueDate,
+    paidAt: null,
+    paymentMethod: null,
+    notes: null,
+    createdAt: null,
+    updatedAt: null,
+  };
+}
+
 function chargeSortBucket(charge: AdminChargeDto): number {
   if (charge.status === "pending" && charge.overdue) return 0;
   if (charge.status === "pending") return 1;
@@ -189,26 +225,33 @@ function chargeSortBucket(charge: AdminChargeDto): number {
   return 3;
 }
 
+const KIND_ORDER: Record<ClientChargeKind, number> = {
+  subscription: 0,
+  anthropic_reimbursement: 1,
+  one_time: 2,
+};
+
 export function sortAdminCharges(charges: AdminChargeDto[]): AdminChargeDto[] {
   return [...charges].sort((a, b) => {
     const bucketDiff = chargeSortBucket(a) - chargeSortBucket(b);
     if (bucketDiff !== 0) return bucketDiff;
     const nameDiff = a.companyName.localeCompare(b.companyName, "es");
     if (nameDiff !== 0) return nameDiff;
-    if (a.kind !== b.kind) return a.kind === "subscription" ? -1 : 1;
+    if (a.kind !== b.kind) return KIND_ORDER[a.kind] - KIND_ORDER[b.kind];
     return (a.id ?? "").localeCompare(b.id ?? "");
   });
 }
 
 /**
  * Builds the combined real + synthesized expected charges and summary for a single `month`,
- * given the pre-fetched companies and real charges for that month.
+ * given the pre-fetched companies, real charges, and optional platform-managed Anthropic spend.
  */
 export function buildMonthBilling(
   month: string,
   companies: readonly BillingCompanyInfo[],
   realChargesInMonth: readonly RealChargeWithCompany[],
   now: Date,
+  managedAnthropicCentsByCompany?: ReadonlyMap<string, number>,
 ): { charges: AdminChargeDto[]; summary: BillingSummary } {
   const realDtos = realChargesInMonth.map((charge) =>
     toRealChargeDto(charge, now),
@@ -218,6 +261,11 @@ export function buildMonthBilling(
       .filter((charge) => charge.kind === "subscription")
       .map((charge) => charge.companyId),
   );
+  const companiesWithAnthropicReimbursement = new Set(
+    realChargesInMonth
+      .filter((charge) => charge.kind === "anthropic_reimbursement")
+      .map((charge) => charge.companyId),
+  );
 
   let mrrCents = 0;
   const expectedDtos: AdminChargeDto[] = [];
@@ -225,10 +273,30 @@ export function buildMonthBilling(
   for (const company of companies) {
     if (company.archivedAt !== null) continue;
     const profile = company.billingProfile;
-    if (!isBillingActiveForMonth(profile, month) || !profile) continue;
-    mrrCents += profile.monthlyFeeCents;
-    if (!companiesWithSubscription.has(company.id)) {
-      expectedDtos.push(synthesizeExpectedCharge(company, profile, month, now));
+    if (profile && isBillingActiveForMonth(profile, month)) {
+      mrrCents += profile.monthlyFeeCents;
+      if (!companiesWithSubscription.has(company.id)) {
+        expectedDtos.push(
+          synthesizeExpectedCharge(company, profile, month, now),
+        );
+      }
+    }
+    if (
+      profile?.anthropicPaidByPlatform &&
+      !companiesWithAnthropicReimbursement.has(company.id)
+    ) {
+      const anthropicCents =
+        managedAnthropicCentsByCompany?.get(company.id) ?? 0;
+      if (anthropicCents > 0) {
+        expectedDtos.push(
+          synthesizeExpectedAnthropicCharge(
+            company,
+            anthropicCents,
+            month,
+            now,
+          ),
+        );
+      }
     }
   }
 

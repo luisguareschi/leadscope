@@ -5,7 +5,11 @@ import type {
 } from "../../generated/prisma/client.js";
 import { conflict, notFound } from "../../lib/http-error.js";
 import { isUniqueViolation } from "../../lib/prisma.js";
-import { PLATFORM_TIME_ZONE, billingDueDate } from "./month-math.js";
+import {
+  PLATFORM_TIME_ZONE,
+  billingDueDate,
+  daysInMonth,
+} from "./month-math.js";
 import { toRealChargeDto, type AdminChargeDto } from "./shared-queries.js";
 
 export type CreateChargeInput = {
@@ -39,7 +43,11 @@ export async function createClientCharge(
   const now = ctx.now();
   const description =
     input.description?.trim() ||
-    (input.kind === "subscription" ? "Abono mensual" : "Cargo adicional");
+    (input.kind === "subscription"
+      ? "Abono mensual"
+      : input.kind === "anthropic_reimbursement"
+        ? "Consumo Anthropic"
+        : "Cargo adicional");
 
   const dueDate =
     input.dueDate !== undefined
@@ -50,7 +58,13 @@ export async function createClientCharge(
             company.billingProfile?.billingDay ?? 1,
             PLATFORM_TIME_ZONE,
           )
-        : null;
+        : input.kind === "anthropic_reimbursement"
+          ? billingDueDate(
+              input.month,
+              daysInMonth(input.month),
+              PLATFORM_TIME_ZONE,
+            )
+          : null;
 
   const paidAt =
     input.paidAt !== undefined
@@ -79,7 +93,9 @@ export async function createClientCharge(
   } catch (error) {
     if (isUniqueViolation(error)) {
       throw conflict(
-        "Ya existe un abono mensual para esta empresa en ese mes.",
+        input.kind === "anthropic_reimbursement"
+          ? "Ya existe un cobro de consumo Anthropic para esta empresa en ese mes."
+          : "Ya existe un abono mensual para esta empresa en ese mes.",
       );
     }
     throw error;

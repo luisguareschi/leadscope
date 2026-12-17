@@ -78,7 +78,9 @@ export const listUsersQuerySchema = z.object({
 export const createChargeBodySchema = z.strictObject({
   companyId: z.string().min(1),
   month: monthSchema,
-  kind: z.enum(["subscription", "one_time"]).default("one_time"),
+  kind: z
+    .enum(["subscription", "anthropic_reimbursement", "one_time"])
+    .default("one_time"),
   description: z.string().trim().min(1).max(200).optional(),
   amountCents: z.number().int().min(0).max(100_000_000),
   status: z.enum(["pending", "paid", "waived"]).default("pending"),
@@ -100,6 +102,9 @@ export const updateChargeBodySchema = z.strictObject({
 
 export const markCompanyPaidBodySchema = z.strictObject({
   month: monthSchema,
+  kind: z
+    .enum(["subscription", "anthropic_reimbursement"])
+    .default("subscription"),
   amountCents: z.number().int().min(0).max(100_000_000).optional(),
   paidAt: dateInputSchema.nullable().optional(),
   paymentMethod: z.string().trim().max(100).nullable().optional(),

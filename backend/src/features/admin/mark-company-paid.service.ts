@@ -1,10 +1,19 @@
 import type { AppContext } from "../../context.js";
 import { badRequest, notFound } from "../../lib/http-error.js";
-import { PLATFORM_TIME_ZONE, billingDueDate } from "./month-math.js";
-import { toRealChargeDto, type AdminChargeDto } from "./shared-queries.js";
+import {
+  PLATFORM_TIME_ZONE,
+  billingDueDate,
+  daysInMonth,
+} from "./month-math.js";
+import {
+  loadAbsorbedAnthropicForMonth,
+  toRealChargeDto,
+  type AdminChargeDto,
+} from "./shared-queries.js";
 
 export type MarkCompanyPaidInput = {
   month: string;
+  kind?: "subscription" | "anthropic_reimbursement";
   amountCents?: number;
   paidAt?: Date | null;
   paymentMethod?: string | null;
@@ -18,6 +27,7 @@ export async function markCompanySubscriptionPaid(
 ): Promise<AdminChargeDto> {
   const now = ctx.now();
   const paidAt = input.paidAt ?? now;
+  const kind = input.kind ?? "subscription";
 
   return ctx.db.$transaction(async (tx) => {
     const locked = await tx.$queryRaw<Array<{ id: string }>>`
@@ -38,7 +48,7 @@ export async function markCompanySubscriptionPaid(
     });
 
     const existing = await tx.clientCharge.findFirst({
-      where: { companyId, month: input.month, kind: "subscription" },
+      where: { companyId, month: input.month, kind },
       select: { id: true },
     });
 
@@ -63,26 +73,45 @@ export async function markCompanySubscriptionPaid(
       return toRealChargeDto(updated, now);
     }
 
-    const amountCents =
-      input.amountCents ?? company.billingProfile?.monthlyFeeCents;
+    let amountCents = input.amountCents;
+    if (amountCents === undefined) {
+      if (kind === "anthropic_reimbursement") {
+        const usage = await loadAbsorbedAnthropicForMonth(ctx, input.month, [
+          company,
+        ]);
+        amountCents = usage.totalCents;
+      } else {
+        amountCents = company.billingProfile?.monthlyFeeCents;
+      }
+    }
     if (amountCents === undefined) {
       throw badRequest(
         "Indica el monto o configura el abono mensual de la empresa.",
       );
     }
 
-    const dueDate = billingDueDate(
-      input.month,
-      company.billingProfile?.billingDay ?? 1,
-      PLATFORM_TIME_ZONE,
-    );
+    const dueDate =
+      kind === "anthropic_reimbursement"
+        ? billingDueDate(
+            input.month,
+            daysInMonth(input.month),
+            PLATFORM_TIME_ZONE,
+          )
+        : billingDueDate(
+            input.month,
+            company.billingProfile?.billingDay ?? 1,
+            PLATFORM_TIME_ZONE,
+          );
 
     const created = await tx.clientCharge.create({
       data: {
         companyId,
         month: input.month,
-        kind: "subscription",
-        description: "Abono mensual",
+        kind,
+        description:
+          kind === "anthropic_reimbursement"
+            ? "Consumo Anthropic"
+            : "Abono mensual",
         amountCents,
         status: "paid",
         dueDate,

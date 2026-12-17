@@ -83,6 +83,12 @@ export async function getAdminBilling(
   const absorbedCentsMap = new Map(
     absorbedByMonth.map((entry) => [entry.month, entry.totalCents]),
   );
+  const absorbedByCompanyByMonth = new Map(
+    absorbedByMonth.map((entry) => [
+      entry.month,
+      new Map(entry.rows.map((row) => [row.companyId, row.cents])),
+    ]),
+  );
 
   const byMonth = new Map<string, typeof realCharges>();
   for (const charge of realCharges) {
@@ -105,6 +111,7 @@ export async function getAdminBilling(
       companies,
       byMonth.get(m) ?? [],
       now,
+      absorbedByCompanyByMonth.get(m),
     );
     if (m === month) {
       selectedCharges = charges;

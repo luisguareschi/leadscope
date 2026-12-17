@@ -36,7 +36,7 @@ const chartConfig = {
     color: "var(--chart-5)",
   },
   absorbedAnthropicUsd: {
-    label: "Anthropic absorbido",
+    label: "Anthropic gestionado",
     color: "var(--chart-1)",
   },
   netMarginUsd: {
@@ -101,7 +101,7 @@ function FinanceTooltip({
             className="size-2 shrink-0 rounded-[2px]"
             style={{ backgroundColor: "var(--chart-1)" }}
           />
-          Anthropic absorbido
+          Anthropic gestionado
         </span>
         <span className="font-medium tabular-nums">
           {formatCentsUsd(row.absorbedAnthropicCents)}

@@ -217,7 +217,8 @@ describe("billing profile, charges, mark-paid, and overview", () => {
       },
     });
 
-    // Billing for 2026-12 synthesizes expected subscription charge (overdue since NOW is Dec 17 > Dec 5).
+    // Billing for 2026-12 synthesizes expected subscription (overdue since NOW is Dec 17 > Dec 5)
+    // and expected Anthropic reimbursement ($11.00, pending until end of month).
     const beforePay = await request(app)
       .get("/internal/admin/billing?month=2026-12")
       .set(admin)
@@ -225,35 +226,62 @@ describe("billing profile, charges, mark-paid, and overview", () => {
 
     expect(beforePay.body.summary).toMatchObject({
       mrrCents: 35_000,
-      billedCents: 35_000,
+      billedCents: 36_100,
       collectedCents: 0,
-      pendingCents: 35_000,
+      pendingCents: 36_100,
       overdueCents: 35_000,
       overdueCount: 1,
       paidCount: 0,
-      pendingCount: 1,
+      pendingCount: 2,
     });
-    expect(beforePay.body.charges).toHaveLength(1);
+    expect(beforePay.body.charges).toHaveLength(2);
     expect(beforePay.body.charges[0]).toMatchObject({
       id: null,
       expected: true,
       companyId: altamiraId,
+      kind: "subscription",
       amountCents: 35_000,
       status: "pending",
       overdue: true,
     });
+    expect(beforePay.body.charges[1]).toMatchObject({
+      id: null,
+      expected: true,
+      companyId: altamiraId,
+      kind: "anthropic_reimbursement",
+      amountCents: 1_100,
+      status: "pending",
+      overdue: false,
+    });
 
-    // Company detail also prepends synthesized expected charge.
+    // Company detail also prepends synthesized subscription + Anthropic reimbursement.
     const detailBefore = await request(app)
       .get(`/internal/admin/companies/${altamiraId}`)
       .set(admin)
       .expect(200);
+    expect(detailBefore.body.charges).toHaveLength(2);
     expect(detailBefore.body.charges[0]).toMatchObject({
       id: null,
       expected: true,
+      kind: "subscription",
       month: "2026-12",
       overdue: true,
     });
+    expect(detailBefore.body.charges[1]).toMatchObject({
+      id: null,
+      expected: true,
+      kind: "anthropic_reimbursement",
+      month: "2026-12",
+      amountCents: 1_100,
+    });
+
+    // Company metrics surfaces billedByPlatform = true while keeping Anthropic in client spend total.
+    const metricsRes = await request(app)
+      .get("/internal/metrics?from=2026-12-01&to=2026-12-17")
+      .set(operator)
+      .expect(200);
+    expect(metricsRes.body.spend.anthropic.billedByPlatform).toBe(true);
+    expect(metricsRes.body.spend.totalUsd).toBe(11);
 
     // Mark company paid atomically creates subscription charge and sets status=paid.
     const paidRes = await request(app)
@@ -347,6 +375,26 @@ describe("billing profile, charges, mark-paid, and overview", () => {
       },
     });
 
+    // Mark Anthropic reimbursement paid atomically (pass-through reimbursed on top of subscription).
+    const paidAnthropicRes = await request(app)
+      .post(`/internal/admin/billing/companies/${altamiraId}/mark-paid`)
+      .set(admin)
+      .send({
+        month: "2026-12",
+        kind: "anthropic_reimbursement",
+        paymentMethod: "Transferencia BROU",
+      })
+      .expect(200);
+    expect(paidAnthropicRes.body.charge).toMatchObject({
+      expected: false,
+      companyId: altamiraId,
+      month: "2026-12",
+      kind: "anthropic_reimbursement",
+      amountCents: 1_100,
+      status: "paid",
+    });
+
+    // Overview P&L: collected ($350 + $11) - costs ($25 + $11) = $325 exact net margin.
     const overview = await request(app)
       .get("/internal/admin/overview?month=2026-12")
       .set(admin)
@@ -360,13 +408,13 @@ describe("billing profile, charges, mark-paid, and overview", () => {
       archivedCompanies: 0,
       totalActiveOperators: 2,
       mrrCents: 35_000,
-      billedCents: 50_000,
-      collectedCents: 35_000,
+      billedCents: 51_100,
+      collectedCents: 36_100,
       pendingCents: 15_000,
       fixedCostsCents: 2_500,
       absorbedAnthropicCents: 1_100,
       totalCostsCents: 3_600,
-      netMarginCents: 31_400,
+      netMarginCents: 32_500,
     });
     expect(overview.body.alerts).toEqual(
       expect.arrayContaining([

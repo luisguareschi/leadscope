@@ -94,7 +94,14 @@ export function SpendCard({ spend }: { spend: CompanyMetrics["spend"] }) {
         </div>
 
         <div className="flex min-w-0 flex-col gap-1">
-          <p className="text-[13px] text-muted-foreground">Anthropic</p>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <p className="text-[13px] text-muted-foreground">Anthropic</p>
+            {anthropic.billedByPlatform ? (
+              <StatusPill tone="info" className="px-2 py-0.5 text-[11px]">
+                Facturado por LeadScope
+              </StatusPill>
+            ) : null}
+          </div>
           <p className="font-heading text-2xl font-semibold tracking-tight tabular-nums">
             {formatUsd(anthropic.usd)}
           </p>

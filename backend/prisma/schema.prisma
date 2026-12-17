@@ -517,6 +517,7 @@ model CompanyBillingProfile {
 
 enum ClientChargeKind {
   subscription
+  anthropic_reimbursement
   one_time
 }
 
@@ -545,6 +546,7 @@ model ClientCharge {
   company       Company            @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
   @@unique([companyId, month], map: "ClientCharge_companyId_month_subscription_key", where: { kind: "subscription" })
+  @@unique([companyId, month], map: "ClientCharge_companyId_month_anthropic_key", where: { kind: "anthropic_reimbursement" })
   @@index([month, status])
   @@index([companyId, month])
 }

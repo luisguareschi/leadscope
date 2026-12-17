@@ -15,6 +15,7 @@ import {
 import { cn } from "cn";
 import { AdminGuard } from "@/components/admin/admin-guard";
 import {
+  CHARGE_KIND_LABEL,
   ClientChargeDialog,
   COST_CATEGORY_LABEL,
   COST_FREQUENCY_LABEL,
@@ -163,14 +164,24 @@ function FinanceContent() {
       return;
     }
 
+    const kind =
+      charge.kind === "anthropic_reimbursement"
+        ? "anthropic_reimbursement"
+        : "subscription";
     markCompanyPaid.mutate(
       {
         companyId: charge.companyId,
         month: charge.month,
+        kind,
         amountCents: charge.amountCents,
       },
       {
-        onSuccess: () => toast.success("Abono marcado como pagado."),
+        onSuccess: () =>
+          toast.success(
+            kind === "anthropic_reimbursement"
+              ? "Reembolso de Anthropic marcado como pagado."
+              : "Abono marcado como pagado.",
+          ),
         onError: (err) => toast.error(err.message),
       },
     );
@@ -364,9 +375,7 @@ function FinanceContent() {
                             </Link>
                             <p className="text-xs text-muted-foreground">
                               {charge.description} ·{" "}
-                              {charge.kind === "subscription"
-                                ? "Abono"
-                                : "Único"}
+                              {CHARGE_KIND_LABEL[charge.kind]}
                             </p>
                           </div>
                           <span className="shrink-0 text-sm font-semibold tabular-nums">
@@ -391,25 +400,23 @@ function FinanceContent() {
                                 Marcar pagado
                               </Button>
                             ) : null}
+                            <Button
+                              size="icon-sm"
+                              variant="ghost"
+                              aria-label="Editar cobro"
+                              onClick={() => setEditingCharge(charge)}
+                            >
+                              <PencilIcon />
+                            </Button>
                             {persisted ? (
-                              <>
-                                <Button
-                                  size="icon-sm"
-                                  variant="ghost"
-                                  aria-label="Editar cobro"
-                                  onClick={() => setEditingCharge(charge)}
-                                >
-                                  <PencilIcon />
-                                </Button>
-                                <Button
-                                  size="icon-sm"
-                                  variant="ghost"
-                                  aria-label="Eliminar cobro"
-                                  onClick={() => setDeletingCharge(charge)}
-                                >
-                                  <Trash2Icon className="text-destructive" />
-                                </Button>
-                              </>
+                              <Button
+                                size="icon-sm"
+                                variant="ghost"
+                                aria-label="Eliminar cobro"
+                                onClick={() => setDeletingCharge(charge)}
+                              >
+                                <Trash2Icon className="text-destructive" />
+                              </Button>
                             ) : null}
                           </div>
                         </div>
@@ -458,9 +465,7 @@ function FinanceContent() {
                                 {charge.description}
                               </span>
                               <span className="block text-xs text-muted-foreground">
-                                {charge.kind === "subscription"
-                                  ? "Abono mensual"
-                                  : "Cobro único"}
+                                {CHARGE_KIND_LABEL[charge.kind]}
                                 {charge.notes ? ` · ${charge.notes}` : ""}
                               </span>
                             </TableCell>
@@ -494,25 +499,23 @@ function FinanceContent() {
                                     Marcar pagado
                                   </Button>
                                 ) : null}
+                                <Button
+                                  size="icon-sm"
+                                  variant="ghost"
+                                  aria-label="Editar cobro"
+                                  onClick={() => setEditingCharge(charge)}
+                                >
+                                  <PencilIcon />
+                                </Button>
                                 {persisted ? (
-                                  <>
-                                    <Button
-                                      size="icon-sm"
-                                      variant="ghost"
-                                      aria-label="Editar cobro"
-                                      onClick={() => setEditingCharge(charge)}
-                                    >
-                                      <PencilIcon />
-                                    </Button>
-                                    <Button
-                                      size="icon-sm"
-                                      variant="ghost"
-                                      aria-label="Eliminar cobro"
-                                      onClick={() => setDeletingCharge(charge)}
-                                    >
-                                      <Trash2Icon className="text-destructive" />
-                                    </Button>
-                                  </>
+                                  <Button
+                                    size="icon-sm"
+                                    variant="ghost"
+                                    aria-label="Eliminar cobro"
+                                    onClick={() => setDeletingCharge(charge)}
+                                  >
+                                    <Trash2Icon className="text-destructive" />
+                                  </Button>
                                 ) : null}
                               </div>
                             </TableCell>
@@ -686,10 +689,10 @@ function FinanceContent() {
             )}
           </Panel>
 
-          {/* Read-only panel: Anthropic absorbed by platform */}
+          {/* Read-only panel: Anthropic managed & rebilled by platform */}
           <Panel
-            title="Anthropic absorbido por plataforma"
-            description="Consumo de API de Anthropic de empresas cuyo acuerdo indica que LeadScope cubre el gasto."
+            title="Anthropic gestionado por plataforma"
+            description="Consumo de API de Anthropic de empresas donde LeadScope adelanta el gasto y lo refactura aparte del abono."
             actions={
               <span className="text-sm font-semibold tabular-nums">
                 {formatCentsUsd(costs?.summary.absorbedAnthropicCents ?? 0)}
@@ -698,7 +701,7 @@ function FinanceContent() {
           >
             {absorbedAnthropic.length === 0 ? (
               <p className="px-5 py-6 text-sm text-muted-foreground">
-                Ninguna empresa tiene Anthropic absorbido por la plataforma en{" "}
+                Ninguna empresa tiene Anthropic gestionado por la plataforma en{" "}
                 {formatYearMonth(month)}.
               </p>
             ) : (
@@ -752,11 +755,17 @@ function FinanceContent() {
 
       {editingCharge ? (
         <ClientChargeDialog
-          key={editingCharge.id ?? "edit-charge"}
+          key={
+            editingCharge.id ??
+            `${editingCharge.companyId}-${editingCharge.month}-${editingCharge.kind}`
+          }
           open={editingCharge !== null}
           onOpenChange={(open) => !open && setEditingCharge(null)}
-          mode="edit"
+          mode={isPersistedCharge(editingCharge) ? "edit" : "create"}
           charge={editingCharge}
+          defaultCompanyId={editingCharge.companyId}
+          defaultMonth={editingCharge.month}
+          companies={companies}
         />
       ) : null}
 

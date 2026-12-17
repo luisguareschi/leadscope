@@ -69,6 +69,12 @@ export const COST_FREQUENCY_LABEL: Record<PlatformCostFrequency, string> = {
   one_time: "Único",
 };
 
+export const CHARGE_KIND_LABEL: Record<ClientChargeKind, string> = {
+  subscription: "Abono mensual",
+  anthropic_reimbursement: "Reembolso Anthropic",
+  one_time: "Cobro único",
+};
+
 export function resolveChargeDisplayStatus(
   charge: ClientChargeDto,
 ): MonthPaymentStatus {
@@ -301,20 +307,25 @@ export function ClientChargeDialog({
                     const next = event.target.value as ClientChargeKind;
                     setKind(next);
                     if (
-                      description === "Cobro único" &&
-                      next === "subscription"
+                      description === "Cobro único" ||
+                      description === "Abono mensual" ||
+                      description === "Consumo Anthropic"
                     ) {
-                      setDescription("Abono mensual");
-                    } else if (
-                      description === "Abono mensual" &&
-                      next === "one_time"
-                    ) {
-                      setDescription("Cobro único");
+                      setDescription(
+                        next === "subscription"
+                          ? "Abono mensual"
+                          : next === "anthropic_reimbursement"
+                            ? "Consumo Anthropic"
+                            : "Cobro único",
+                      );
                     }
                   }}
                 >
                   <option value="one_time">Cobro único</option>
                   <option value="subscription">Abono mensual</option>
+                  <option value="anthropic_reimbursement">
+                    Reembolso Anthropic
+                  </option>
                 </select>
               </Field>
             </div>

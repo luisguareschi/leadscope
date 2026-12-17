@@ -9,6 +9,7 @@ import {
   Trash2Icon,
 } from "lucide-react";
 import {
+  CHARGE_KIND_LABEL,
   ClientChargeDialog,
   isPersistedCharge,
   PaymentStatusPill,
@@ -156,14 +157,24 @@ export function CompanyBillingTab({
       return;
     }
 
+    const kind =
+      charge.kind === "anthropic_reimbursement"
+        ? "anthropic_reimbursement"
+        : "subscription";
     markCompanyPaid.mutate(
       {
         companyId,
         month: charge.month,
+        kind,
         amountCents: charge.amountCents,
       },
       {
-        onSuccess: () => toast.success("Abono marcado como pagado."),
+        onSuccess: () =>
+          toast.success(
+            kind === "anthropic_reimbursement"
+              ? "Reembolso de Anthropic marcado como pagado."
+              : "Abono marcado como pagado.",
+          ),
         onError: (err) => toast.error(err.message),
       },
     );
@@ -173,7 +184,7 @@ export function CompanyBillingTab({
     <div className="flex flex-col gap-5">
       <Panel
         title="Acuerdo comercial"
-        description="Define el abono mensual, vencimiento y si la plataforma absorbe el consumo de Anthropic."
+        description="Define el abono mensual, vencimiento y si LeadScope gestiona y refactura el consumo de Anthropic."
       >
         <form onSubmit={onSaveProfile} className="divide-y divide-border/70">
           <FieldRow
@@ -253,8 +264,8 @@ export function CompanyBillingTab({
           </FieldRow>
 
           <FieldRow
-            label="La plataforma cubre el gasto de Anthropic"
-            hint="Si está activo, el consumo de Anthropic de esta empresa se suma a los costos de plataforma para calcular el margen neto."
+            label="Anthropic gestionado por LeadScope"
+            hint="Si está activo, el consumo mensual de Anthropic aparece como egreso gestionado y se genera automáticamente un cobro reembolsable al cliente aparte de su abono."
           >
             <div className="flex items-center gap-3 pt-1">
               <Switch
@@ -267,7 +278,7 @@ export function CompanyBillingTab({
                 className="text-sm text-muted-foreground"
               >
                 {anthropicPaidByPlatform
-                  ? "Absorbido por LeadScope"
+                  ? "Gestionado por LeadScope (refacturable al cliente)"
                   : "Pagado directamente por el cliente"}
               </label>
             </div>
@@ -422,9 +433,7 @@ export function CompanyBillingTab({
                             {charge.description}
                           </span>
                           <span className="block text-xs text-muted-foreground">
-                            {charge.kind === "subscription"
-                              ? "Abono mensual"
-                              : "Cobro único"}
+                            {CHARGE_KIND_LABEL[charge.kind]}
                             {charge.notes ? ` · ${charge.notes}` : ""}
                           </span>
                         </TableCell>
@@ -458,25 +467,23 @@ export function CompanyBillingTab({
                                 Marcar pagado
                               </Button>
                             ) : null}
+                            <Button
+                              size="icon-sm"
+                              variant="ghost"
+                              aria-label="Editar cobro"
+                              onClick={() => setEditingCharge(charge)}
+                            >
+                              <PencilIcon />
+                            </Button>
                             {persisted ? (
-                              <>
-                                <Button
-                                  size="icon-sm"
-                                  variant="ghost"
-                                  aria-label="Editar cobro"
-                                  onClick={() => setEditingCharge(charge)}
-                                >
-                                  <PencilIcon />
-                                </Button>
-                                <Button
-                                  size="icon-sm"
-                                  variant="ghost"
-                                  aria-label="Eliminar cobro"
-                                  onClick={() => setDeletingCharge(charge)}
-                                >
-                                  <Trash2Icon className="text-destructive" />
-                                </Button>
-                              </>
+                              <Button
+                                size="icon-sm"
+                                variant="ghost"
+                                aria-label="Eliminar cobro"
+                                onClick={() => setDeletingCharge(charge)}
+                              >
+                                <Trash2Icon className="text-destructive" />
+                              </Button>
                             ) : null}
                           </div>
                         </TableCell>
@@ -502,11 +509,16 @@ export function CompanyBillingTab({
 
       {editingCharge ? (
         <ClientChargeDialog
-          key={editingCharge.id ?? "edit"}
+          key={
+            editingCharge.id ??
+            `${editingCharge.companyId}-${editingCharge.month}-${editingCharge.kind}`
+          }
           open={editingCharge !== null}
           onOpenChange={(open) => !open && setEditingCharge(null)}
-          mode="edit"
+          mode={isPersistedCharge(editingCharge) ? "edit" : "create"}
           charge={editingCharge}
+          defaultCompanyId={companyId}
+          defaultMonth={editingCharge.month}
         />
       ) : null}
 

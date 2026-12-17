@@ -47,6 +47,11 @@ export const metricsCompanySelect = {
   hubspotEnabled: true,
   assistantPaused: true,
   archivedAt: true,
+  billingProfile: {
+    select: {
+      anthropicPaidByPlatform: true,
+    },
+  },
 } satisfies Prisma.CompanySelect;
 
 export type MetricsCompany = Prisma.CompanyGetPayload<{
@@ -146,7 +151,7 @@ export type CompanyMetrics = {
   };
   hubspot: { enabled: boolean; pending: number; failing: number };
   spend: {
-    anthropic: DetailedAnthropicSpend;
+    anthropic: DetailedAnthropicSpend & { billedByPlatform: boolean };
     whatsapp: WhatsappSpend & { currentMonthTotalMessages: number };
     kapso: KapsoSpendMetrics;
     totalUsd: number;
@@ -660,10 +665,13 @@ export async function computeCompanyMetrics(
   }
 
   const lastUploadAt = knowledgeLatest._max.updatedAt;
-  const anthropic = mergeAnthropicSpend(
-    toModelUsage(realUsageRows),
-    toModelUsage(testUsageRows),
-  );
+  const anthropic = {
+    ...mergeAnthropicSpend(
+      toModelUsage(realUsageRows),
+      toModelUsage(testUsageRows),
+    ),
+    billedByPlatform: company.billingProfile?.anthropicPaidByPlatform === true,
+  };
   const whatsapp = {
     ...whatsappSpend(
       billableTemplates,

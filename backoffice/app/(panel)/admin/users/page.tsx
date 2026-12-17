@@ -1,19 +1,21 @@
 "use client";
 
 import Link from "next/link";
-import { useState, type FormEvent } from "react";
+import { useMemo, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import {
   ArchiveIcon,
   ArchiveRestoreIcon,
-  EllipsisVerticalIcon,
   MailIcon,
+  PlusIcon,
   SearchIcon,
   ShieldCheckIcon,
+  SlidersHorizontalIcon,
   Trash2Icon,
   UserPlusIcon,
   UsersIcon,
 } from "lucide-react";
+import { cn } from "cn";
 import { AdminGuard } from "@/components/admin/admin-guard";
 import { Panel, Section, StatusPill } from "@/components/panel";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -37,13 +39,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import {
   Empty,
   EmptyDescription,
@@ -79,15 +74,98 @@ import type { AdminUserRow, AuthUserRemoval } from "@/lib/types";
 const SELECT_CLASS =
   "h-9 rounded-md border border-(--field-border) bg-(--field) px-3 text-sm text-foreground outline-none transition-colors focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/20";
 
-function UserStatusPill({ user }: { user: AdminUserRow }) {
-  if (user.archivedAt) return <StatusPill tone="muted">Archivado</StatusPill>;
-  if (user.inviteError)
+type GroupedUser = {
+  emailKey: string;
+  email: string;
+  platformAdmin: boolean;
+  confirmed: boolean;
+  hasLogin: boolean;
+  lastSignInAt: string | null;
+  anyActive: boolean;
+  anyInviteError: string | null;
+  anyInvitedAt: string | null;
+  memberships: AdminUserRow[];
+};
+
+function groupUsersByEmail(rows: AdminUserRow[]): GroupedUser[] {
+  const byEmail = new Map<string, GroupedUser>();
+
+  for (const row of rows) {
+    const emailKey = row.email.trim().toLowerCase();
+    const existing = byEmail.get(emailKey);
+    if (!existing) {
+      byEmail.set(emailKey, {
+        emailKey,
+        email: row.email,
+        platformAdmin: row.platformAdmin,
+        confirmed: row.confirmed,
+        hasLogin: row.hasLogin,
+        lastSignInAt: row.lastSignInAt,
+        anyActive: row.archivedAt === null,
+        anyInviteError: row.archivedAt === null ? row.inviteError : null,
+        anyInvitedAt: row.archivedAt === null ? row.invitedAt : null,
+        memberships: [row],
+      });
+      continue;
+    }
+
+    existing.memberships.push(row);
+    existing.platformAdmin = existing.platformAdmin || row.platformAdmin;
+    existing.confirmed = existing.confirmed || row.confirmed;
+    existing.hasLogin = existing.hasLogin || row.hasLogin;
+    if (row.archivedAt === null) {
+      existing.anyActive = true;
+      if (row.inviteError && !existing.anyInviteError) {
+        existing.anyInviteError = row.inviteError;
+      }
+      if (
+        row.invitedAt &&
+        (!existing.anyInvitedAt || row.invitedAt > existing.anyInvitedAt)
+      ) {
+        existing.anyInvitedAt = row.invitedAt;
+      }
+    }
+    if (
+      row.lastSignInAt &&
+      (!existing.lastSignInAt || row.lastSignInAt > existing.lastSignInAt)
+    ) {
+      existing.lastSignInAt = row.lastSignInAt;
+    }
+  }
+
+  return [...byEmail.values()]
+    .map((group) => ({
+      ...group,
+      memberships: [...group.memberships].sort((a, b) => {
+        const aArch = a.archivedAt !== null || a.companyArchived ? 1 : 0;
+        const bArch = b.archivedAt !== null || b.companyArchived ? 1 : 0;
+        if (aArch !== bArch) return aArch - bArch;
+        return a.companyName.localeCompare(b.companyName, "es");
+      }),
+    }))
+    .sort((a, b) => a.email.localeCompare(b.email, "es"));
+}
+
+function AccountStatusPill({ user }: { user: GroupedUser }) {
+  if (!user.anyActive) return <StatusPill tone="muted">Archivado</StatusPill>;
+  if (user.anyInviteError)
     return <StatusPill tone="error">Invitación fallida</StatusPill>;
   if (user.confirmed) return <StatusPill tone="ok">Activo</StatusPill>;
-  if (user.invitedAt)
+  if (user.anyInvitedAt)
     return <StatusPill tone="pending">Invitación enviada</StatusPill>;
   if (user.hasLogin)
     return <StatusPill tone="ok">Usuario vinculado</StatusPill>;
+  return <StatusPill tone="warning">Sin invitación</StatusPill>;
+}
+
+function MembershipStatusPill({ membership }: { membership: AdminUserRow }) {
+  if (membership.archivedAt)
+    return <StatusPill tone="muted">Archivado</StatusPill>;
+  if (membership.inviteError)
+    return <StatusPill tone="error">Invitación fallida</StatusPill>;
+  if (membership.confirmed) return <StatusPill tone="ok">Activo</StatusPill>;
+  if (membership.invitedAt)
+    return <StatusPill tone="pending">Invitación enviada</StatusPill>;
   return <StatusPill tone="warning">Sin invitación</StatusPill>;
 }
 
@@ -123,16 +201,19 @@ function AddOperatorDialog({
   open,
   onOpenChange,
   companies,
+  presetEmail,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   companies: Array<{ id: string; name: string }>;
+  presetEmail?: string;
 }) {
   const add = useAdminAddOperator();
   const [companyId, setCompanyId] = useState(companies[0]?.id ?? "");
-  const [email, setEmail] = useState("");
+  const [email, setEmail] = useState(presetEmail ?? "");
 
   const effectiveCompanyId = companyId || companies[0]?.id || "";
+  const lockedEmail = Boolean(presetEmail);
 
   const onSubmit = (event: FormEvent) => {
     event.preventDefault();
@@ -155,9 +236,13 @@ function AddOperatorDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>Agregar operador</DialogTitle>
+          <DialogTitle>
+            {lockedEmail ? "Agregar a otra empresa" : "Agregar operador"}
+          </DialogTitle>
           <DialogDescription>
-            Elige una empresa e invita a un nuevo operador por correo.
+            {lockedEmail
+              ? `Asigna a ${presetEmail} acceso al panel de otra empresa.`
+              : "Elige una empresa e invita a un nuevo operador por correo."}
           </DialogDescription>
         </DialogHeader>
         <form
@@ -186,6 +271,7 @@ function AddOperatorDialog({
               id="add-op-email"
               type="email"
               required
+              disabled={lockedEmail}
               autoComplete="off"
               placeholder="nombre@empresa.com"
               value={email}
@@ -211,7 +297,195 @@ function AddOperatorDialog({
             disabled={add.isPending || !effectiveCompanyId || !email.trim()}
           >
             {add.isPending ? <Spinner /> : <UserPlusIcon />}
-            Agregar e invitar
+            {lockedEmail ? "Agregar acceso" : "Agregar e invitar"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function ManageUserDialog({
+  user,
+  open,
+  onOpenChange,
+  availableCompanies,
+  onAddToCompany,
+  onDeleteMembership,
+}: {
+  user: GroupedUser;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  availableCompanies: Array<{ id: string; name: string }>;
+  onAddToCompany: (
+    email: string,
+    available: Array<{ id: string; name: string }>,
+  ) => void;
+  onDeleteMembership: (membership: AdminUserRow) => void;
+}) {
+  const resend = useAdminResendInvite();
+  const archive = useAdminOperatorArchive();
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle className="flex flex-wrap items-center gap-2">
+            <span className="truncate">{user.email}</span>
+            {user.platformAdmin ? (
+              <Badge variant="secondary" className="gap-1">
+                <ShieldCheckIcon />
+                Superadmin
+              </Badge>
+            ) : null}
+          </DialogTitle>
+          <DialogDescription>
+            {user.lastSignInAt
+              ? `Último acceso: ${formatDateTime(user.lastSignInAt)}.`
+              : "Sin accesos registrados todavía."}
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="flex flex-col gap-3">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-medium text-muted-foreground">
+              Empresas asignadas ({user.memberships.length})
+            </p>
+            {availableCompanies.length > 0 ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  onOpenChange(false);
+                  onAddToCompany(user.email, availableCompanies);
+                }}
+              >
+                <PlusIcon />
+                Agregar a empresa
+              </Button>
+            ) : null}
+          </div>
+
+          <ul className="divide-y divide-border/70 overflow-hidden rounded-xl border border-border/70">
+            {user.memberships.map((membership) => (
+              <li
+                key={membership.id}
+                className="flex flex-col gap-2.5 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+              >
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Link
+                      href={`/admin/companies/${membership.companyId}?tab=operators`}
+                      onClick={() => onOpenChange(false)}
+                      className="truncate text-sm font-medium text-primary hover:underline"
+                    >
+                      {membership.companyName}
+                    </Link>
+                    <MembershipStatusPill membership={membership} />
+                  </div>
+                  {membership.inviteError && !membership.archivedAt ? (
+                    <p className="mt-0.5 text-xs text-destructive">
+                      {membership.inviteError}
+                    </p>
+                  ) : membership.companyArchived ? (
+                    <p className="mt-0.5 text-xs text-muted-foreground">
+                      Empresa archivada
+                    </p>
+                  ) : null}
+                </div>
+
+                <div className="flex shrink-0 flex-wrap items-center gap-1">
+                  {membership.archivedAt ? null : (
+                    <Button
+                      type="button"
+                      size="icon-sm"
+                      variant="ghost"
+                      title={
+                        membership.confirmed
+                          ? "Enviar enlace de contraseña"
+                          : "Reenviar invitación"
+                      }
+                      aria-label={
+                        membership.confirmed
+                          ? "Enviar enlace de contraseña"
+                          : "Reenviar invitación"
+                      }
+                      disabled={resend.isPending}
+                      onClick={() =>
+                        resend.mutate(
+                          {
+                            companyId: membership.companyId,
+                            operatorId: membership.id,
+                          },
+                          {
+                            onSuccess: (result) =>
+                              toastInvite(result.operator.email, result.invite),
+                            onError: (err) => toast.error(err.message),
+                          },
+                        )
+                      }
+                    >
+                      <MailIcon />
+                    </Button>
+                  )}
+                  <Button
+                    type="button"
+                    size="icon-sm"
+                    variant="ghost"
+                    title={membership.archivedAt ? "Restaurar" : "Archivar"}
+                    aria-label={
+                      membership.archivedAt ? "Restaurar" : "Archivar"
+                    }
+                    disabled={archive.isPending}
+                    onClick={() =>
+                      archive.mutate(
+                        {
+                          companyId: membership.companyId,
+                          operatorId: membership.id,
+                          action: membership.archivedAt ? "restore" : "archive",
+                        },
+                        {
+                          onSuccess: () =>
+                            toast.success(
+                              membership.archivedAt
+                                ? `Acceso restaurado en ${membership.companyName}.`
+                                : `Acceso revocado en ${membership.companyName}.`,
+                            ),
+                          onError: (err) => toast.error(err.message),
+                        },
+                      )
+                    }
+                  >
+                    {membership.archivedAt ? (
+                      <ArchiveRestoreIcon />
+                    ) : (
+                      <ArchiveIcon />
+                    )}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="icon-sm"
+                    variant="ghost"
+                    title="Eliminar de esta empresa"
+                    aria-label={`Eliminar de ${membership.companyName}`}
+                    onClick={() => onDeleteMembership(membership)}
+                  >
+                    <Trash2Icon className="text-destructive" />
+                  </Button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+
+        <DialogFooter>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => onOpenChange(false)}
+          >
+            Cerrar
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -226,98 +500,58 @@ function AdminUsersContent() {
   const [search, setSearch] = useState("");
   const [companyId, setCompanyId] = useState("");
   const [status, setStatus] = useState<"active" | "archived" | "all">("active");
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState<{
+    email?: string;
+    companies: Array<{ id: string; name: string }>;
+  } | null>(null);
+  const [managingEmail, setManagingEmail] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<AdminUserRow | null>(null);
 
   const companiesQuery = useCompanies(isAdmin, "all");
   const usersQuery = useAdminUsers({ search, companyId, status }, isAdmin);
 
-  const resend = useAdminResendInvite();
-  const archive = useAdminOperatorArchive();
   const remove = useAdminDeleteOperator();
 
-  const allCompanies = companiesQuery.data?.companies ?? [];
-  const activeCompanies = allCompanies.filter((c) => c.archivedAt === null);
-  const users = usersQuery.data?.users ?? [];
-
-  const renderMenu = (user: AdminUserRow) => (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        render={
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label={`Acciones para ${user.email}`}
-          />
-        }
-      >
-        <EllipsisVerticalIcon />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="min-w-52">
-        {user.archivedAt ? null : (
-          <DropdownMenuItem
-            onClick={() =>
-              resend.mutate(
-                { companyId: user.companyId, operatorId: user.id },
-                {
-                  onSuccess: (result) =>
-                    toastInvite(result.operator.email, result.invite),
-                  onError: (err) => toast.error(err.message),
-                },
-              )
-            }
-          >
-            <MailIcon />
-            {user.confirmed
-              ? "Enviar enlace de contraseña"
-              : "Reenviar invitación"}
-          </DropdownMenuItem>
-        )}
-        <DropdownMenuItem
-          onClick={() =>
-            archive.mutate(
-              {
-                companyId: user.companyId,
-                operatorId: user.id,
-                action: user.archivedAt ? "restore" : "archive",
-              },
-              {
-                onSuccess: () =>
-                  toast.success(
-                    user.archivedAt
-                      ? `Acceso restaurado para ${user.email}.`
-                      : `Acceso revocado para ${user.email}.`,
-                  ),
-                onError: (err) => toast.error(err.message),
-              },
-            )
-          }
-        >
-          {user.archivedAt ? <ArchiveRestoreIcon /> : <ArchiveIcon />}
-          {user.archivedAt ? "Restaurar" : "Archivar"}
-        </DropdownMenuItem>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem
-          variant="destructive"
-          onClick={() => setDeleting(user)}
-        >
-          <Trash2Icon />
-          Eliminar
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
+  const allCompanies = useMemo(
+    () => companiesQuery.data?.companies ?? [],
+    [companiesQuery.data?.companies],
   );
+  const activeCompanies = useMemo(
+    () =>
+      allCompanies
+        .filter((c) => c.archivedAt === null)
+        .map((c) => ({ id: c.id, name: c.name })),
+    [allCompanies],
+  );
+
+  const groupedUsers = useMemo(
+    () => groupUsersByEmail(usersQuery.data?.users ?? []),
+    [usersQuery.data?.users],
+  );
+
+  const managingUser = useMemo(
+    () =>
+      managingEmail
+        ? (groupedUsers.find((u) => u.emailKey === managingEmail) ?? null)
+        : null,
+    [groupedUsers, managingEmail],
+  );
+
+  const availableCompaniesFor = (user: GroupedUser) => {
+    const memberIds = new Set(user.memberships.map((m) => m.companyId));
+    return activeCompanies.filter((c) => !memberIds.has(c.id));
+  };
 
   return (
     <div className="@container/content flex flex-col gap-5 px-4 lg:px-6">
       <Section
         title="Usuarios"
         className="max-md:[&>header_h2]:sr-only"
-        description="Directorio global de operadores en todas las empresas."
+        description="Directorio global de operadores agrupado por persona en todas las empresas."
         actions={
           <Button
             disabled={activeCompanies.length === 0}
-            onClick={() => setAdding(true)}
+            onClick={() => setAdding({ companies: activeCompanies })}
           >
             <UserPlusIcon />
             Agregar operador
@@ -330,7 +564,7 @@ function AdminUsersContent() {
             <SearchIcon className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
             <Input
               type="search"
-              placeholder="Buscar por correo…"
+              placeholder="Buscar por correo o empresa…"
               className="pl-9"
               value={search}
               onChange={(event) => setSearch(event.target.value)}
@@ -377,7 +611,7 @@ function AdminUsersContent() {
                 <Skeleton className="h-12 w-full" />
                 <Skeleton className="h-12 w-full" />
               </div>
-            ) : users.length === 0 ? (
+            ) : groupedUsers.length === 0 ? (
               <Empty className="border-0">
                 <EmptyHeader>
                   <EmptyMedia variant="icon">
@@ -394,78 +628,26 @@ function AdminUsersContent() {
               <div>
                 {/* Mobile cards */}
                 <ul className="divide-y divide-border/70 md:hidden">
-                  {users.map((user) => (
-                    <li
-                      key={user.id}
-                      className="flex flex-col gap-2.5 px-4 py-3.5"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex min-w-0 items-center gap-2.5">
-                          <Avatar className="size-8 shrink-0">
-                            <AvatarFallback className="text-xs">
-                              {initials(user.email)}
-                            </AvatarFallback>
-                          </Avatar>
-                          <div className="min-w-0">
-                            <p className="truncate text-sm font-medium">
-                              {user.email}
-                            </p>
-                            <Link
-                              href={`/admin/companies/${user.companyId}?tab=operators`}
-                              className="text-xs text-primary hover:underline"
-                            >
-                              {user.companyName}
-                            </Link>
-                          </div>
-                        </div>
-                        {renderMenu(user)}
-                      </div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <UserStatusPill user={user} />
-                        {user.platformAdmin ? (
-                          <Badge variant="secondary" className="gap-1">
-                            <ShieldCheckIcon />
-                            Superadmin
-                          </Badge>
-                        ) : null}
-                      </div>
-                      <p className="text-xs text-muted-foreground">
-                        {user.lastSignInAt
-                          ? `Último acceso: ${formatDateTime(user.lastSignInAt)}`
-                          : user.inviteError
-                            ? user.inviteError
-                            : "Sin accesos registrados"}
-                      </p>
-                    </li>
-                  ))}
-                </ul>
-
-                {/* Desktop table */}
-                <div className="max-md:hidden">
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>Usuario</TableHead>
-                        <TableHead>Empresa</TableHead>
-                        <TableHead>Estado</TableHead>
-                        <TableHead>Último acceso</TableHead>
-                        <TableHead className="text-right">Acciones</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {users.map((user) => (
-                        <TableRow key={user.id}>
-                          <TableCell>
-                            <div className="flex items-center gap-2.5">
-                              <Avatar className="size-8 shrink-0">
-                                <AvatarFallback className="text-xs">
-                                  {initials(user.email)}
-                                </AvatarFallback>
-                              </Avatar>
-                              <div className="flex min-w-0 flex-wrap items-center gap-2">
-                                <span className="truncate font-medium">
-                                  {user.email}
-                                </span>
+                  {groupedUsers.map((user) => {
+                    const available = availableCompaniesFor(user);
+                    return (
+                      <li
+                        key={user.emailKey}
+                        className="flex flex-col gap-2.5 px-4 py-3.5"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            <Avatar className="size-8 shrink-0">
+                              <AvatarFallback className="text-xs">
+                                {initials(user.email)}
+                              </AvatarFallback>
+                            </Avatar>
+                            <div className="min-w-0">
+                              <p className="truncate text-sm font-medium">
+                                {user.email}
+                              </p>
+                              <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                                <AccountStatusPill user={user} />
                                 {user.platformAdmin ? (
                                   <Badge variant="secondary" className="gap-1">
                                     <ShieldCheckIcon />
@@ -474,38 +656,172 @@ function AdminUsersContent() {
                                 ) : null}
                               </div>
                             </div>
-                          </TableCell>
-                          <TableCell>
-                            <Link
-                              href={`/admin/companies/${user.companyId}?tab=operators`}
-                              className="font-medium text-primary hover:underline"
+                          </div>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => setManagingEmail(user.emailKey)}
+                          >
+                            Gestionar
+                          </Button>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {user.memberships.map((membership) => {
+                            const archived =
+                              membership.archivedAt !== null ||
+                              membership.companyArchived;
+                            return (
+                              <Link
+                                key={membership.id}
+                                href={`/admin/companies/${membership.companyId}?tab=operators`}
+                                className={cn(
+                                  "inline-flex items-center rounded-full border border-border/70 bg-secondary px-2.5 py-0.5 text-xs font-medium transition-colors hover:bg-accent",
+                                  archived
+                                    ? "text-muted-foreground line-through"
+                                    : "text-primary",
+                                )}
+                              >
+                                {membership.companyName}
+                              </Link>
+                            );
+                          })}
+                          {available.length > 0 ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setAdding({
+                                  email: user.email,
+                                  companies: available,
+                                })
+                              }
+                              className="inline-flex items-center gap-1 rounded-full border border-dashed border-border px-2.5 py-0.5 text-xs font-medium text-muted-foreground transition-colors hover:border-foreground/40 hover:text-foreground"
                             >
-                              {user.companyName}
-                            </Link>
-                            {user.companyArchived ? (
-                              <span className="ml-1.5 text-xs text-muted-foreground">
-                                (archivada)
-                              </span>
-                            ) : null}
-                          </TableCell>
-                          <TableCell>
-                            <UserStatusPill user={user} />
-                            {user.inviteError && !user.archivedAt ? (
-                              <p className="mt-0.5 max-w-xs truncate text-xs text-destructive">
-                                {user.inviteError}
-                              </p>
-                            ) : null}
-                          </TableCell>
-                          <TableCell className="text-xs text-muted-foreground tabular-nums">
-                            {user.lastSignInAt
-                              ? formatDateTime(user.lastSignInAt)
-                              : "—"}
-                          </TableCell>
-                          <TableCell className="text-right">
-                            {renderMenu(user)}
-                          </TableCell>
-                        </TableRow>
-                      ))}
+                              <PlusIcon className="size-3" />
+                              Empresa
+                            </button>
+                          ) : null}
+                        </div>
+                        <p className="text-xs text-muted-foreground">
+                          {user.lastSignInAt
+                            ? `Último acceso: ${formatDateTime(user.lastSignInAt)}`
+                            : user.anyInviteError
+                              ? user.anyInviteError
+                              : "Sin accesos registrados"}
+                        </p>
+                      </li>
+                    );
+                  })}
+                </ul>
+
+                {/* Desktop table */}
+                <div className="max-md:hidden">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Usuario</TableHead>
+                        <TableHead>Empresas</TableHead>
+                        <TableHead>Cuenta</TableHead>
+                        <TableHead>Último acceso</TableHead>
+                        <TableHead className="text-right">Acciones</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {groupedUsers.map((user) => {
+                        const available = availableCompaniesFor(user);
+                        return (
+                          <TableRow key={user.emailKey}>
+                            <TableCell>
+                              <div className="flex items-center gap-2.5">
+                                <Avatar className="size-8 shrink-0">
+                                  <AvatarFallback className="text-xs">
+                                    {initials(user.email)}
+                                  </AvatarFallback>
+                                </Avatar>
+                                <div className="flex min-w-0 flex-wrap items-center gap-2">
+                                  <span className="truncate font-medium">
+                                    {user.email}
+                                  </span>
+                                  {user.platformAdmin ? (
+                                    <Badge
+                                      variant="secondary"
+                                      className="gap-1"
+                                    >
+                                      <ShieldCheckIcon />
+                                      Superadmin
+                                    </Badge>
+                                  ) : null}
+                                </div>
+                              </div>
+                            </TableCell>
+                            <TableCell>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {user.memberships.map((membership) => {
+                                  const archived =
+                                    membership.archivedAt !== null ||
+                                    membership.companyArchived;
+                                  return (
+                                    <Link
+                                      key={membership.id}
+                                      href={`/admin/companies/${membership.companyId}?tab=operators`}
+                                      title={
+                                        archived
+                                          ? `${membership.companyName} (acceso o empresa archivada)`
+                                          : `Ver operadores de ${membership.companyName}`
+                                      }
+                                      className={cn(
+                                        "inline-flex items-center rounded-full border border-border/70 bg-secondary px-2.5 py-0.5 text-xs font-medium transition-colors hover:bg-accent",
+                                        archived
+                                          ? "text-muted-foreground line-through"
+                                          : "text-primary",
+                                      )}
+                                    >
+                                      {membership.companyName}
+                                    </Link>
+                                  );
+                                })}
+                                {available.length > 0 ? (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setAdding({
+                                        email: user.email,
+                                        companies: available,
+                                      })
+                                    }
+                                    className="inline-flex items-center gap-1 rounded-full border border-dashed border-border px-2.5 py-0.5 text-xs font-medium text-muted-foreground transition-colors hover:border-foreground/40 hover:text-foreground"
+                                  >
+                                    <PlusIcon className="size-3" />
+                                    Empresa
+                                  </button>
+                                ) : null}
+                              </div>
+                            </TableCell>
+                            <TableCell>
+                              <AccountStatusPill user={user} />
+                              {user.anyInviteError && user.anyActive ? (
+                                <p className="mt-0.5 max-w-xs truncate text-xs text-destructive">
+                                  {user.anyInviteError}
+                                </p>
+                              ) : null}
+                            </TableCell>
+                            <TableCell className="text-xs text-muted-foreground tabular-nums">
+                              {user.lastSignInAt
+                                ? formatDateTime(user.lastSignInAt)
+                                : "—"}
+                            </TableCell>
+                            <TableCell className="text-right">
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => setManagingEmail(user.emailKey)}
+                              >
+                                <SlidersHorizontalIcon />
+                                Gestionar
+                              </Button>
+                            </TableCell>
+                          </TableRow>
+                        );
+                      })}
                     </TableBody>
                   </Table>
                 </div>
@@ -517,9 +833,24 @@ function AdminUsersContent() {
 
       {adding ? (
         <AddOperatorDialog
-          open={adding}
-          onOpenChange={setAdding}
-          companies={activeCompanies.map((c) => ({ id: c.id, name: c.name }))}
+          key={adding.email ?? "new-operator"}
+          open={adding !== null}
+          onOpenChange={(open) => !open && setAdding(null)}
+          companies={adding.companies}
+          presetEmail={adding.email}
+        />
+      ) : null}
+
+      {managingUser ? (
+        <ManageUserDialog
+          user={managingUser}
+          open={managingUser !== null}
+          onOpenChange={(open) => !open && setManagingEmail(null)}
+          availableCompanies={availableCompaniesFor(managingUser)}
+          onAddToCompany={(email, available) =>
+            setAdding({ email, companies: available })
+          }
+          onDeleteMembership={(membership) => setDeleting(membership)}
         />
       ) : null}
 
