@@ -1,6 +1,7 @@
 "use client";
 
 import { usePathname, useRouter } from "next/navigation";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   CheckIcon,
   ChevronsUpDownIcon,
@@ -46,6 +47,7 @@ export type SwitcherCompany = MeCompany & {
  */
 export function useCompanySwitcher() {
   const me = useMe();
+  const queryClient = useQueryClient();
   const { email } = useAuth();
   const pathname = usePathname();
   const router = useRouter();
@@ -83,7 +85,12 @@ export function useCompanySwitcher() {
     if (!email) return;
     if (!inAdmin && company.id === active?.id) return;
     const targetPath = inAdmin ? "/threads" : pathname;
-    if (company.id === active?.id && inAdmin) {
+    if (
+      inAdmin &&
+      !company.support &&
+      company.id === active?.id &&
+      companySelectionFor(email)?.companyId === company.id
+    ) {
       router.push("/threads");
       return;
     }
@@ -97,6 +104,7 @@ export function useCompanySwitcher() {
   const openPlatform = () => {
     if (companySelectionFor(email)?.kind === "support") {
       clearActiveCompany();
+      void queryClient.invalidateQueries({ queryKey: ["me"] });
     }
     if (pathname !== "/admin") router.push("/admin");
   };

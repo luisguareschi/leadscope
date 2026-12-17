@@ -82,9 +82,9 @@ export default function PanelLayout({
         : { onlyIfLastCompanyId: selection.companyId },
     );
     if (isAdminPath(pathname)) {
-      // Already in the platform panel: clear stale header and refetch `/internal/me` in place
-      // without reloading or wiping active toasts.
-      void queryClient.invalidateQueries({ queryKey: ["me"] });
+      // Already in the platform panel: clear stale header and reset `/internal/me` in place
+      // (returns to pending cleanly without flashing the error screen or wiping active toasts).
+      void queryClient.resetQueries({ queryKey: ["me"] });
       return;
     }
     // A full load drops every cached query of that company.
