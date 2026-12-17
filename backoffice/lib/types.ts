@@ -909,6 +909,7 @@ export type AdminOverview = {
 };
 
 export type CompanyBillingProfileDto = {
+  configured?: boolean;
   monthlyFeeCents: number;
   billingDay: number;
   billingStartMonth: string | null;

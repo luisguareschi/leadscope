@@ -16,6 +16,7 @@ import {
   currentMonthInTz,
   isChargeOverdue,
   monthBoundsUtc,
+  monthEndDueDate,
   monthlyCostCentsForMonth,
   prevMonth,
   recentMonths,
@@ -232,6 +233,30 @@ describe("month-math", () => {
         PLATFORM_TIME_ZONE,
       ),
     ).toBe(false);
+
+    // Month-end due date on a 31-day month is Dec 31 (never clamped to 28).
+    const decEnd = monthEndDueDate("2026-12", PLATFORM_TIME_ZONE);
+    expect(
+      isChargeOverdue(
+        { status: "pending", month: "2026-12", dueDate: decEnd },
+        new Date("2026-12-29T15:00:00.000Z"),
+        PLATFORM_TIME_ZONE,
+      ),
+    ).toBe(false);
+    expect(
+      isChargeOverdue(
+        { status: "pending", month: "2026-12", dueDate: decEnd },
+        new Date("2026-12-31T23:00:00.000Z"),
+        PLATFORM_TIME_ZONE,
+      ),
+    ).toBe(false);
+    expect(
+      isChargeOverdue(
+        { status: "pending", month: "2026-12", dueDate: decEnd },
+        new Date("2027-01-01T15:00:00.000Z"),
+        PLATFORM_TIME_ZONE,
+      ),
+    ).toBe(true);
   });
 
   it("amortizes monthly, yearly, and one_time costs correctly per month", () => {
@@ -374,6 +399,25 @@ describe("finance-math", () => {
         "2026-11",
       ),
     ).toBe(false);
+    // Active with null billingStartMonth waits until billing starts.
+    expect(
+      isBillingActiveForMonth(
+        { status: "active", monthlyFeeCents: 20000, billingStartMonth: null },
+        "2026-11",
+      ),
+    ).toBe(false);
+
+    // Current-month Kapso overage does not leak into historical ranges.
+    const pastMonthKapso = kapsoSpend({
+      plan: { tier: "pro" },
+      currentMonthMessages: 105_000,
+      rangeFrom: "2026-11-01",
+      rangeTo: "2026-11-30",
+      rangeDays: 30,
+      todayStr: "2026-12-17",
+    });
+    expect(pastMonthKapso.overageUsd).toBe(10);
+    expect(pastMonthKapso.rangeUsd).toBe(25);
 
     const summary = computeBillingSummary(50000, [
       { status: "paid", amountCents: 30000, overdue: false },

@@ -426,6 +426,18 @@ describe("billing profile, charges, mark-paid, and overview", () => {
       ]),
     );
 
+    // Viewing a past month (2026-11) must NOT fire a false overdue alert for Altamira's paid 2026-12 subscription.
+    const pastOverview = await request(app)
+      .get("/internal/admin/overview?month=2026-11")
+      .set(admin)
+      .expect(200);
+    expect(
+      pastOverview.body.alerts.filter(
+        (a: { kind: string; companyId: string }) =>
+          a.kind === "overdue_charge" && a.companyId === altamiraId,
+      ),
+    ).toHaveLength(0);
+
     // Delete one-time charge returns 204.
     await request(app)
       .delete(`/internal/admin/billing/charges/${oneTimeId}`)

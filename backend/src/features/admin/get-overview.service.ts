@@ -152,6 +152,7 @@ export async function getAdminOverview(
     hubspotErrors,
     failedWhatsappCounts,
     historyCharges,
+    currentMonthSubs,
     allPendingCharges,
     allCosts,
   ] = await Promise.all([
@@ -217,6 +218,10 @@ export async function getAdminOverview(
     ctx.db.clientCharge.findMany({
       where: { month: { in: historyMonths } },
       include: { company: { select: { id: true, name: true, slug: true } } },
+    }),
+    ctx.db.clientCharge.findMany({
+      where: { month: currentMonth, kind: "subscription" },
+      select: { companyId: true },
     }),
     ctx.db.clientCharge.findMany({
       where: { status: "pending" },
@@ -349,9 +354,7 @@ export async function getAdminOverview(
   // Track all overdue charges per company across all months (including current month's expected).
   const overdueByCompany = new Map<string, { count: number; cents: number }>();
   const currentMonthRealSubSet = new Set(
-    historyCharges
-      .filter((c) => c.month === currentMonth && c.kind === "subscription")
-      .map((c) => c.companyId),
+    currentMonthSubs.map((c) => c.companyId),
   );
   for (const charge of allPendingCharges) {
     if (isChargeOverdue(charge, now, PLATFORM_TIME_ZONE)) {

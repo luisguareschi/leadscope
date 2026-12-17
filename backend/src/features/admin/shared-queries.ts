@@ -20,9 +20,9 @@ import {
   PLATFORM_TIME_ZONE,
   billingDueDate,
   currentMonthInTz,
-  daysInMonth,
   isChargeOverdue,
   monthBoundsUtc,
+  monthEndDueDate,
 } from "./month-math.js";
 
 export type MonthPaymentStatus =
@@ -189,7 +189,7 @@ export function synthesizeExpectedAnthropicCharge(
   month: string,
   now: Date,
 ): AdminChargeDto {
-  const dueDate = billingDueDate(month, daysInMonth(month), PLATFORM_TIME_ZONE);
+  const dueDate = monthEndDueDate(month, PLATFORM_TIME_ZONE);
   const overdue = isChargeOverdue(
     { status: "pending", month, dueDate },
     now,
@@ -323,13 +323,14 @@ export async function loadAbsorbedAnthropicForMonth(
   ctx: AppContext,
   month: string,
   absorbedCompanies: readonly { id: string; name: string; slug: string }[],
+  db: Prisma.TransactionClient | AppContext["db"] = ctx.db,
 ): Promise<{ totalCents: number; rows: AbsorbedAnthropicCompanyRow[] }> {
   if (absorbedCompanies.length === 0) {
     return { totalCents: 0, rows: [] };
   }
   const { start, end } = monthBoundsUtc(month, PLATFORM_TIME_ZONE);
   const companyIds = absorbedCompanies.map((c) => c.id);
-  const usageRows = await ctx.db.llmUsage.groupBy({
+  const usageRows = await db.llmUsage.groupBy({
     by: ["companyId", "model"],
     where: {
       companyId: { in: companyIds },

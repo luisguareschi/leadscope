@@ -3,7 +3,7 @@ import { badRequest, notFound } from "../../lib/http-error.js";
 import {
   PLATFORM_TIME_ZONE,
   billingDueDate,
-  daysInMonth,
+  monthEndDueDate,
 } from "./month-math.js";
 import {
   loadAbsorbedAnthropicForMonth,
@@ -76,9 +76,12 @@ export async function markCompanySubscriptionPaid(
     let amountCents = input.amountCents;
     if (amountCents === undefined) {
       if (kind === "anthropic_reimbursement") {
-        const usage = await loadAbsorbedAnthropicForMonth(ctx, input.month, [
-          company,
-        ]);
+        const usage = await loadAbsorbedAnthropicForMonth(
+          ctx,
+          input.month,
+          [company],
+          tx,
+        );
         amountCents = usage.totalCents;
       } else {
         amountCents = company.billingProfile?.monthlyFeeCents;
@@ -92,11 +95,7 @@ export async function markCompanySubscriptionPaid(
 
     const dueDate =
       kind === "anthropic_reimbursement"
-        ? billingDueDate(
-            input.month,
-            daysInMonth(input.month),
-            PLATFORM_TIME_ZONE,
-          )
+        ? monthEndDueDate(input.month, PLATFORM_TIME_ZONE)
         : billingDueDate(
             input.month,
             company.billingProfile?.billingDay ?? 1,

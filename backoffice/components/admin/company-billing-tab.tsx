@@ -90,7 +90,8 @@ export function CompanyBillingTab({
   );
   const [billingDay, setBillingDay] = useState(String(initial.billingDay));
   const [billingStartMonth, setBillingStartMonth] = useState(
-    initial.billingStartMonth ?? "",
+    initial.billingStartMonth ??
+      (billingProfile?.configured === false ? currentYearMonth() : ""),
   );
   const [status, setStatus] = useState<ClientBillingStatus>(initial.status);
   const [anthropicPaidByPlatform, setAnthropicPaidByPlatform] = useState(
@@ -351,7 +352,7 @@ export function CompanyBillingTab({
                         </p>
                         <p className="text-xs text-muted-foreground">
                           {formatYearMonth(charge.month)} ·{" "}
-                          {charge.kind === "subscription" ? "Abono" : "Único"}
+                          {CHARGE_KIND_LABEL[charge.kind]}
                         </p>
                       </div>
                       <span className="shrink-0 text-sm font-semibold tabular-nums">
@@ -376,25 +377,23 @@ export function CompanyBillingTab({
                             Marcar pagado
                           </Button>
                         ) : null}
+                        <Button
+                          size="icon-sm"
+                          variant="ghost"
+                          aria-label="Editar cobro"
+                          onClick={() => setEditingCharge(charge)}
+                        >
+                          <PencilIcon />
+                        </Button>
                         {persisted ? (
-                          <>
-                            <Button
-                              size="icon-sm"
-                              variant="ghost"
-                              aria-label="Editar cobro"
-                              onClick={() => setEditingCharge(charge)}
-                            >
-                              <PencilIcon />
-                            </Button>
-                            <Button
-                              size="icon-sm"
-                              variant="ghost"
-                              aria-label="Eliminar cobro"
-                              onClick={() => setDeletingCharge(charge)}
-                            >
-                              <Trash2Icon className="text-destructive" />
-                            </Button>
-                          </>
+                          <Button
+                            size="icon-sm"
+                            variant="ghost"
+                            aria-label="Eliminar cobro"
+                            onClick={() => setDeletingCharge(charge)}
+                          >
+                            <Trash2Icon className="text-destructive" />
+                          </Button>
                         ) : null}
                       </div>
                     </div>

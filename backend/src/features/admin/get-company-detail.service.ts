@@ -14,7 +14,7 @@ import {
   type ModelUsage,
 } from "../metrics/pricing.js";
 import { localParts } from "../metrics/time-zone.js";
-import { isBillingActiveForMonth, usdToCents } from "./finance-math.js";
+import { isBillingActiveForMonth } from "./finance-math.js";
 import {
   PLATFORM_TIME_ZONE,
   currentMonthInTz,
@@ -23,6 +23,7 @@ import {
 } from "./month-math.js";
 import {
   integrationFlags,
+  loadAbsorbedAnthropicForMonth,
   synthesizeExpectedAnthropicCharge,
   synthesizeExpectedCharge,
   toRealChargeDto,
@@ -262,21 +263,26 @@ export async function getAdminCompanyDetail(
       charge.month === billingCurrentMonth &&
       charge.kind === "anthropic_reimbursement",
   );
-  const currentMonthAnthropicCents = usdToCents(spendMonth.usd ?? 0);
   if (
     company.archivedAt === null &&
     profile?.anthropicPaidByPlatform &&
-    currentMonthAnthropicCents > 0 &&
     !hasCurrentMonthAnthropic
   ) {
-    chargeDtos.unshift(
-      synthesizeExpectedAnthropicCharge(
-        company,
-        currentMonthAnthropicCents,
-        billingCurrentMonth,
-        now,
-      ),
+    const billingMonthAnthropic = await loadAbsorbedAnthropicForMonth(
+      ctx,
+      billingCurrentMonth,
+      [company],
     );
+    if (billingMonthAnthropic.totalCents > 0) {
+      chargeDtos.unshift(
+        synthesizeExpectedAnthropicCharge(
+          company,
+          billingMonthAnthropic.totalCents,
+          billingCurrentMonth,
+          now,
+        ),
+      );
+    }
   }
   const hasCurrentMonthSub = realCharges.some(
     (charge) =>

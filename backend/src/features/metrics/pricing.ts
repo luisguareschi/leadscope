@@ -273,13 +273,18 @@ export function kapsoSpend(input: KapsoSpendInput): KapsoSpendMetrics {
     currentMonthMessages - plan.monthlyMessageLimit,
   );
   const overageUsd = overageMessages * plan.overagePerMessageUsd;
+  const currentMonthKey = input.todayStr.slice(0, 7);
+  const rangeOverlapsCurrentMonth =
+    input.rangeFrom.slice(0, 7) <= currentMonthKey &&
+    input.rangeTo.slice(0, 7) >= currentMonthKey;
+  const appliedOverageUsd = rangeOverlapsCurrentMonth ? overageUsd : 0;
 
   const rangeUsd =
-    plan.monthlyPriceUsd === 0 && overageUsd === 0
+    plan.monthlyPriceUsd === 0 && appliedOverageUsd === 0
       ? 0
       : isExactSingleCalendarMonth(input.rangeFrom, input.rangeTo)
-        ? plan.monthlyPriceUsd + overageUsd
-        : plan.monthlyPriceUsd * (input.rangeDays / 30) + overageUsd;
+        ? plan.monthlyPriceUsd + appliedOverageUsd
+        : plan.monthlyPriceUsd * (input.rangeDays / 30) + appliedOverageUsd;
 
   const todayYear = Number(input.todayStr.slice(0, 4));
   const todayMonth = Number(input.todayStr.slice(5, 7));

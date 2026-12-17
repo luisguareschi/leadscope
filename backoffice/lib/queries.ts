@@ -1243,6 +1243,7 @@ export function useUpdateAdminCompanyBilling(companyId: string) {
       ),
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: ["admin"] });
+      void client.invalidateQueries({ queryKey: ["metrics"] });
     },
   });
 }

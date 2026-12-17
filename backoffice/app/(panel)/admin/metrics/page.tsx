@@ -80,7 +80,9 @@ function AdminMetricsContent() {
     isAdmin && companyId !== "",
   );
 
-  const reportedZone = detail.data?.company.timezone;
+  const reportedZone = companyId
+    ? detail.data?.company.timezone
+    : METRICS_FALLBACK_TIMEZONE;
   if (reportedZone && reportedZone !== timeZone) setTimeZone(reportedZone);
 
   const setSelection = (next: MetricsRangeSelection) =>

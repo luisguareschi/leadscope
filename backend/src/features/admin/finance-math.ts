@@ -19,7 +19,8 @@ export function isBillingActiveForMonth(
   if (!profile) return false;
   if (profile.status !== "active") return false;
   if (profile.monthlyFeeCents <= 0) return false;
-  if (profile.billingStartMonth && profile.billingStartMonth > month) {
+  if (!profile.billingStartMonth) return false;
+  if (profile.billingStartMonth > month) {
     return false;
   }
   return true;

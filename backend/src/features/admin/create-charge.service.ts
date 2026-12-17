@@ -8,7 +8,7 @@ import { isUniqueViolation } from "../../lib/prisma.js";
 import {
   PLATFORM_TIME_ZONE,
   billingDueDate,
-  daysInMonth,
+  monthEndDueDate,
 } from "./month-math.js";
 import { toRealChargeDto, type AdminChargeDto } from "./shared-queries.js";
 
@@ -59,11 +59,7 @@ export async function createClientCharge(
             PLATFORM_TIME_ZONE,
           )
         : input.kind === "anthropic_reimbursement"
-          ? billingDueDate(
-              input.month,
-              daysInMonth(input.month),
-              PLATFORM_TIME_ZONE,
-            )
+          ? monthEndDueDate(input.month, PLATFORM_TIME_ZONE)
           : null;
 
   const paidAt =

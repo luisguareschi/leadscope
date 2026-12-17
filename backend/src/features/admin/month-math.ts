@@ -76,6 +76,12 @@ export function billingDueDate(
   return zonedDayStart(`${month}-${String(clampedDay).padStart(2, "0")}`, tz);
 }
 
+/** UTC instant for the last calendar day of `month` in `tz` (e.g. 28/29/30/31). */
+export function monthEndDueDate(month: string, tz: string): Date {
+  const lastDay = daysInMonth(month);
+  return zonedDayStart(`${month}-${String(lastDay).padStart(2, "0")}`, tz);
+}
+
 /**
  * Resolves the calendar date (`YYYY-MM-DD`) of a stored dueDate.
  * Date-only UTC midnights (00:00:00Z) preserve their UTC calendar date so

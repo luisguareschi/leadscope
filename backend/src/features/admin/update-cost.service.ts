@@ -12,6 +12,11 @@ export async function updatePlatformCost(
   patch: PlatformCostPatch,
 ): Promise<PlatformCost> {
   return ctx.db.$transaction(async (tx) => {
+    const locked = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT "id" FROM "PlatformCost" WHERE "id" = ${costId} FOR UPDATE
+    `;
+    if (!locked[0]) throw notFound("Costo no encontrado");
+
     const existing = await tx.platformCost.findUnique({
       where: { id: costId },
     });
