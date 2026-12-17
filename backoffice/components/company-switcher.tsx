@@ -1,7 +1,6 @@
 "use client";
 
 import { usePathname, useRouter } from "next/navigation";
-import { useQueryClient } from "@tanstack/react-query";
 import {
   CheckIcon,
   ChevronsUpDownIcon,
@@ -25,9 +24,9 @@ import { initials } from "@/lib/format";
 import { isAdminPath } from "@/lib/nav-items";
 import { useCompanies, useMe } from "@/lib/queries";
 import {
-  clearActiveCompany,
   companySelectionFor,
   enterCompany,
+  exitSupportCompany,
   switchCompany,
 } from "@/lib/support";
 import type { MeCompany } from "@/lib/types";
@@ -47,7 +46,6 @@ export type SwitcherCompany = MeCompany & {
  */
 export function useCompanySwitcher() {
   const me = useMe();
-  const queryClient = useQueryClient();
   const { email } = useAuth();
   const pathname = usePathname();
   const router = useRouter();
@@ -103,8 +101,8 @@ export function useCompanySwitcher() {
 
   const openPlatform = () => {
     if (companySelectionFor(email)?.kind === "support") {
-      clearActiveCompany();
-      void queryClient.invalidateQueries({ queryKey: ["me"] });
+      exitSupportCompany("/admin");
+      return;
     }
     if (pathname !== "/admin") router.push("/admin");
   };

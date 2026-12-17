@@ -202,6 +202,12 @@ export function enterCompany(
   window.location.assign(pageAfterSwitch(currentPathname));
 }
 
+/** Exits support access back to the platform panel, dropping all cached queries of that company. */
+export function exitSupportCompany(destination = "/admin"): void {
+  clearActiveCompany();
+  window.location.assign(destination);
+}
+
 /** Remembers an operator's confirmed company in `localStorage` so new tabs open in it. */
 export function rememberLastOperatorCompany(
   companyId: string,

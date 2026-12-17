@@ -82,8 +82,21 @@ export default function PanelLayout({
         : { onlyIfLastCompanyId: selection.companyId },
     );
     if (isAdminPath(pathname)) {
-      // Already in the platform panel: clear stale header and reset `/internal/me` in place
-      // (returns to pending cleanly without flashing the error screen or wiping active toasts).
+      // Already in the platform panel: evict all company-scoped queries (keeping only
+      // platform/admin caches) and reset `/internal/me` in place without flashing errors
+      // or wiping active toasts.
+      queryClient.removeQueries({
+        predicate: ({ queryKey }) => {
+          const root = queryKey[0];
+          if (root === "me" || root === "admin" || root === "companies") {
+            return false;
+          }
+          if (root === "metrics" && queryKey[1] !== "own") {
+            return false;
+          }
+          return true;
+        },
+      });
       void queryClient.resetQueries({ queryKey: ["me"] });
       return;
     }
