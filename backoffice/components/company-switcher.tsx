@@ -23,7 +23,12 @@ import { useAuth } from "@/lib/auth";
 import { initials } from "@/lib/format";
 import { isAdminPath } from "@/lib/nav-items";
 import { useCompanies, useMe } from "@/lib/queries";
-import { enterCompany, switchCompany } from "@/lib/support";
+import {
+  clearActiveCompany,
+  companySelectionFor,
+  enterCompany,
+  switchCompany,
+} from "@/lib/support";
 import type { MeCompany } from "@/lib/types";
 
 const fold = (text: string) =>
@@ -90,6 +95,9 @@ export function useCompanySwitcher() {
   };
 
   const openPlatform = () => {
+    if (companySelectionFor(email)?.kind === "support") {
+      clearActiveCompany();
+    }
     if (pathname !== "/admin") router.push("/admin");
   };
 

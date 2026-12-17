@@ -6,6 +6,8 @@ import {
 } from "../../src/companies/kapso-plan.js";
 import {
   computeBillingSummary,
+  isAnthropicAbsorbedForMonth,
+  isAnthropicRebillingActiveForMonth,
   isBillingActiveForMonth,
   planPlatformCostUpdate,
   usdToCents,
@@ -18,6 +20,7 @@ import {
   monthBoundsUtc,
   monthEndDueDate,
   monthlyCostCentsForMonth,
+  monthsRange,
   prevMonth,
   recentMonths,
 } from "../../src/features/admin/month-math.js";
@@ -370,6 +373,72 @@ describe("finance-math", () => {
         endMonth: "2026-09",
       }),
     ).toThrow(/anterior/);
+
+    // Splitting a cost that was already closed before effectiveFromMonth throws conflict.
+    expect(() =>
+      planPlatformCostUpdate(
+        { ...existing, endMonth: "2026-11" },
+        { effectiveFromMonth: "2026-12", amountCents: 2500 },
+      ),
+    ).toThrow(/cerrado/);
+  });
+
+  it("computes monthsRange and Anthropic rebilling/absorbed eligibility accurately", () => {
+    expect(monthsRange("2026-10", "2026-12")).toEqual([
+      "2026-10",
+      "2026-11",
+      "2026-12",
+    ]);
+    expect(monthsRange("2026-12", "2026-12")).toEqual(["2026-12"]);
+    expect(monthsRange("2027-01", "2026-12")).toEqual([]);
+    expect(monthsRange("2025-01", "2026-12", 3)).toEqual([
+      "2026-10",
+      "2026-11",
+      "2026-12",
+    ]);
+
+    expect(
+      isAnthropicRebillingActiveForMonth(
+        {
+          status: "active",
+          billingStartMonth: "2026-12",
+          anthropicPaidByPlatform: true,
+        },
+        "2026-11",
+      ),
+    ).toBe(false);
+    expect(
+      isAnthropicRebillingActiveForMonth(
+        {
+          status: "trial",
+          billingStartMonth: "2026-11",
+          anthropicPaidByPlatform: true,
+        },
+        "2026-12",
+      ),
+    ).toBe(false);
+    expect(
+      isAnthropicRebillingActiveForMonth(
+        {
+          status: "active",
+          billingStartMonth: "2026-12",
+          anthropicPaidByPlatform: true,
+        },
+        "2026-12",
+      ),
+    ).toBe(true);
+    expect(
+      isAnthropicAbsorbedForMonth(
+        { billingStartMonth: null, anthropicPaidByPlatform: true },
+        "2026-11",
+      ),
+    ).toBe(true);
+    expect(
+      isAnthropicAbsorbedForMonth(
+        { billingStartMonth: "2026-12", anthropicPaidByPlatform: true },
+        "2026-11",
+      ),
+    ).toBe(false);
   });
 
   it("computes billing eligibility and summary totals accurately", () => {

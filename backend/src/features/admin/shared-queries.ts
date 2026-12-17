@@ -12,6 +12,8 @@ import type {
 import { anthropicUsd, roundUsd } from "../metrics/pricing.js";
 import {
   computeBillingSummary,
+  isAnthropicAbsorbedForMonth,
+  isAnthropicRebillingActiveForMonth,
   isBillingActiveForMonth,
   usdToCents,
   type BillingSummary,
@@ -282,7 +284,7 @@ export function buildMonthBilling(
       }
     }
     if (
-      profile?.anthropicPaidByPlatform &&
+      isAnthropicRebillingActiveForMonth(profile, month) &&
       !companiesWithAnthropicReimbursement.has(company.id)
     ) {
       const anthropicCents =
@@ -314,6 +316,46 @@ export type AbsorbedAnthropicCompanyRow = {
   cents: number;
   usdCents: number;
 };
+
+/**
+ * Selects companies whose Anthropic API usage in `month` is covered by the platform:
+ * active/trial profiles with `anthropicPaidByPlatform = true` inside their billing window,
+ * plus any company that already has a persisted non-waived `anthropic_reimbursement` charge
+ * in `month` (so turning off the flag later never distorts historical P&L).
+ */
+export function absorbedCompaniesForMonth(
+  companies: readonly Pick<
+    BillingCompanyInfo,
+    "id" | "name" | "slug" | "billingProfile"
+  >[],
+  month: string,
+  realChargesInMonth: readonly {
+    companyId: string;
+    kind: ClientChargeKind;
+    status: ClientChargeStatus;
+  }[] = [],
+): Array<{ id: string; name: string; slug: string }> {
+  const persistedReimbursedIds = new Set(
+    realChargesInMonth
+      .filter(
+        (charge) =>
+          charge.kind === "anthropic_reimbursement" &&
+          charge.status !== "waived",
+      )
+      .map((charge) => charge.companyId),
+  );
+  return companies
+    .filter(
+      (company) =>
+        isAnthropicAbsorbedForMonth(company.billingProfile, month) ||
+        persistedReimbursedIds.has(company.id),
+    )
+    .map((company) => ({
+      id: company.id,
+      name: company.name,
+      slug: company.slug,
+    }));
+}
 
 /**
  * Queries `LlmUsage` in `month` for companies with `anthropicPaidByPlatform = true`

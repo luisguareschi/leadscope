@@ -508,7 +508,9 @@ function AdminUsersContent() {
   const [deleting, setDeleting] = useState<AdminUserRow | null>(null);
 
   const companiesQuery = useCompanies(isAdmin, "all");
-  const usersQuery = useAdminUsers({ search, companyId, status }, isAdmin);
+  // Load all memberships once so grouping, ManageUserDialog, and "+ Empresa" always see
+  // every active and archived membership for each person (preventing hidden rows and 409s).
+  const usersQuery = useAdminUsers({ status: "all" }, isAdmin);
 
   const remove = useAdminDeleteOperator();
 
@@ -524,17 +526,45 @@ function AdminUsersContent() {
     [allCompanies],
   );
 
-  const groupedUsers = useMemo(
+  const allGroupedUsers = useMemo(
     () => groupUsersByEmail(usersQuery.data?.users ?? []),
     [usersQuery.data?.users],
   );
 
+  const groupedUsers = useMemo(() => {
+    const query = search
+      .trim()
+      .normalize("NFD")
+      .replace(/\p{M}/gu, "")
+      .toLowerCase();
+    return allGroupedUsers.filter((user) => {
+      const matchingMemberships = user.memberships.filter((m) => {
+        if (status === "active" && m.archivedAt !== null) return false;
+        if (status === "archived" && m.archivedAt === null) return false;
+        if (companyId && m.companyId !== companyId) return false;
+        return true;
+      });
+      if (matchingMemberships.length === 0) return false;
+      if (!query) return true;
+      const emailMatch = user.email.toLowerCase().includes(query);
+      const companyMatch = user.memberships.some((m) => {
+        const name = m.companyName
+          .normalize("NFD")
+          .replace(/\p{M}/gu, "")
+          .toLowerCase();
+        const slug = m.companySlug.toLowerCase();
+        return name.includes(query) || slug.includes(query);
+      });
+      return emailMatch || companyMatch;
+    });
+  }, [allGroupedUsers, search, companyId, status]);
+
   const managingUser = useMemo(
     () =>
       managingEmail
-        ? (groupedUsers.find((u) => u.emailKey === managingEmail) ?? null)
+        ? (allGroupedUsers.find((u) => u.emailKey === managingEmail) ?? null)
         : null,
-    [groupedUsers, managingEmail],
+    [allGroupedUsers, managingEmail],
   );
 
   const availableCompaniesFor = (user: GroupedUser) => {
@@ -572,7 +602,7 @@ function AdminUsersContent() {
           </div>
           <select
             aria-label="Filtrar por empresa"
-            className={SELECT_CLASS}
+            className={cn(SELECT_CLASS, "max-w-full")}
             value={companyId}
             onChange={(event) => setCompanyId(event.target.value)}
           >
@@ -586,7 +616,7 @@ function AdminUsersContent() {
           </select>
           <select
             aria-label="Filtrar por estado"
-            className={SELECT_CLASS}
+            className={cn(SELECT_CLASS, "max-w-full")}
             value={status}
             onChange={(event) =>
               setStatus(event.target.value as "active" | "archived" | "all")

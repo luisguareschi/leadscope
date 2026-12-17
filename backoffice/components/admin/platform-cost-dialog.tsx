@@ -77,6 +77,8 @@ export function PlatformCostDialog({
     cost !== undefined &&
     cost.frequency !== "one_time" &&
     selectedMonth > cost.startMonth;
+  const isSplitMode = canSplitPrice && editScope === "from_month";
+  const effectiveStartMonth = isSplitMode ? selectedMonth : startMonth;
 
   const onSubmit = (event: FormEvent) => {
     event.preventDefault();
@@ -90,16 +92,16 @@ export function PlatformCostDialog({
       setError("Ingresa un importe válido en USD.");
       return;
     }
-    if (!isValidYearMonth(startMonth)) {
+    if (!isValidYearMonth(effectiveStartMonth)) {
       setError("Usa un mes de inicio válido (AAAA-MM).");
       return;
     }
-    const trimmedEnd = endMonth.trim();
+    const trimmedEnd = frequency === "one_time" ? "" : endMonth.trim();
     if (trimmedEnd && !isValidYearMonth(trimmedEnd)) {
       setError("Usa un mes de fin válido (AAAA-MM).");
       return;
     }
-    if (trimmedEnd && trimmedEnd < startMonth) {
+    if (trimmedEnd && trimmedEnd < effectiveStartMonth) {
       setError("El mes de fin no puede ser anterior al mes de inicio.");
       return;
     }
@@ -137,12 +139,11 @@ export function PlatformCostDialog({
           category,
           frequency,
           amountCents,
-          startMonth,
-          endMonth: frequency === "one_time" ? startMonth : trimmedEnd || null,
+          startMonth: effectiveStartMonth,
+          endMonth:
+            frequency === "one_time" ? effectiveStartMonth : trimmedEnd || null,
           notes: notes.trim() || null,
-          ...(canSplitPrice && editScope === "from_month"
-            ? { effectiveFromMonth: selectedMonth }
-            : {}),
+          ...(isSplitMode ? { effectiveFromMonth: selectedMonth } : {}),
         },
       },
       {
@@ -264,7 +265,8 @@ export function PlatformCostDialog({
                 id="cost-start"
                 type="month"
                 required
-                value={startMonth}
+                disabled={isSplitMode}
+                value={effectiveStartMonth}
                 onChange={(event) => {
                   setStartMonth(event.target.value);
                   setError(null);

@@ -2,6 +2,7 @@
 
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { AppSidebar } from "@/components/app-sidebar";
 import { AssistantTestProvider } from "@/components/assistant-test/assistant-test-provider";
 import { MobileTabBar } from "@/components/mobile-tab-bar";
@@ -35,6 +36,7 @@ export default function PanelLayout({
   children: React.ReactNode;
 }) {
   const { status, signOut, email } = useAuth();
+  const queryClient = useQueryClient();
   const me = useMe();
   const router = useRouter();
   const pathname = usePathname();
@@ -79,13 +81,17 @@ export default function PanelLayout({
         ? undefined
         : { onlyIfLastCompanyId: selection.companyId },
     );
+    if (isAdminPath(pathname)) {
+      // Already in the platform panel: clear stale header and refetch `/internal/me` in place
+      // without reloading or wiping active toasts.
+      void queryClient.invalidateQueries({ queryKey: ["me"] });
+      return;
+    }
     // A full load drops every cached query of that company.
     window.location.assign(
-      wasSupport || isAdminPath(pathname) || pathname.startsWith("/companies")
-        ? "/admin"
-        : "/threads",
+      wasSupport || pathname.startsWith("/companies") ? "/admin" : "/threads",
     );
-  }, [staleCompany, email, pathname]);
+  }, [staleCompany, email, pathname, queryClient]);
 
   useEffect(() => {
     if (!me.isSuccess || !requestedCompanyFromLocation()) return;

@@ -7,6 +7,7 @@ import {
   monthlyCostCentsForMonth,
 } from "./month-math.js";
 import {
+  absorbedCompaniesForMonth,
   loadAbsorbedAnthropicForMonth,
   type AbsorbedAnthropicCompanyRow,
 } from "./shared-queries.js";
@@ -36,15 +37,39 @@ export async function getAdminCosts(
   const now = ctx.now();
   const month = requestedMonth ?? currentMonthInTz(now, PLATFORM_TIME_ZONE);
 
-  const [costs, absorbedCompanies] = await Promise.all([
+  const [costs, companies, monthReimbursements] = await Promise.all([
     ctx.db.platformCost.findMany({
       orderBy: [{ startMonth: "desc" }, { name: "asc" }],
     }),
     ctx.db.company.findMany({
-      where: { billingProfile: { anthropicPaidByPlatform: true } },
-      select: { id: true, name: true, slug: true },
+      select: {
+        id: true,
+        name: true,
+        slug: true,
+        billingProfile: {
+          select: {
+            monthlyFeeCents: true,
+            billingDay: true,
+            billingStartMonth: true,
+            status: true,
+            anthropicPaidByPlatform: true,
+            notes: true,
+            updatedAt: true,
+          },
+        },
+      },
+    }),
+    ctx.db.clientCharge.findMany({
+      where: { month, kind: "anthropic_reimbursement" },
+      select: { companyId: true, kind: true, status: true },
     }),
   ]);
+
+  const absorbedCompanies = absorbedCompaniesForMonth(
+    companies,
+    month,
+    monthReimbursements,
+  );
 
   const { totalCents: absorbedAnthropicCents, rows: absorbedAnthropic } =
     await loadAbsorbedAnthropicForMonth(ctx, month, absorbedCompanies);

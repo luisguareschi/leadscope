@@ -7,7 +7,12 @@ import { KapsoPlanPicker } from "@/components/integrations/kapso-plan-picker";
 import { Panel, StatusPill } from "@/components/panel";
 import { ProgressIndicator, ProgressTrack } from "@/components/ui/progress";
 import { kapsoStatusTone } from "@/lib/kapso-plans";
-import { formatCount, formatPercent, formatUsd } from "@/lib/metrics-format";
+import {
+  formatCount,
+  formatPercent,
+  formatUnitUsd,
+  formatUsd,
+} from "@/lib/metrics-format";
 import { useUpdateAdminCompanyKapsoPlan } from "@/lib/queries";
 import type { AdminCompanyDetail, KapsoPlan } from "@/lib/types";
 
@@ -112,7 +117,7 @@ export function CompanyKapsoTab({
           <p className="text-xs text-muted-foreground">
             Tarifa base: {formatUsd(kapsoUsage.monthlyPriceUsd)}/mes
             {kapsoUsage.overagePerMessageUsd > 0
-              ? ` · Excedente: ${formatUsd(kapsoUsage.overagePerMessageUsd)} por mensaje adicional.`
+              ? ` · Excedente: ${formatUnitUsd(kapsoUsage.overagePerMessageUsd)} por mensaje adicional.`
               : "."}
           </p>
         </div>

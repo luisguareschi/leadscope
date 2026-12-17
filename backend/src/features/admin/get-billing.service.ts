@@ -7,6 +7,7 @@ import {
   recentMonths,
 } from "./month-math.js";
 import {
+  absorbedCompaniesForMonth,
   buildMonthBilling,
   loadAbsorbedAnthropicForMonth,
   type AdminChargeDto,
@@ -66,18 +67,21 @@ export async function getAdminBilling(
     ctx.db.platformCost.findMany(),
   ]);
 
-  const absorbedCompanies = companies
-    .filter((company) => company.billingProfile?.anthropicPaidByPlatform)
-    .map((company) => ({
-      id: company.id,
-      name: company.name,
-      slug: company.slug,
-    }));
+  const byMonth = new Map<string, typeof realCharges>();
+  for (const charge of realCharges) {
+    const list = byMonth.get(charge.month) ?? [];
+    list.push(charge);
+    byMonth.set(charge.month, list);
+  }
 
   const absorbedByMonth = await Promise.all(
     historyMonths.map(async (m) => ({
       month: m,
-      ...(await loadAbsorbedAnthropicForMonth(ctx, m, absorbedCompanies)),
+      ...(await loadAbsorbedAnthropicForMonth(
+        ctx,
+        m,
+        absorbedCompaniesForMonth(companies, m, byMonth.get(m) ?? []),
+      )),
     })),
   );
   const absorbedCentsMap = new Map(
@@ -89,13 +93,6 @@ export async function getAdminBilling(
       new Map(entry.rows.map((row) => [row.companyId, row.cents])),
     ]),
   );
-
-  const byMonth = new Map<string, typeof realCharges>();
-  for (const charge of realCharges) {
-    const list = byMonth.get(charge.month) ?? [];
-    list.push(charge);
-    byMonth.set(charge.month, list);
-  }
 
   let selectedCharges: AdminChargeDto[] = [];
   let selectedSummary: BillingSummary = buildMonthBilling(

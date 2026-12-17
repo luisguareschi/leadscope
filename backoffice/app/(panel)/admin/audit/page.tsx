@@ -27,7 +27,7 @@ import { formatDateTime } from "@/lib/format";
 import { useAdminAudit, useCompanies, useMe } from "@/lib/queries";
 
 const SELECT_CLASS =
-  "h-9 rounded-md border border-(--field-border) bg-(--field) px-3 text-sm text-foreground outline-none transition-colors focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/20";
+  "h-9 max-w-full rounded-md border border-(--field-border) bg-(--field) px-3 text-sm text-foreground outline-none transition-colors focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/20";
 
 function httpStatusTone(status: number | null): "ok" | "error" | "muted" {
   if (status == null) return "muted";
@@ -155,6 +155,10 @@ function AdminAuditContent() {
                           >
                             {entry.companyName ?? entry.companySlug}
                           </Link>
+                        ) : entry.companySlug === "platform" ? (
+                          <span className="font-medium text-muted-foreground">
+                            Plataforma
+                          </span>
                         ) : (
                           <span className="font-mono">{entry.companySlug}</span>
                         )}
@@ -194,6 +198,10 @@ function AdminAuditContent() {
                               >
                                 {entry.companyName ?? entry.companySlug}
                               </Link>
+                            ) : entry.companySlug === "platform" ? (
+                              <span className="text-xs font-medium text-muted-foreground">
+                                Plataforma
+                              </span>
                             ) : (
                               <span className="font-mono text-xs text-muted-foreground">
                                 {entry.companySlug} (eliminada)

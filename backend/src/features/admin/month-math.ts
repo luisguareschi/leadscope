@@ -48,6 +48,28 @@ export function recentMonths(endMonth: string, count: number): string[] {
   return months.reverse();
 }
 
+/**
+ * Returns consecutive calendar months from `startMonth` through `endMonth` inclusive
+ * (oldest first), bounded to at most the latest `maxMonths` months ending at `endMonth`.
+ */
+export function monthsRange(
+  startMonth: string,
+  endMonth: string,
+  maxMonths = 12,
+): string[] {
+  parseMonth(startMonth);
+  parseMonth(endMonth);
+  if (startMonth > endMonth || maxMonths <= 0) return [];
+  const months: string[] = [];
+  let cursor = endMonth;
+  while (cursor >= startMonth && months.length < maxMonths) {
+    months.push(cursor);
+    if (cursor === startMonth) break;
+    cursor = prevMonth(cursor);
+  }
+  return months.reverse();
+}
+
 export function daysInMonth(month: string): number {
   const { year, month: m } = parseMonth(month);
   return new Date(Date.UTC(year, m, 0)).getUTCDate();

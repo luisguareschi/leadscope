@@ -14,12 +14,16 @@ import {
   type ModelUsage,
 } from "../metrics/pricing.js";
 import { localParts } from "../metrics/time-zone.js";
-import { isBillingActiveForMonth } from "./finance-math.js";
+import {
+  isAnthropicRebillingActiveForMonth,
+  isBillingActiveForMonth,
+} from "./finance-math.js";
 import {
   PLATFORM_TIME_ZONE,
   currentMonthInTz,
   daysInMonth,
   monthBoundsUtc,
+  monthsRange,
 } from "./month-math.js";
 import {
   integrationFlags,
@@ -258,45 +262,71 @@ export async function getAdminCompanyDetail(
   const chargeDtos: AdminChargeDto[] = realCharges.map((charge) =>
     toRealChargeDto(charge, now),
   );
-  const hasCurrentMonthAnthropic = realCharges.some(
-    (charge) =>
-      charge.month === billingCurrentMonth &&
-      charge.kind === "anthropic_reimbursement",
-  );
-  if (
-    company.archivedAt === null &&
-    profile?.anthropicPaidByPlatform &&
-    !hasCurrentMonthAnthropic
-  ) {
-    const billingMonthAnthropic = await loadAbsorbedAnthropicForMonth(
-      ctx,
-      billingCurrentMonth,
-      [company],
-    );
-    if (billingMonthAnthropic.totalCents > 0) {
-      chargeDtos.unshift(
-        synthesizeExpectedAnthropicCharge(
-          company,
-          billingMonthAnthropic.totalCents,
-          billingCurrentMonth,
-          now,
-        ),
-      );
-    }
-  }
-  const hasCurrentMonthSub = realCharges.some(
-    (charge) =>
-      charge.month === billingCurrentMonth && charge.kind === "subscription",
-  );
   if (
     company.archivedAt === null &&
     profile &&
-    isBillingActiveForMonth(profile, billingCurrentMonth) &&
-    !hasCurrentMonthSub
+    profile.status === "active" &&
+    profile.billingStartMonth &&
+    profile.billingStartMonth <= billingCurrentMonth
   ) {
-    chargeDtos.unshift(
-      synthesizeExpectedCharge(company, profile, billingCurrentMonth, now),
+    const persistedSubMonths = new Set(
+      realCharges
+        .filter((charge) => charge.kind === "subscription")
+        .map((charge) => charge.month),
     );
+    const persistedAnthropicMonths = new Set(
+      realCharges
+        .filter((charge) => charge.kind === "anthropic_reimbursement")
+        .map((charge) => charge.month),
+    );
+    const candidateMonths = monthsRange(
+      profile.billingStartMonth,
+      billingCurrentMonth,
+      12,
+    );
+
+    const missingAnthropicMonths = candidateMonths.filter(
+      (m) =>
+        isAnthropicRebillingActiveForMonth(profile, m) &&
+        !persistedAnthropicMonths.has(m),
+    );
+    const anthropicByMonth = new Map(
+      await Promise.all(
+        missingAnthropicMonths.map(
+          async (m) =>
+            [
+              m,
+              (await loadAbsorbedAnthropicForMonth(ctx, m, [company]))
+                .totalCents,
+            ] as const,
+        ),
+      ),
+    );
+
+    for (const m of candidateMonths) {
+      if (isBillingActiveForMonth(profile, m) && !persistedSubMonths.has(m)) {
+        chargeDtos.push(synthesizeExpectedCharge(company, profile, m, now));
+      }
+      const anthropicCents = anthropicByMonth.get(m) ?? 0;
+      if (anthropicCents > 0) {
+        chargeDtos.push(
+          synthesizeExpectedAnthropicCharge(company, anthropicCents, m, now),
+        );
+      }
+    }
+
+    const kindRank: Record<AdminChargeDto["kind"], number> = {
+      subscription: 0,
+      anthropic_reimbursement: 1,
+      one_time: 2,
+    };
+    chargeDtos.sort((a, b) => {
+      if (a.month !== b.month) return b.month.localeCompare(a.month);
+      if (a.kind !== b.kind) return kindRank[a.kind] - kindRank[b.kind];
+      const aTime = a.createdAt ? a.createdAt.getTime() : 0;
+      const bTime = b.createdAt ? b.createdAt.getTime() : 0;
+      return bTime - aTime;
+    });
   }
 
   return {

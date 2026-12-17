@@ -1,5 +1,6 @@
 import type { AppContext } from "../../context.js";
-import { badRequest, notFound } from "../../lib/http-error.js";
+import { badRequest, conflict, notFound } from "../../lib/http-error.js";
+import { isUniqueViolation } from "../../lib/prisma.js";
 import {
   PLATFORM_TIME_ZONE,
   billingDueDate,
@@ -49,15 +50,21 @@ export async function markCompanySubscriptionPaid(
 
     const existing = await tx.clientCharge.findFirst({
       where: { companyId, month: input.month, kind },
-      select: { id: true },
+      select: { id: true, status: true, paidAt: true },
     });
 
     if (existing) {
+      const nextPaidAt =
+        input.paidAt !== undefined
+          ? (input.paidAt ?? now)
+          : existing.status === "paid" && existing.paidAt
+            ? existing.paidAt
+            : now;
       const updated = await tx.clientCharge.update({
         where: { id: existing.id },
         data: {
           status: "paid",
-          paidAt,
+          paidAt: nextPaidAt,
           ...(input.amountCents !== undefined
             ? { amountCents: input.amountCents }
             : {}),
@@ -102,24 +109,31 @@ export async function markCompanySubscriptionPaid(
             PLATFORM_TIME_ZONE,
           );
 
-    const created = await tx.clientCharge.create({
-      data: {
-        companyId,
-        month: input.month,
-        kind,
-        description:
-          kind === "anthropic_reimbursement"
-            ? "Consumo Anthropic"
-            : "Abono mensual",
-        amountCents,
-        status: "paid",
-        dueDate,
-        paidAt,
-        paymentMethod: input.paymentMethod?.trim() || null,
-        notes: input.notes?.trim() || null,
-      },
-      include: { company: { select: { id: true, name: true, slug: true } } },
-    });
-    return toRealChargeDto(created, now);
+    try {
+      const created = await tx.clientCharge.create({
+        data: {
+          companyId,
+          month: input.month,
+          kind,
+          description:
+            kind === "anthropic_reimbursement"
+              ? "Consumo Anthropic"
+              : "Abono mensual",
+          amountCents,
+          status: "paid",
+          dueDate,
+          paidAt,
+          paymentMethod: input.paymentMethod?.trim() || null,
+          notes: input.notes?.trim() || null,
+        },
+        include: { company: { select: { id: true, name: true, slug: true } } },
+      });
+      return toRealChargeDto(created, now);
+    } catch (error) {
+      if (isUniqueViolation(error)) {
+        throw conflict("El cobro de este mes ya fue registrado.");
+      }
+      throw error;
+    }
   });
 }

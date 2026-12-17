@@ -1036,6 +1036,7 @@ export function useSetAssistantPaused() {
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: ["me"] });
       void client.invalidateQueries({ queryKey: ["companies"] });
+      void client.invalidateQueries({ queryKey: ["admin"] });
       return client.invalidateQueries({ queryKey: ["settings"] });
     },
   });
@@ -1209,6 +1210,25 @@ export function useAdminCompanyDetail(companyId: string, enabled = true) {
   });
 }
 
+export function useAdminCompanyMetrics(
+  params: { companyId: string; from?: string; to?: string },
+  enabled = true,
+) {
+  const api = useApi();
+  const { companyId, from, to } = params;
+  return useQuery({
+    queryKey: ["metrics", "admin", companyId, from, to],
+    enabled: enabled && Boolean(companyId),
+    queryFn: () =>
+      api<CompanyMetrics>(
+        withQuery(`/internal/admin/companies/${companyId}/metrics`, {
+          from,
+          to,
+        }),
+      ),
+  });
+}
+
 export function useUpdateAdminCompanyKapsoPlan(companyId: string) {
   const api = useApi();
   const client = useQueryClient();
@@ -1233,7 +1253,7 @@ export function useUpdateAdminCompanyBilling(companyId: string) {
   const api = useApi();
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (profile: CompanyBillingProfileDto) =>
+    mutationFn: (profile: Omit<CompanyBillingProfileDto, "configured">) =>
       api<{ billingProfile: CompanyBillingProfileDto }>(
         `/internal/admin/companies/${companyId}/billing`,
         {

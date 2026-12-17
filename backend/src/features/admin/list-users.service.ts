@@ -56,7 +56,8 @@ export async function listAdminUsers(
     orderBy: [{ email: "asc" }, { createdAt: "asc" }],
   });
 
-  // Deduplicate auth lookups when the same Supabase login belongs to multiple companies.
+  // Deduplicate auth lookups when the same Supabase login belongs to multiple companies,
+  // with bounded concurrency to avoid spiking Supabase Admin Auth.
   const uniqueUserIds = [
     ...new Set(
       operators
@@ -64,12 +65,21 @@ export async function listAdminUsers(
         .filter((id): id is string => id !== null),
     ),
   ];
-  const authResults = await Promise.all(
-    uniqueUserIds.map(
-      async (id) => [id, await lookupOperatorAuth(ctx, id)] as const,
+  const authByUserId = new Map<string, OperatorAuthState | null>();
+  const concurrency = 4;
+  let nextIndex = 0;
+  await Promise.all(
+    Array.from(
+      { length: Math.min(concurrency, uniqueUserIds.length) },
+      async () => {
+        while (nextIndex < uniqueUserIds.length) {
+          const id = uniqueUserIds[nextIndex]!;
+          nextIndex += 1;
+          authByUserId.set(id, await lookupOperatorAuth(ctx, id));
+        }
+      },
     ),
   );
-  const authByUserId = new Map<string, OperatorAuthState | null>(authResults);
 
   return operators.map((operator) => {
     const auth = operator.supabaseUserId

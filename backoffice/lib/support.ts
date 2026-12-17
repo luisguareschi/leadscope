@@ -91,6 +91,12 @@ const COMPANY_PARAM_RE = /^[a-zA-Z0-9_-]{1,64}$/;
 /** Company requested via a deep link (e.g. a push notification URL `/threads/<id>?company=<id>`). */
 export function requestedCompanyFromLocation(): string | null {
   if (typeof window === "undefined") return null;
+  if (
+    window.location.pathname === "/admin" ||
+    window.location.pathname.startsWith("/admin/")
+  ) {
+    return null;
+  }
   const raw = new URLSearchParams(window.location.search)
     .get("company")
     ?.trim();

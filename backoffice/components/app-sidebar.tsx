@@ -31,6 +31,7 @@ export function AppSidebar(props: React.ComponentProps<typeof Sidebar>) {
   const pathname = usePathname();
   const me = useMe();
   const inAdmin = isAdminPath(pathname);
+  const isAdmin = me.data?.platformAdmin === true;
   const hasCompany = Boolean(me.data?.company);
   // An operator of several companies gets the company row below; the brand row then drops its name.
   const switcher = useCompanySwitcher().enabled;
@@ -67,7 +68,11 @@ export function AppSidebar(props: React.ComponentProps<typeof Sidebar>) {
                   className="pr-12 text-sidebar-foreground hover:bg-transparent hover:text-sidebar-foreground active:bg-transparent active:text-sidebar-foreground"
                   render={
                     <Link
-                      href={inAdmin || !hasCompany ? "/admin" : "/threads"}
+                      href={
+                        (inAdmin && isAdmin) || (isAdmin && !hasCompany)
+                          ? "/admin"
+                          : "/threads"
+                      }
                     />
                   }
                 >

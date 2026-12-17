@@ -1,9 +1,10 @@
 import { z } from "zod";
 import { kapsoPlanSchema } from "../../companies/kapso-plan.js";
 import { zonedDayStart } from "../metrics/time-zone.js";
-import { MONTH_RE, PLATFORM_TIME_ZONE } from "./month-math.js";
+import { PLATFORM_TIME_ZONE } from "./month-math.js";
 
 const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
+const BOUNDED_MONTH_RE = /^(?:20\d{2}|21\d{2})-(?:0[1-9]|1[0-2])$/;
 
 function isRealDateStr(value: string): boolean {
   if (!DATE_ONLY_RE.test(value)) return false;
@@ -38,7 +39,7 @@ export const dateInputSchema = z.string().transform((raw, ctx): Date => {
 
 export const monthSchema = z
   .string("Usa el formato AAAA-MM.")
-  .regex(MONTH_RE, "Usa el formato AAAA-MM.");
+  .regex(BOUNDED_MONTH_RE, "Usa el formato AAAA-MM entre 2000 y 2199.");
 
 export const optionalMonthQuerySchema = z.object({
   month: monthSchema.optional(),

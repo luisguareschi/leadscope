@@ -22,7 +22,11 @@ import {
   resolveSelectionBounds,
   type MetricsRangeSelection,
 } from "@/lib/metrics-format";
-import { useCompaniesMetrics, useMe, useMetrics } from "@/lib/queries";
+import {
+  useAdminCompanyMetrics,
+  useCompaniesMetrics,
+  useMe,
+} from "@/lib/queries";
 
 function AdminMetricsSkeleton() {
   return (
@@ -71,11 +75,11 @@ function AdminMetricsContent() {
     isAdmin,
   );
 
-  const detail = useMetrics(
+  const detail = useAdminCompanyMetrics(
     {
+      companyId,
       from: bounds?.from,
       to: bounds?.to,
-      companyId: companyId || undefined,
     },
     isAdmin && companyId !== "",
   );

@@ -7,19 +7,25 @@ import {
 } from "../../companies/kapso-plan.js";
 import type { AppContext } from "../../context.js";
 import type { ClientBillingStatus } from "../../generated/prisma/client.js";
-import { isBillingActiveForMonth } from "./finance-math.js";
+import {
+  isAnthropicRebillingActiveForMonth,
+  isBillingActiveForMonth,
+} from "./finance-math.js";
 import {
   PLATFORM_TIME_ZONE,
   currentMonthInTz,
   isChargeOverdue,
   monthlyCostCentsForMonth,
+  monthsRange,
   recentMonths,
 } from "./month-math.js";
 import {
+  absorbedCompaniesForMonth,
   buildMonthBilling,
   integrationFlags,
   loadAbsorbedAnthropicForMonth,
   loadCurrentMonthMessageCountsByCompany,
+  synthesizeExpectedAnthropicCharge,
   synthesizeExpectedCharge,
   type AdminChargeDto,
   type MonthPaymentStatus,
@@ -140,6 +146,7 @@ export async function getAdminOverview(
   const currentMonth = currentMonthInTz(now, PLATFORM_TIME_ZONE);
   const month = requestedMonth ?? currentMonth;
   const historyMonths = recentMonths(month, 6);
+  const alertWindowMonths = recentMonths(currentMonth, 12);
   const recentFailedSince = new Date(
     now.getTime() - RECENT_FAILED_WA_DAYS * 86_400_000,
   );
@@ -152,7 +159,7 @@ export async function getAdminOverview(
     hubspotErrors,
     failedWhatsappCounts,
     historyCharges,
-    currentMonthSubs,
+    persistedAlertCharges,
     allPendingCharges,
     allCosts,
   ] = await Promise.all([
@@ -220,8 +227,11 @@ export async function getAdminOverview(
       include: { company: { select: { id: true, name: true, slug: true } } },
     }),
     ctx.db.clientCharge.findMany({
-      where: { month: currentMonth, kind: "subscription" },
-      select: { companyId: true },
+      where: {
+        month: { in: alertWindowMonths },
+        kind: { in: ["subscription", "anthropic_reimbursement"] },
+      },
+      select: { companyId: true, month: true, kind: true },
     }),
     ctx.db.clientCharge.findMany({
       where: { status: "pending" },
@@ -244,30 +254,80 @@ export async function getAdminOverview(
     ]),
   );
 
-  const absorbedCompanies = companies
-    .filter((company) => company.billingProfile?.anthropicPaidByPlatform)
-    .map((company) => ({
-      id: company.id,
-      name: company.name,
-      slug: company.slug,
-    }));
+  const chargesByMonth = new Map<string, typeof historyCharges>();
+  for (const charge of historyCharges) {
+    const list = chargesByMonth.get(charge.month) ?? [];
+    list.push(charge);
+    chargesByMonth.set(charge.month, list);
+  }
 
-  const [currentMonthMsgCounts, absorbedByMonth] = await Promise.all([
-    loadCurrentMonthMessageCountsByCompany(
-      ctx,
-      companies.map((company) => ({
-        id: company.id,
-        timezone: parsedConfigs.get(company.id)?.timezone ?? PLATFORM_TIME_ZONE,
-      })),
-      now,
-    ),
-    Promise.all(
-      historyMonths.map(async (m) => ({
-        month: m,
-        ...(await loadAbsorbedAnthropicForMonth(ctx, m, absorbedCompanies)),
-      })),
-    ),
-  ]);
+  const persistedAlertKeys = new Set(
+    persistedAlertCharges.map((c) => `${c.companyId}:${c.month}:${c.kind}`),
+  );
+  const historyMonthSet = new Set(historyMonths);
+
+  // Collect any months outside `historyMonths` that need Anthropic usage for overdue reimbursement alerts.
+  const extraAlertAnthropicByMonth = new Map<
+    string,
+    Array<{ id: string; name: string; slug: string }>
+  >();
+  for (const company of companies) {
+    if (company.archivedAt !== null) continue;
+    const profile = company.billingProfile;
+    if (!profile?.anthropicPaidByPlatform || profile.status !== "active") {
+      continue;
+    }
+    if (
+      !profile.billingStartMonth ||
+      profile.billingStartMonth > currentMonth
+    ) {
+      continue;
+    }
+    for (const m of monthsRange(profile.billingStartMonth, currentMonth, 12)) {
+      if (historyMonthSet.has(m)) continue;
+      if (
+        persistedAlertKeys.has(`${company.id}:${m}:anthropic_reimbursement`)
+      ) {
+        continue;
+      }
+      const list = extraAlertAnthropicByMonth.get(m) ?? [];
+      list.push({ id: company.id, name: company.name, slug: company.slug });
+      extraAlertAnthropicByMonth.set(m, list);
+    }
+  }
+
+  const [currentMonthMsgCounts, absorbedByMonth, extraAlertAnthropicEntries] =
+    await Promise.all([
+      loadCurrentMonthMessageCountsByCompany(
+        ctx,
+        companies.map((company) => ({
+          id: company.id,
+          timezone:
+            parsedConfigs.get(company.id)?.timezone ?? PLATFORM_TIME_ZONE,
+        })),
+        now,
+      ),
+      Promise.all(
+        historyMonths.map(async (m) => ({
+          month: m,
+          ...(await loadAbsorbedAnthropicForMonth(
+            ctx,
+            m,
+            absorbedCompaniesForMonth(
+              companies,
+              m,
+              chargesByMonth.get(m) ?? [],
+            ),
+          )),
+        })),
+      ),
+      Promise.all(
+        [...extraAlertAnthropicByMonth.entries()].map(
+          async ([m, list]) =>
+            [m, await loadAbsorbedAnthropicForMonth(ctx, m, list)] as const,
+        ),
+      ),
+    ]);
 
   const absorbedCentsMap = new Map(
     absorbedByMonth.map((entry) => [entry.month, entry.totalCents]),
@@ -278,6 +338,12 @@ export async function getAdminOverview(
       new Map(entry.rows.map((row) => [row.companyId, row.cents])),
     ]),
   );
+  for (const [m, data] of extraAlertAnthropicEntries) {
+    absorbedByCompanyByMonth.set(
+      m,
+      new Map(data.rows.map((row) => [row.companyId, row.cents])),
+    );
+  }
   const totalOpMap = new Map(
     operatorCounts.map((row) => [row.companyId, row._count._all]),
   );
@@ -296,13 +362,6 @@ export async function getAdminOverview(
   const failedWaMap = new Map(
     failedWhatsappCounts.map((row) => [row.companyId, row._count._all]),
   );
-
-  const chargesByMonth = new Map<string, typeof historyCharges>();
-  for (const charge of historyCharges) {
-    const list = chargesByMonth.get(charge.month) ?? [];
-    list.push(charge);
-    chargesByMonth.set(charge.month, list);
-  }
 
   let selectedMonthCharges: AdminChargeDto[] = [];
   let selectedMonthBillingSummary = buildMonthBilling(
@@ -351,11 +410,8 @@ export async function getAdminOverview(
     selectedChargesByCompany.set(charge.companyId, list);
   }
 
-  // Track all overdue charges per company across all months (including current month's expected).
+  // Track all overdue charges per company across all months (including unpaid expected charges).
   const overdueByCompany = new Map<string, { count: number; cents: number }>();
-  const currentMonthRealSubSet = new Set(
-    currentMonthSubs.map((c) => c.companyId),
-  );
   for (const charge of allPendingCharges) {
     if (isChargeOverdue(charge, now, PLATFORM_TIME_ZONE)) {
       const entry = overdueByCompany.get(charge.companyId) ?? {
@@ -473,26 +529,60 @@ export async function getAdminOverview(
         }
       }
 
-      // Check synthesized expected subscription for currentMonth if overdue.
+      // Check synthesized expected subscriptions & Anthropic reimbursements across unpaid months up to currentMonth.
       if (
         profile &&
-        isBillingActiveForMonth(profile, currentMonth) &&
-        !currentMonthRealSubSet.has(company.id)
+        profile.status === "active" &&
+        profile.billingStartMonth &&
+        profile.billingStartMonth <= currentMonth
       ) {
-        const expected = synthesizeExpectedCharge(
-          company,
-          profile,
+        const candidateMonths = monthsRange(
+          profile.billingStartMonth,
           currentMonth,
-          now,
+          12,
         );
-        if (expected.overdue) {
-          const entry = overdueByCompany.get(company.id) ?? {
-            count: 0,
-            cents: 0,
-          };
-          entry.count += 1;
-          entry.cents += expected.amountCents;
-          overdueByCompany.set(company.id, entry);
+        for (const m of candidateMonths) {
+          if (
+            isBillingActiveForMonth(profile, m) &&
+            !persistedAlertKeys.has(`${company.id}:${m}:subscription`)
+          ) {
+            const expected = synthesizeExpectedCharge(company, profile, m, now);
+            if (expected.overdue) {
+              const entry = overdueByCompany.get(company.id) ?? {
+                count: 0,
+                cents: 0,
+              };
+              entry.count += 1;
+              entry.cents += expected.amountCents;
+              overdueByCompany.set(company.id, entry);
+            }
+          }
+          if (
+            isAnthropicRebillingActiveForMonth(profile, m) &&
+            !persistedAlertKeys.has(
+              `${company.id}:${m}:anthropic_reimbursement`,
+            )
+          ) {
+            const anthropicCents =
+              absorbedByCompanyByMonth.get(m)?.get(company.id) ?? 0;
+            if (anthropicCents > 0) {
+              const expected = synthesizeExpectedAnthropicCharge(
+                company,
+                anthropicCents,
+                m,
+                now,
+              );
+              if (expected.overdue) {
+                const entry = overdueByCompany.get(company.id) ?? {
+                  count: 0,
+                  cents: 0,
+                };
+                entry.count += 1;
+                entry.cents += expected.amountCents;
+                overdueByCompany.set(company.id, entry);
+              }
+            }
+          }
         }
       }
 

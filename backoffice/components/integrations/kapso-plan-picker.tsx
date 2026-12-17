@@ -69,7 +69,7 @@ function initialCustomDraft(plan?: KapsoPlan | null): CustomDraft {
     };
   }
   return {
-    label: "Plan personalizado",
+    label: "Personalizado",
     monthlyMessageLimit: "25000",
     monthlyPriceUsd: "50",
     overagePerMessageUsd: "0",

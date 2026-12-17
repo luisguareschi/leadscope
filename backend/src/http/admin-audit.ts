@@ -15,7 +15,7 @@ async function recordAdminWrite(
   ctx: AppContext,
   req: Request,
   res: Response,
-  entry: { companyId: string; companySlug: string; adminEmail: string },
+  entry: { companyId: string | null; companySlug: string; adminEmail: string },
 ): Promise<void> {
   if (!WRITE_METHODS.has(req.method)) return;
   const { id } = await ctx.db.adminAuditEntry.create({
@@ -76,6 +76,61 @@ export function auditCompanyWrites(ctx: AppContext): RequestHandler {
       companyId: company.id,
       companySlug: company.slug,
       adminEmail: sessionOf(req).sessionEmail,
+    });
+    next();
+  };
+}
+
+/** Platform-level admin writes not tied to a single company (for example, platform costs). */
+export function auditPlatformWrites(ctx: AppContext): RequestHandler {
+  return async (req, res, next) => {
+    await recordAdminWrite(ctx, req, res, {
+      companyId: null,
+      companySlug: "platform",
+      adminEmail: sessionOf(req).sessionEmail,
+    });
+    next();
+  };
+}
+
+/** Billing charge writes under `/billing/charges` or `/billing/charges/:chargeId`. */
+export function auditChargeWrites(ctx: AppContext): RequestHandler {
+  return async (req, res, next) => {
+    const adminEmail = sessionOf(req).sessionEmail;
+    const chargeId =
+      typeof req.params.chargeId === "string" ? req.params.chargeId.trim() : "";
+    if (chargeId) {
+      const charge = await ctx.db.clientCharge.findUnique({
+        where: { id: chargeId },
+        select: { companyId: true, company: { select: { slug: true } } },
+      });
+      if (!charge) throw notFound("Cobro no encontrado");
+      await recordAdminWrite(ctx, req, res, {
+        companyId: charge.companyId,
+        companySlug: charge.company.slug,
+        adminEmail,
+      });
+      next();
+      return;
+    }
+
+    const bodyCompanyId =
+      typeof req.body === "object" &&
+      req.body !== null &&
+      typeof (req.body as { companyId?: unknown }).companyId === "string"
+        ? (req.body as { companyId: string }).companyId.trim()
+        : "";
+    const company = bodyCompanyId
+      ? await ctx.db.company.findUnique({
+          where: { id: bodyCompanyId },
+          select: { id: true, slug: true },
+        })
+      : null;
+
+    await recordAdminWrite(ctx, req, res, {
+      companyId: company?.id ?? null,
+      companySlug: company?.slug ?? "platform",
+      adminEmail,
     });
     next();
   };

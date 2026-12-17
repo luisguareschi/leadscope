@@ -187,7 +187,7 @@ describe("billing profile, charges, mark-paid, and overview", () => {
       .send({
         monthlyFeeCents: 35_000,
         billingDay: 5,
-        billingStartMonth: "2026-11",
+        billingStartMonth: "2026-12",
         status: "active",
         anthropicPaidByPlatform: true,
         notes: "Plan fundador",
@@ -197,7 +197,7 @@ describe("billing profile, charges, mark-paid, and overview", () => {
     expect(billingRes.body.billingProfile).toMatchObject({
       monthlyFeeCents: 35_000,
       billingDay: 5,
-      billingStartMonth: "2026-11",
+      billingStartMonth: "2026-12",
       status: "active",
       anthropicPaidByPlatform: true,
       notes: "Plan fundador",
@@ -569,5 +569,183 @@ describe("global users directory", () => {
       .set(admin)
       .expect(200);
     expect(bySearch.body.users).toHaveLength(2);
+  });
+});
+
+describe("audit trail, rollover overdue alerts, and admin metrics company override", () => {
+  it("audits billing charge and platform cost writes and rejects out-of-range months", async () => {
+    await request(app)
+      .get("/internal/admin/overview?month=0000-01")
+      .set(admin)
+      .expect(400);
+    await request(app)
+      .get("/internal/admin/overview?month=9999-12")
+      .set(admin)
+      .expect(400);
+
+    const chargeRes = await request(app)
+      .post("/internal/admin/billing/charges")
+      .set(admin)
+      .send({
+        companyId: altamiraId,
+        month: "2026-12",
+        kind: "one_time",
+        description: "Ajuste auditado",
+        amountCents: 5_000,
+        status: "pending",
+      })
+      .expect(201);
+    const chargeId = chargeRes.body.charge.id as string;
+
+    await request(app)
+      .patch(`/internal/admin/billing/charges/${chargeId}`)
+      .set(admin)
+      .send({ status: "paid" })
+      .expect(200);
+
+    await request(app)
+      .delete(`/internal/admin/billing/charges/${chargeId}`)
+      .set(admin)
+      .expect(204);
+
+    const costRes = await request(app)
+      .post("/internal/admin/costs")
+      .set(admin)
+      .send({
+        name: "Dominio auditado",
+        category: "domain",
+        frequency: "one_time",
+        amountCents: 1_500,
+        startMonth: "2026-12",
+      })
+      .expect(201);
+    const costId = costRes.body.cost.id as string;
+
+    await request(app)
+      .delete(`/internal/admin/costs/${costId}`)
+      .set(admin)
+      .expect(204);
+
+    const audit = await request(app)
+      .get("/internal/admin/audit?limit=20")
+      .set(admin)
+      .expect(200);
+    const actions = (
+      audit.body.entries as Array<{ action: string; companySlug: string }>
+    ).map((e) => `${e.companySlug}:${e.action}`);
+    expect(actions).toEqual(
+      expect.arrayContaining([
+        "altamira:POST /internal/admin/billing/charges",
+        `altamira:PATCH /internal/admin/billing/charges/${chargeId}`,
+        `altamira:DELETE /internal/admin/billing/charges/${chargeId}`,
+        "platform:POST /internal/admin/costs",
+        `platform:DELETE /internal/admin/costs/${costId}`,
+      ]),
+    );
+  });
+
+  it("gates synthetic Anthropic rebilling on billingStartMonth and keeps unpaid prior-month charges visible on rollover", async () => {
+    // Configure Altamira with billingStartMonth 2026-12 and anthropicPaidByPlatform = true.
+    await request(app)
+      .put(`/internal/admin/companies/${altamiraId}/billing`)
+      .set(admin)
+      .send({
+        monthlyFeeCents: 35_000,
+        billingDay: 5,
+        billingStartMonth: "2026-12",
+        status: "active",
+        anthropicPaidByPlatform: true,
+      })
+      .expect(200);
+
+    // Seed pre-billing November LLM usage AND billable December LLM usage.
+    await db.llmUsage.createMany({
+      data: [
+        {
+          companyId: altamiraId,
+          model: "claude-sonnet-4-6",
+          inputTokens: 1_000_000,
+          outputTokens: 0,
+          cacheReadTokens: 0,
+          cacheWriteTokens: 0,
+          latencyMs: 500,
+          createdAt: new Date("2026-11-15T12:00:00.000Z"),
+        },
+        {
+          companyId: altamiraId,
+          model: "claude-sonnet-4-6",
+          inputTokens: 1_000_000,
+          outputTokens: 0,
+          cacheReadTokens: 0,
+          cacheWriteTokens: 0,
+          latencyMs: 500,
+          createdAt: new Date("2026-12-15T12:00:00.000Z"),
+        },
+      ],
+    });
+
+    // Pre-billing November must NOT synthesize an anthropic_reimbursement charge.
+    const novBilling = await request(app)
+      .get("/internal/admin/billing?month=2026-11")
+      .set(admin)
+      .expect(200);
+    expect(novBilling.body.charges).toHaveLength(0);
+
+    // On 2027-01-02, unpaid December subscription & Anthropic reimbursement must stay visible
+    // in company detail and raise an overdue_charge alert in overview.
+    const janApp = createApp(
+      createTestContext({
+        env: { PLATFORM_ADMIN_EMAILS: "admin@example.com" },
+        now: () => new Date("2027-01-02T15:00:00.000Z"),
+      }),
+    );
+
+    const janDetail = await request(janApp)
+      .get(`/internal/admin/companies/${altamiraId}`)
+      .set(admin)
+      .expect(200);
+    const decSynthetic = (
+      janDetail.body.charges as Array<{
+        month: string;
+        kind: string;
+        overdue: boolean;
+        synthetic: boolean;
+      }>
+    ).filter((c) => c.month === "2026-12" && c.synthetic);
+    expect(decSynthetic).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          month: "2026-12",
+          kind: "subscription",
+          overdue: true,
+        }),
+        expect.objectContaining({
+          month: "2026-12",
+          kind: "anthropic_reimbursement",
+          overdue: true,
+        }),
+      ]),
+    );
+
+    const janOverview = await request(janApp)
+      .get("/internal/admin/overview?month=2027-01")
+      .set(admin)
+      .expect(200);
+    expect(janOverview.body.alerts).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          kind: "overdue_charge",
+          companyId: altamiraId,
+        }),
+      ]),
+    );
+  });
+
+  it("loads requested company metrics on /internal/admin/companies/:companyId/metrics even with X-Company-Id set", async () => {
+    const res = await request(app)
+      .get(`/internal/admin/companies/${pasoRealId}/metrics`)
+      .set({ ...admin, "X-Company-Id": altamiraId })
+      .expect(200);
+    expect(res.body.company.id).toBe(pasoRealId);
   });
 });

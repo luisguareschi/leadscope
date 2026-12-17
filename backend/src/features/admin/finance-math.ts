@@ -1,4 +1,4 @@
-import { badRequest } from "../../lib/http-error.js";
+import { badRequest, conflict } from "../../lib/http-error.js";
 import { prevMonth } from "./month-math.js";
 
 export function usdToCents(usd: number): number {
@@ -21,6 +21,50 @@ export function isBillingActiveForMonth(
   if (profile.monthlyFeeCents <= 0) return false;
   if (!profile.billingStartMonth) return false;
   if (profile.billingStartMonth > month) {
+    return false;
+  }
+  return true;
+}
+
+export type AnthropicBillingEligibility = Pick<
+  BillingEligibility,
+  "status" | "billingStartMonth"
+> & {
+  anthropicPaidByPlatform: boolean;
+};
+
+/**
+ * Whether an active (non-archived) company should generate a reimbursable
+ * `anthropic_reimbursement` charge in `month` (gated on active billing window).
+ */
+export function isAnthropicRebillingActiveForMonth(
+  profile: AnthropicBillingEligibility | null | undefined,
+  month: string,
+): boolean {
+  if (!profile) return false;
+  if (!profile.anthropicPaidByPlatform) return false;
+  if (profile.status !== "active") return false;
+  if (!profile.billingStartMonth) return false;
+  return profile.billingStartMonth <= month;
+}
+
+/**
+ * Whether the platform covers this company's Anthropic API spend in `month`
+ * (includes trial/paused accounts with `anthropicPaidByPlatform = true`,
+ * while excluding pre-billing historical months before `billingStartMonth`).
+ */
+export function isAnthropicAbsorbedForMonth(
+  profile:
+    | Pick<
+        AnthropicBillingEligibility,
+        "anthropicPaidByPlatform" | "billingStartMonth"
+      >
+    | null
+    | undefined,
+  month: string,
+): boolean {
+  if (!profile?.anthropicPaidByPlatform) return false;
+  if (profile.billingStartMonth && profile.billingStartMonth > month) {
     return false;
   }
   return true;
@@ -130,6 +174,12 @@ export function planPlatformCostUpdate(
     patch.effectiveFromMonth > existing.startMonth &&
     existing.frequency !== "one_time"
   ) {
+    if (
+      existing.endMonth !== null &&
+      existing.endMonth < patch.effectiveFromMonth
+    ) {
+      throw conflict("Este costo ya fue cerrado antes del mes seleccionado.");
+    }
     const newFrequency = patch.frequency ?? existing.frequency;
     const newStartMonth = patch.effectiveFromMonth;
     const newEndMonth =

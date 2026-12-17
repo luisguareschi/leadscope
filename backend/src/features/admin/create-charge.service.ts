@@ -29,17 +29,6 @@ export async function createClientCharge(
   ctx: AppContext,
   input: CreateChargeInput,
 ): Promise<AdminChargeDto> {
-  const company = await ctx.db.company.findUnique({
-    where: { id: input.companyId },
-    select: {
-      id: true,
-      name: true,
-      slug: true,
-      billingProfile: { select: { billingDay: true } },
-    },
-  });
-  if (!company) throw notFound("Empresa no encontrada");
-
   const now = ctx.now();
   const description =
     input.description?.trim() ||
@@ -49,19 +38,6 @@ export async function createClientCharge(
         ? "Consumo Anthropic"
         : "Cargo adicional");
 
-  const dueDate =
-    input.dueDate !== undefined
-      ? input.dueDate
-      : input.kind === "subscription"
-        ? billingDueDate(
-            input.month,
-            company.billingProfile?.billingDay ?? 1,
-            PLATFORM_TIME_ZONE,
-          )
-        : input.kind === "anthropic_reimbursement"
-          ? monthEndDueDate(input.month, PLATFORM_TIME_ZONE)
-          : null;
-
   const paidAt =
     input.paidAt !== undefined
       ? input.paidAt
@@ -70,22 +46,52 @@ export async function createClientCharge(
         : null;
 
   try {
-    const created = await ctx.db.clientCharge.create({
-      data: {
-        companyId: input.companyId,
-        month: input.month,
-        kind: input.kind,
-        description,
-        amountCents: input.amountCents,
-        status: input.status,
-        dueDate,
-        paidAt,
-        paymentMethod: input.paymentMethod?.trim() || null,
-        notes: input.notes?.trim() || null,
-      },
-      include: { company: { select: { id: true, name: true, slug: true } } },
+    return await ctx.db.$transaction(async (tx) => {
+      const locked = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT "id" FROM "Company" WHERE "id" = ${input.companyId} FOR UPDATE
+      `;
+      if (!locked[0]) throw notFound("Empresa no encontrada");
+
+      const company = await tx.company.findUniqueOrThrow({
+        where: { id: input.companyId },
+        select: {
+          id: true,
+          name: true,
+          slug: true,
+          billingProfile: { select: { billingDay: true } },
+        },
+      });
+
+      const dueDate =
+        input.dueDate !== undefined
+          ? input.dueDate
+          : input.kind === "subscription"
+            ? billingDueDate(
+                input.month,
+                company.billingProfile?.billingDay ?? 1,
+                PLATFORM_TIME_ZONE,
+              )
+            : input.kind === "anthropic_reimbursement"
+              ? monthEndDueDate(input.month, PLATFORM_TIME_ZONE)
+              : null;
+
+      const created = await tx.clientCharge.create({
+        data: {
+          companyId: input.companyId,
+          month: input.month,
+          kind: input.kind,
+          description,
+          amountCents: input.amountCents,
+          status: input.status,
+          dueDate,
+          paidAt,
+          paymentMethod: input.paymentMethod?.trim() || null,
+          notes: input.notes?.trim() || null,
+        },
+        include: { company: { select: { id: true, name: true, slug: true } } },
+      });
+      return toRealChargeDto(created, now);
     });
-    return toRealChargeDto(created, now);
   } catch (error) {
     if (isUniqueViolation(error)) {
       throw conflict(

@@ -507,7 +507,7 @@ model CompanyBillingProfile {
   /// First billable month (`YYYY-MM`). Null until billing starts.
   billingStartMonth       String?
   status                  ClientBillingStatus @default(active)
-  /// True when the platform absorbs this client's Anthropic API spend out of the monthly fee.
+  /// True when the platform pays this client's Anthropic API spend and rebills it on top of the monthly fee.
   anthropicPaidByPlatform Boolean             @default(false)
   notes                   String?             @db.Text
   createdAt               DateTime            @default(now())

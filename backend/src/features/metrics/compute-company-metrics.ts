@@ -693,8 +693,13 @@ export async function computeCompanyMetrics(
   const rawTotalUsd = variableUsd + kapso.rangeUsd;
   const totalUsd = roundUsd(rawTotalUsd);
   const elapsedDays = elapsedCalendarDays(range.from, range.to, todayStr);
-  const projectedOverageUsd =
-    kapso.projectedMonthMessages !== null
+  const currentMonthKey = todayStr.slice(0, 7);
+  const rangeOverlapsCurrentMonth =
+    range.from.slice(0, 7) <= currentMonthKey &&
+    range.to.slice(0, 7) >= currentMonthKey;
+  const projectedOverageUsd = !rangeOverlapsCurrentMonth
+    ? 0
+    : kapso.projectedMonthMessages !== null
       ? Math.max(0, kapso.projectedMonthMessages - kapso.monthlyMessageLimit) *
         kapso.overagePerMessageUsd
       : kapso.overageUsd;

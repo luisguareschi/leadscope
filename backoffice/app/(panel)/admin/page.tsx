@@ -44,7 +44,9 @@ import { enterCompany } from "@/lib/support";
 import type { AdminAlert, AdminCompanyRow } from "@/lib/types";
 
 function alertHref(alert: AdminAlert): string {
-  if (alert.kind === "overdue_charge") return "/admin/finance?tab=billing";
+  if (alert.kind === "overdue_charge") {
+    return `/admin/companies/${alert.companyId}?tab=billing`;
+  }
   if (alert.kind === "kapso_near_limit") {
     return `/admin/companies/${alert.companyId}?tab=kapso`;
   }

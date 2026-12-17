@@ -1,12 +1,17 @@
 import { Router } from "express";
 import type { AppContext } from "../../context.js";
-import { auditCompanyWrites } from "../../http/admin-audit.js";
+import {
+  auditChargeWrites,
+  auditCompanyWrites,
+  auditPlatformWrites,
+} from "../../http/admin-audit.js";
 import { createChargeController } from "./create-charge.controller.js";
 import { createCostController } from "./create-cost.controller.js";
 import { deleteChargeController } from "./delete-charge.controller.js";
 import { deleteCostController } from "./delete-cost.controller.js";
 import { getBillingController } from "./get-billing.controller.js";
 import { getCompanyDetailController } from "./get-company-detail.controller.js";
+import { getAdminCompanyMetricsController } from "./get-company-metrics.controller.js";
 import { getCostsController } from "./get-costs.controller.js";
 import { getOverviewController } from "./get-overview.controller.js";
 import { listAuditController } from "./list-audit.controller.js";
@@ -20,10 +25,16 @@ import { updateKapsoPlanController } from "./update-kapso-plan.controller.js";
 export function adminRoutes(ctx: AppContext): Router {
   const router = Router();
   const auditCompany = auditCompanyWrites(ctx);
+  const auditCharge = auditChargeWrites(ctx);
+  const auditPlatform = auditPlatformWrites(ctx);
 
   router.get("/overview", getOverviewController(ctx));
 
   router.get("/companies/:companyId", getCompanyDetailController(ctx));
+  router.get(
+    "/companies/:companyId/metrics",
+    getAdminCompanyMetricsController(ctx),
+  );
   router.put(
     "/companies/:companyId/kapso-plan",
     auditCompany,
@@ -38,9 +49,17 @@ export function adminRoutes(ctx: AppContext): Router {
   router.get("/users", listUsersController(ctx));
 
   router.get("/billing", getBillingController(ctx));
-  router.post("/billing/charges", createChargeController(ctx));
-  router.patch("/billing/charges/:chargeId", updateChargeController(ctx));
-  router.delete("/billing/charges/:chargeId", deleteChargeController(ctx));
+  router.post("/billing/charges", auditCharge, createChargeController(ctx));
+  router.patch(
+    "/billing/charges/:chargeId",
+    auditCharge,
+    updateChargeController(ctx),
+  );
+  router.delete(
+    "/billing/charges/:chargeId",
+    auditCharge,
+    deleteChargeController(ctx),
+  );
   router.post(
     "/billing/companies/:companyId/mark-paid",
     auditCompany,
@@ -48,9 +67,9 @@ export function adminRoutes(ctx: AppContext): Router {
   );
 
   router.get("/costs", getCostsController(ctx));
-  router.post("/costs", createCostController(ctx));
-  router.patch("/costs/:costId", updateCostController(ctx));
-  router.delete("/costs/:costId", deleteCostController(ctx));
+  router.post("/costs", auditPlatform, createCostController(ctx));
+  router.patch("/costs/:costId", auditPlatform, updateCostController(ctx));
+  router.delete("/costs/:costId", auditPlatform, deleteCostController(ctx));
 
   router.get("/audit", listAuditController(ctx));
 

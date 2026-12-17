@@ -379,9 +379,11 @@ function CompanyDetailContent() {
               }
               tone={data.integrations.whatsapp ? "ok" : "warning"}
               detail={
-                company.whatsappPhoneNumberId
+                data.integrations.whatsapp && company.whatsappPhoneNumberId
                   ? `Phone ID: ${company.whatsappPhoneNumberId}`
-                  : "Falta configurar número o credenciales de Kapso."
+                  : company.whatsappPhoneNumberId
+                    ? `Phone ID: ${company.whatsappPhoneNumberId} · Falta la API key de Kapso.`
+                    : "Falta configurar número o credenciales de Kapso."
               }
             />
             <IntegrationCard
