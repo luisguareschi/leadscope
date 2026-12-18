@@ -8,17 +8,21 @@ import {
   AlertTriangleIcon,
   ArrowRightIcon,
   CheckCircle2Icon,
+  ChevronRightIcon,
   LogInIcon,
   PlusIcon,
   ScrollTextIcon,
 } from "lucide-react";
 import { cn } from "cn";
 import { AdminGuard } from "@/components/admin/admin-guard";
-import { PaymentStatusPill } from "@/components/admin/billing-helpers";
+import {
+  PAYMENT_STATUS_META,
+  PaymentStatusPill,
+} from "@/components/admin/billing-helpers";
 import { FinanceHistoryChart } from "@/components/admin/finance-history-chart";
 import { MonthPicker } from "@/components/admin/month-picker";
 import { CreateCompanyDialog } from "@/components/companies/create-company-form";
-import { Panel, StatusDot, StatusPill } from "@/components/panel";
+import { Panel, StatusDot, StatusPill, StatusText } from "@/components/panel";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -269,16 +273,15 @@ function OverviewContent() {
       {data ? (
         <Panel
           title="Empresas activas"
-          description="Estado de integraciones, consumo de Kapso y cobro del mes seleccionado."
+          headerClassName="flex-nowrap max-md:px-4 max-md:py-3.5"
           actions={
-            <Button
-              size="sm"
-              variant="ghost"
-              render={<Link href="/admin/companies" />}
+            <Link
+              href="/admin/companies"
+              className="inline-flex shrink-0 items-center gap-0.5 text-[13px] font-medium text-primary hover:underline"
             >
               Ver todas
-              <ArrowRightIcon />
-            </Button>
+              <ChevronRightIcon className="size-3.5" />
+            </Link>
           }
         >
           {activeCompanies.length === 0 ? (
@@ -294,90 +297,116 @@ function OverviewContent() {
           ) : (
             <div>
               <ul className="divide-y divide-border/70 md:hidden">
-                {activeCompanies.map((company) => (
-                  <li
-                    key={company.id}
-                    className="flex flex-col gap-3 px-4 py-3.5"
-                  >
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="flex min-w-0 items-center gap-2.5">
-                        <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary">
+                {activeCompanies.map((company) => {
+                  const payment =
+                    PAYMENT_STATUS_META[company.billing.monthPaymentStatus];
+                  const crmTone = hubspotTone(company.integrations.hubspot);
+                  const kapsoTone = kapsoStatusTone(company.kapso.status);
+
+                  return (
+                    <li
+                      key={company.id}
+                      className="flex items-center gap-3 px-4 py-3 transition-colors hover:bg-muted/40"
+                    >
+                      <Link
+                        href={`/admin/companies/${company.id}`}
+                        className="flex min-w-0 flex-1 items-center gap-3 rounded-lg focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                      >
+                        <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary">
                           {initials(company.name)}
                         </span>
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="truncate text-sm font-medium">
-                              {company.name}
+                        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                          <div className="flex items-baseline justify-between gap-2">
+                            <span className="flex min-w-0 items-center gap-1.5">
+                              <span className="truncate text-sm font-semibold tracking-tight">
+                                {company.name}
+                              </span>
+                              {company.assistantPaused ? (
+                                <span className="shrink-0 rounded-md bg-destructive/10 px-1.5 py-0.5 text-[11px] font-medium text-destructive">
+                                  Pausado
+                                </span>
+                              ) : null}
                             </span>
-                            {company.assistantPaused ? (
-                              <StatusPill tone="error">Pausado</StatusPill>
-                            ) : null}
+                            <StatusText
+                              tone={payment.tone}
+                              className="text-xs font-medium"
+                            >
+                              {payment.label}
+                            </StatusText>
                           </div>
-                          <span className="block truncate font-mono text-xs text-muted-foreground">
-                            {company.slug}
-                          </span>
+
+                          <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                            <span className="truncate">
+                              <span
+                                className={
+                                  company.integrations.whatsapp
+                                    ? undefined
+                                    : "text-muted-foreground/45"
+                                }
+                              >
+                                WA
+                              </span>
+                              <span className="mx-1 text-muted-foreground/40">
+                                ·
+                              </span>
+                              <span
+                                className={
+                                  company.integrations.anthropic
+                                    ? undefined
+                                    : "text-muted-foreground/45"
+                                }
+                              >
+                                AI
+                              </span>
+                              <span className="mx-1 text-muted-foreground/40">
+                                ·
+                              </span>
+                              <span
+                                className={
+                                  crmTone === "muted"
+                                    ? "text-muted-foreground/45"
+                                    : crmTone === "warning"
+                                      ? "font-medium text-primary"
+                                      : undefined
+                                }
+                              >
+                                CRM
+                              </span>
+                            </span>
+                            <span
+                              className={cn(
+                                "shrink-0 tabular-nums",
+                                kapsoTone === "error" &&
+                                  "font-medium text-destructive",
+                                kapsoTone === "warning" &&
+                                  "font-medium text-primary",
+                              )}
+                            >
+                              Kapso {Math.round(company.kapso.usageRatio * 100)}
+                              %
+                            </span>
+                          </div>
                         </div>
-                      </div>
-                      <PaymentStatusPill
-                        status={company.billing.monthPaymentStatus}
-                      />
-                    </div>
+                      </Link>
 
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-                      <span className="inline-flex items-center gap-2">
-                        <span className="inline-flex items-center gap-1">
-                          <StatusDot
-                            tone={
-                              company.integrations.whatsapp ? "ok" : "muted"
-                            }
-                          />
-                          WA
-                        </span>
-                        <span className="inline-flex items-center gap-1">
-                          <StatusDot
-                            tone={
-                              company.integrations.anthropic ? "ok" : "muted"
-                            }
-                          />
-                          AI
-                        </span>
-                        <span className="inline-flex items-center gap-1">
-                          <StatusDot
-                            tone={hubspotTone(company.integrations.hubspot)}
-                          />
-                          CRM
-                        </span>
-                      </span>
-                      <StatusPill tone={kapsoStatusTone(company.kapso.status)}>
-                        Kapso {Math.round(company.kapso.usageRatio * 100)}%
-                      </StatusPill>
-                    </div>
-
-                    <div className="flex items-center justify-end gap-2">
                       <Button
-                        size="sm"
-                        variant="ghost"
-                        render={
-                          <Link href={`/admin/companies/${company.id}`} />
-                        }
-                      >
-                        Ver
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="outline"
+                        type="button"
+                        size="icon-sm"
+                        variant="secondary"
                         disabled={!email}
+                        aria-label={`Entrar a ${company.name}`}
+                        title={`Entrar a ${company.name}`}
                         onClick={() => {
-                          if (email)
+                          if (email) {
                             enterCompany(company.id, email, "/threads");
+                          }
                         }}
                       >
-                        <LogInIcon />
-                        Entrar
+                        <LogInIcon className="size-3.5" />
                       </Button>
-                    </div>
-                  </li>
-                ))}
+                    </li>
+                  );
+                })}
               </ul>
 
               <div className="max-md:hidden">
