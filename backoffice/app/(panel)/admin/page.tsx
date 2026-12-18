@@ -277,10 +277,10 @@ function OverviewContent() {
           actions={
             <Link
               href="/admin/companies"
-              className="inline-flex shrink-0 items-center gap-0.5 text-[13px] font-medium text-primary hover:underline"
+              className="-my-2 -mr-2 inline-flex shrink-0 items-center gap-0.5 rounded-md px-2 py-2 text-[13px] font-medium text-primary hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
             >
               Ver todas
-              <ChevronRightIcon className="size-3.5" />
+              <ChevronRightIcon className="size-3.5" aria-hidden="true" />
             </Link>
           }
         >
@@ -306,13 +306,16 @@ function OverviewContent() {
                   return (
                     <li
                       key={company.id}
-                      className="flex items-center gap-3 px-4 py-3 transition-colors hover:bg-muted/40"
+                      className="flex items-center gap-3 pr-4 transition-colors hover:bg-muted/40"
                     >
                       <Link
                         href={`/admin/companies/${company.id}`}
-                        className="flex min-w-0 flex-1 items-center gap-3 rounded-lg focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                        className="flex min-w-0 flex-1 items-center gap-3 py-3 pl-4 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
                       >
-                        <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary">
+                        <span
+                          aria-hidden="true"
+                          className="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary"
+                        >
                           {initials(company.name)}
                         </span>
                         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -340,37 +343,60 @@ function OverviewContent() {
                               <span
                                 className={
                                   company.integrations.whatsapp
-                                    ? undefined
-                                    : "text-muted-foreground/45"
+                                    ? "text-foreground/80"
+                                    : "text-muted-foreground line-through decoration-muted-foreground/50"
                                 }
                               >
                                 WA
+                                <span className="sr-only">
+                                  {company.integrations.whatsapp
+                                    ? " activo, "
+                                    : " inactivo, "}
+                                </span>
                               </span>
-                              <span className="mx-1 text-muted-foreground/40">
+                              <span
+                                aria-hidden="true"
+                                className="mx-1 text-muted-foreground/60"
+                              >
                                 ·
                               </span>
                               <span
                                 className={
                                   company.integrations.anthropic
-                                    ? undefined
-                                    : "text-muted-foreground/45"
+                                    ? "text-foreground/80"
+                                    : "text-muted-foreground line-through decoration-muted-foreground/50"
                                 }
                               >
                                 AI
+                                <span className="sr-only">
+                                  {company.integrations.anthropic
+                                    ? " activo, "
+                                    : " inactivo, "}
+                                </span>
                               </span>
-                              <span className="mx-1 text-muted-foreground/40">
+                              <span
+                                aria-hidden="true"
+                                className="mx-1 text-muted-foreground/60"
+                              >
                                 ·
                               </span>
                               <span
                                 className={
                                   crmTone === "muted"
-                                    ? "text-muted-foreground/45"
+                                    ? "text-muted-foreground line-through decoration-muted-foreground/50"
                                     : crmTone === "warning"
                                       ? "font-medium text-primary"
-                                      : undefined
+                                      : "text-foreground/80"
                                 }
                               >
                                 CRM
+                                <span className="sr-only">
+                                  {crmTone === "muted"
+                                    ? " inactivo"
+                                    : crmTone === "warning"
+                                      ? " sin configurar"
+                                      : " activo"}
+                                </span>
                               </span>
                             </span>
                             <span
@@ -391,7 +417,7 @@ function OverviewContent() {
 
                       <Button
                         type="button"
-                        size="icon-sm"
+                        size="icon"
                         variant="secondary"
                         disabled={!email}
                         aria-label={`Entrar a ${company.name}`}
@@ -402,7 +428,7 @@ function OverviewContent() {
                           }
                         }}
                       >
-                        <LogInIcon className="size-3.5" />
+                        <LogInIcon className="size-4" />
                       </Button>
                     </li>
                   );
