@@ -237,4 +237,54 @@ describe("monitoring", () => {
       expect(env.SENTRY_TRACES_SAMPLE_RATE).toBe(1);
     });
   });
+
+  describe("reportError", () => {
+    it("sets safe tags and custom fingerprint on the Sentry scope", async () => {
+      vi.resetModules();
+      const setTag = vi.fn();
+      const setFingerprint = vi.fn();
+      const captureException = vi.fn();
+      const init = vi.fn();
+      const withScope = vi.fn(
+        (
+          cb: (scope: {
+            setTag: typeof setTag;
+            setFingerprint: typeof setFingerprint;
+          }) => void,
+        ) => cb({ setTag, setFingerprint }),
+      );
+      vi.doMock("@sentry/node", () => ({
+        init,
+        withScope,
+        captureException,
+        expressIntegration: vi.fn(),
+        pinoIntegration: vi.fn(),
+      }));
+      try {
+        const mod = await import("../../src/lib/monitoring.js");
+        mod.initMonitoring({ dsn: "https://key@sentry.io/1" });
+        const err = new Error("Meta 131042");
+        mod.reportError(
+          err,
+          {
+            job: "whatsapp_delivery_status",
+            errorCode: 131042,
+            phone: "+59899123456",
+          },
+          { fingerprint: ["whatsapp_delivery_status", "131042"] },
+        );
+        expect(setTag).toHaveBeenCalledWith("job", "whatsapp_delivery_status");
+        expect(setTag).toHaveBeenCalledWith("errorCode", "131042");
+        expect(setTag).not.toHaveBeenCalledWith("phone", expect.anything());
+        expect(setFingerprint).toHaveBeenCalledWith([
+          "whatsapp_delivery_status",
+          "131042",
+        ]);
+        expect(captureException).toHaveBeenCalledWith(err);
+      } finally {
+        vi.doUnmock("@sentry/node");
+        vi.resetModules();
+      }
+    });
+  });
 });

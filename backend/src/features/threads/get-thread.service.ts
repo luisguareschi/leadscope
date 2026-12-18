@@ -5,6 +5,7 @@ import { notFound } from "../../lib/http-error.js";
 import { messageSelect, toMessageDto } from "./message-dto.js";
 import { noteSelect, toThreadNoteDto } from "./note-dto.js";
 import {
+  isLastOutboundFailed,
   threadCompanySelect,
   threadInclude,
   toThreadDto,
@@ -27,20 +28,23 @@ export async function getThread(
     },
   });
   if (!thread) throw notFound("Conversación no encontrada");
-  const messages = await ctx.db.message.findMany({
-    where: { threadId },
-    orderBy: [{ sentAt: "desc" }, { createdAt: "desc" }],
-    take: MAX_MESSAGES,
-    select: messageSelect,
-  });
-  const notes = await ctx.db.threadNote.findMany({
-    where: { threadId },
-    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-    select: noteSelect,
-  });
+  const [messages, notes, lastOutboundFailed] = await Promise.all([
+    ctx.db.message.findMany({
+      where: { threadId },
+      orderBy: [{ sentAt: "desc" }, { createdAt: "desc" }],
+      take: MAX_MESSAGES,
+      select: messageSelect,
+    }),
+    ctx.db.threadNote.findMany({
+      where: { threadId },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      select: noteSelect,
+    }),
+    isLastOutboundFailed(ctx.db, threadId),
+  ]);
   const { company } = thread;
   return {
-    thread: toThreadDto(thread),
+    thread: toThreadDto(thread, lastOutboundFailed),
     /** The company's items with what the lead said, then values under keys no item has anymore. */
     fields: collectedRows(
       thread.collected,

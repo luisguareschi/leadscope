@@ -357,6 +357,45 @@ describe("parseKapsoWebhook", () => {
       },
     ]);
 
+    // Malformed entries in `errors` or `statuses` are skipped without dropping valid ones,
+    // and a richer `message` containing `title` is kept over the shorter `title`.
+    const resilientFailed = {
+      ...outbound,
+      message: {
+        ...outbound.message,
+        kapso: {
+          direction: "outbound",
+          status: "failed",
+          statuses: [
+            "not-an-object",
+            {
+              status: "failed",
+              recipient_id: 12345,
+              errors: [
+                "bad-entry",
+                {
+                  code: 132000,
+                  title: "Template error",
+                  message: "Template error: param mismatch",
+                },
+              ],
+            },
+          ],
+        },
+      },
+    };
+    expect(
+      parseKapsoWebhook("whatsapp.message.failed", resilientFailed).statuses,
+    ).toEqual([
+      {
+        phoneNumberId: "123456789012345",
+        waMessageId: "wamid.456",
+        status: "failed",
+        error: "Template error: param mismatch",
+        errorCode: 132000,
+      },
+    ]);
+
     const nothing = {
       messages: [],
       outboundEchoes: [],

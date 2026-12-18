@@ -201,10 +201,10 @@ function DesktopTable({
                     <div className="flex min-w-0 items-center gap-3">
                       <LeadAvatar thread={thread} className="size-10" />
                       <div className="flex min-w-0 flex-col gap-0.5">
-                        <div className="flex min-w-0 items-center gap-1.5">
+                        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                           <Link
                             href={href}
-                            className="truncate text-sm font-medium outline-none hover:underline focus-visible:underline"
+                            className="max-w-full truncate text-sm font-medium outline-none hover:underline focus-visible:underline"
                             onClick={(event) => event.stopPropagation()}
                           >
                             {threadLeadTitle(thread)}

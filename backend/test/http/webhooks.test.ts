@@ -296,7 +296,8 @@ describe("Kapso webhook", () => {
       "Re-engagement message: More than 24 hours have passed.",
     );
     expect(reportErrorMock).toHaveBeenCalledTimes(1);
-    const [reportedErr, reportedContext] = reportErrorMock.mock.calls[0]!;
+    const [reportedErr, reportedContext, reportedOptions] =
+      reportErrorMock.mock.calls[0]!;
     expect(reportedErr).toBeInstanceOf(ChannelError);
     expect((reportedErr as ChannelError).message).toBe(
       "Re-engagement message: More than 24 hours have passed.",
@@ -306,6 +307,10 @@ describe("Kapso webhook", () => {
       job: "whatsapp_delivery_status",
       companyId,
       waMessageId: sent.waMessageId,
+      errorCode: 131047,
+    });
+    expect(reportedOptions).toEqual({
+      fingerprint: ["whatsapp_delivery_status", "131047"],
     });
 
     // Duplicate delivery of the same failed webhook must not report again.
@@ -313,6 +318,79 @@ describe("Kapso webhook", () => {
       event: "whatsapp.message.failed",
     }).expect(200);
     expect(reportErrorMock).toHaveBeenCalledTimes(1);
+
+    // Out-of-order delivered/read receipt after failed must not overwrite status.
+    for (const status of ["delivered", "read"]) {
+      await postWebhook(
+        kapsoStatus({
+          phoneNumberId: "PNID",
+          waMessageId: sent.waMessageId!,
+          status,
+        }),
+        { event: `whatsapp.message.${status}` },
+      ).expect(200);
+    }
+    expect(
+      (await db.message.findUniqueOrThrow({ where: { id: sent.id } })).status,
+    ).toBe("failed");
+
+    // Failed webhook for an unknown message does not report to Sentry.
+    await postWebhook(
+      kapsoStatus({
+        phoneNumberId: "PNID",
+        waMessageId: "wamid.does-not-exist",
+        status: "failed",
+      }),
+      { event: "whatsapp.message.failed" },
+    ).expect(200);
+    expect(reportErrorMock).toHaveBeenCalledTimes(1);
+
+    // Code-only Meta error falls back to "Error <code>" for Message.error and Sentry.
+    const secondSent = await db.message.create({
+      data: {
+        companyId,
+        threadId: sent.threadId,
+        direction: "outbound",
+        type: "text",
+        body: "Segundo intento",
+        waMessageId: "wamid.code-only-failure",
+        status: "sent",
+      },
+    });
+    const codeOnlyBase = kapsoStatus({
+      phoneNumberId: "PNID",
+      waMessageId: secondSent.waMessageId!,
+      status: "failed",
+    });
+    await postWebhook(
+      {
+        ...codeOnlyBase,
+        message: {
+          ...codeOnlyBase.message,
+          errors: [{ code: 131042 }],
+        },
+      },
+      { event: "whatsapp.message.failed" },
+    ).expect(200);
+    const updatedSecond = await db.message.findUniqueOrThrow({
+      where: { id: secondSent.id },
+    });
+    expect(updatedSecond.status).toBe("failed");
+    expect(updatedSecond.error).toBe("Error 131042");
+    expect(reportErrorMock).toHaveBeenCalledTimes(2);
+    const [secondErr, secondContext, secondOptions] =
+      reportErrorMock.mock.calls[1]!;
+    expect((secondErr as ChannelError).message).toBe("Error 131042");
+    expect((secondErr as ChannelError).code).toBe(131042);
+    expect(secondContext).toEqual({
+      job: "whatsapp_delivery_status",
+      companyId,
+      waMessageId: secondSent.waMessageId,
+      errorCode: 131042,
+    });
+    expect(secondOptions).toEqual({
+      fingerprint: ["whatsapp_delivery_status", "131042"],
+    });
   });
 
   it("normalizes WhatsApp Flow nfm_reply with referral, passes it to the model, and syncs to HubSpot", async () => {

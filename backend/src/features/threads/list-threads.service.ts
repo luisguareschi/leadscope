@@ -6,6 +6,7 @@ import { badRequest } from "../../lib/http-error.js";
 import {
   assigneeWhere,
   botWhere,
+  loadLastOutboundFailedByThread,
   stageWhere,
   threadInclude,
   toThreadDto,
@@ -81,8 +82,12 @@ export async function listThreads(
     ...(input.cursor ? { cursor: { id: input.cursor }, skip: 1 } : {}),
   });
   const page = rows.slice(0, input.limit);
+  const failedThreads = await loadLastOutboundFailedByThread(
+    ctx.db,
+    page.map((row) => row.id),
+  );
   return {
-    threads: page.map(toThreadDto),
+    threads: page.map((row) => toThreadDto(row, failedThreads.has(row.id))),
     nextCursor: rows.length > input.limit ? (page.at(-1)?.id ?? null) : null,
   };
 }

@@ -39,7 +39,7 @@ const messageErrorEntrySchema = z
   .loose();
 
 const messageErrorsSchema = z
-  .array(messageErrorEntrySchema.nullable())
+  .array(messageErrorEntrySchema.nullable().catch(null))
   .nullish()
   .catch(null);
 
@@ -70,15 +70,14 @@ export function extractMetaError(
           ? title
           : `${title}: ${details}`;
     } else if (title) {
-      if (
-        message &&
-        message.toLowerCase() !== title.toLowerCase() &&
-        !title.toLowerCase().includes(message.toLowerCase()) &&
-        !message.toLowerCase().includes(title.toLowerCase())
-      ) {
-        rawError = `${title}: ${message}`;
-      } else {
+      if (!message) {
         rawError = title;
+      } else if (message.toLowerCase().includes(title.toLowerCase())) {
+        rawError = message;
+      } else if (title.toLowerCase().includes(message.toLowerCase())) {
+        rawError = title;
+      } else {
+        rawError = `${title}: ${message}`;
       }
     } else if (details) {
       rawError = details;
@@ -119,11 +118,13 @@ export const kapsoExtensionSchema = z
       .array(
         z
           .object({
-            recipient_id: z.string().nullish(),
+            recipient_id: z.string().nullish().catch(undefined),
             status: z.string().nullish().catch(undefined),
             errors: messageErrorsSchema,
           })
-          .loose(),
+          .loose()
+          .nullable()
+          .catch(null),
       )
       .nullish()
       .catch(undefined),

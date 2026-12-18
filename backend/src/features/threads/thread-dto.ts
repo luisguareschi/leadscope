@@ -25,12 +25,6 @@ export const threadCompanySelect = {
 export const threadInclude = {
   assignedTo: { select: { id: true, email: true, archivedAt: true } },
   company: { select: threadCompanySelect },
-  messages: {
-    where: { direction: "outbound", imported: false },
-    orderBy: [{ sentAt: "desc" }, { createdAt: "desc" }, { id: "desc" }],
-    take: 1,
-    select: { status: true },
-  },
 } satisfies Prisma.ThreadInclude;
 
 export type ThreadRow = Prisma.ThreadGetPayload<{
@@ -95,7 +89,46 @@ function crmStatus(thread: ThreadRow): CrmStatus {
   return thread.crmSyncedAt ? "synced" : "none";
 }
 
-export function toThreadDto(thread: ThreadRow) {
+/** Returns thread IDs whose latest non-imported outbound message has `status = "failed"`. */
+export async function loadLastOutboundFailedByThread(
+  db: Db,
+  threadIds: string[],
+): Promise<Set<string>> {
+  if (threadIds.length === 0) return new Set();
+  const rows = await db.$queryRaw<
+    Array<{ threadId: string; status: string | null }>
+  >`
+    SELECT t.id AS "threadId", m."status"
+    FROM unnest(${threadIds}::text[]) AS t(id)
+    LEFT JOIN LATERAL (
+      SELECT "status"
+      FROM "Message"
+      WHERE "threadId" = t.id
+        AND "direction" = 'outbound'
+        AND "imported" = false
+      ORDER BY "sentAt" DESC, "createdAt" DESC, "id" DESC
+      LIMIT 1
+    ) m ON true
+  `;
+  return new Set(
+    rows.filter((row) => row.status === "failed").map((row) => row.threadId),
+  );
+}
+
+/** True when a single thread's latest non-imported outbound message has `status = "failed"`. */
+export async function isLastOutboundFailed(
+  db: Db,
+  threadId: string,
+): Promise<boolean> {
+  const latest = await db.message.findFirst({
+    where: { threadId, direction: "outbound", imported: false },
+    orderBy: [{ sentAt: "desc" }, { createdAt: "desc" }, { id: "desc" }],
+    select: { status: true },
+  });
+  return latest?.status === "failed";
+}
+
+export function toThreadDto(thread: ThreadRow, lastOutboundFailed = false) {
   return {
     id: thread.id,
     phone: thread.phone,
@@ -134,7 +167,7 @@ export function toThreadDto(thread: ThreadRow) {
     lastInboundAt: thread.lastInboundAt,
     lastMessageAt: thread.lastMessageAt,
     lastMessagePreview: thread.lastMessagePreview,
-    lastOutboundFailed: thread.messages[0]?.status === "failed",
+    lastOutboundFailed,
     replyWindowClosesAt: replyWindowClosesAt(thread.lastInboundAt),
     /** Null while the company has HubSpot off: the panel shows no HubSpot status or link. */
     crm:
@@ -165,10 +198,12 @@ export type ThreadDto = ReturnType<typeof toThreadDto>;
 
 /** Reads one thread of the company for a response. */
 export async function findThreadDto(db: Db, threadId: string) {
-  return toThreadDto(
-    await db.thread.findUniqueOrThrow({
+  const [thread, lastOutboundFailed] = await Promise.all([
+    db.thread.findUniqueOrThrow({
       where: { id: threadId },
       include: threadInclude,
     }),
-  );
+    isLastOutboundFailed(db, threadId),
+  ]);
+  return toThreadDto(thread, lastOutboundFailed);
 }

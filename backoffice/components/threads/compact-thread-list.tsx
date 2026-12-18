@@ -644,19 +644,12 @@ export function CompactThreadRow({
           </p>
           <div
             className={cn(
-              "flex min-w-0 items-center gap-1.5 pt-0.5 text-muted-foreground",
+              "flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 pt-0.5 text-muted-foreground",
               styles.meta,
             )}
           >
             <StatusDot tone={stageMeta.tone} className="size-1.5" />
-            <span
-              className={cn(
-                "truncate",
-                assignee ? "max-w-[55%] shrink-0" : "min-w-0",
-              )}
-            >
-              {stageMeta.label}
-            </span>
+            <span className="min-w-0 truncate">{stageMeta.label}</span>
             {thread.botActivity === "needs_human" ? (
               <span
                 title="Requiere atención de un asesor"

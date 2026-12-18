@@ -266,20 +266,31 @@ export function isMonitoringEnabled(): boolean {
   return enabled;
 }
 
+export type ReportErrorOptions = {
+  fingerprint?: string[];
+};
+
 export function reportError(
   error: unknown,
   context?: Record<string, string | number | boolean | null | undefined>,
+  options?: ReportErrorOptions,
 ): void {
   if (!enabled) return;
-  if (!context) {
+  const hasFingerprint = Boolean(options?.fingerprint?.length);
+  if (!context && !hasFingerprint) {
     Sentry.captureException(error);
     return;
   }
   Sentry.withScope((scope) => {
-    for (const [key, value] of Object.entries(context)) {
-      if (value === null || value === undefined) continue;
-      if (isSensitiveAttributeKey(key)) continue;
-      scope.setTag(key, String(value));
+    if (context) {
+      for (const [key, value] of Object.entries(context)) {
+        if (value === null || value === undefined) continue;
+        if (isSensitiveAttributeKey(key)) continue;
+        scope.setTag(key, String(value));
+      }
+    }
+    if (options?.fingerprint?.length) {
+      scope.setFingerprint(options.fingerprint);
     }
     Sentry.captureException(error);
   });

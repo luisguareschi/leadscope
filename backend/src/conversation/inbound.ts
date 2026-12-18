@@ -559,7 +559,10 @@ export async function applyStatusUpdate(
   update: StatusUpdate,
 ): Promise<void> {
   if (update.status === "failed") {
-    const errorMessage = update.error?.trim().slice(0, 500) || undefined;
+    const errorCode = update.errorCode ?? undefined;
+    const errorMessage =
+      update.error?.trim().slice(0, 500) ||
+      (errorCode !== undefined ? `Error ${errorCode}` : undefined);
     const updated = await ctx.db.message.updateMany({
       where: {
         companyId,
@@ -574,22 +577,32 @@ export async function applyStatusUpdate(
     if (updated.count > 0) {
       const err = new ChannelError(
         errorMessage ?? "WhatsApp message delivery failed",
-        update.errorCode ?? undefined,
+        errorCode,
       );
       ctx.logger.error(
         {
           err,
           companyId,
           waMessageId: update.waMessageId,
-          errorCode: update.errorCode ?? undefined,
+          errorCode,
         },
         "whatsapp message delivery failed",
       );
-      reportError(err, {
-        job: "whatsapp_delivery_status",
-        companyId,
-        waMessageId: update.waMessageId,
-      });
+      reportError(
+        err,
+        {
+          job: "whatsapp_delivery_status",
+          companyId,
+          waMessageId: update.waMessageId,
+          errorCode,
+        },
+        {
+          fingerprint: [
+            "whatsapp_delivery_status",
+            String(errorCode ?? "unknown"),
+          ],
+        },
+      );
     }
     return;
   }

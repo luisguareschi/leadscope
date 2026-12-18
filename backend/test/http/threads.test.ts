@@ -406,6 +406,30 @@ describe("threads", () => {
     expect(byId.get(failedThread.id)).toBe(true);
     expect(byId.get(importedOnlyThread.id)).toBe(false);
 
+    // Single-thread endpoint also reports lastOutboundFailed.
+    const detail = await request(app)
+      .get(`/internal/threads/${failedThread.id}`)
+      .set(auth)
+      .expect(200);
+    expect(detail.body.thread.lastOutboundFailed).toBe(true);
+
+    // A newer inbound message does not clear lastOutboundFailed.
+    await db.message.create({
+      data: {
+        companyId,
+        threadId: failedThread.id,
+        direction: "inbound",
+        type: "text",
+        body: "Hola, siguen ahí?",
+        sentAt: new Date("2026-12-17T10:07:00.000Z"),
+      },
+    });
+    const afterInbound = await request(app)
+      .get(`/internal/threads/${failedThread.id}`)
+      .set(auth)
+      .expect(200);
+    expect(afterInbound.body.thread.lastOutboundFailed).toBe(true);
+
     // A later successful outbound message clears lastOutboundFailed.
     await db.message.create({
       data: {
@@ -428,6 +452,12 @@ describe("threads", () => {
       after.body.threads as Array<{ id: string; lastOutboundFailed: boolean }>
     ).find((t) => t.id === failedThread.id);
     expect(updated?.lastOutboundFailed).toBe(false);
+
+    const detailAfter = await request(app)
+      .get(`/internal/threads/${failedThread.id}`)
+      .set(auth)
+      .expect(200);
+    expect(detailAfter.body.thread.lastOutboundFailed).toBe(false);
   });
 
   it("rejects bad input", async () => {
