@@ -31,14 +31,11 @@ import {
   type MonthPaymentStatus,
 } from "./shared-queries.js";
 
-const STALE_KNOWLEDGE_DAYS = 30;
-
 export type AdminAlert = {
   kind:
     | "assistant_paused"
     | "integration_error"
     | "kapso_near_limit"
-    | "stale_knowledge"
     | "overdue_charge";
   severity: "warning" | "error";
   companyId: string;
@@ -197,7 +194,6 @@ export async function getAdminOverview(
     ctx.db.knowledgeFile.groupBy({
       by: ["companyId"],
       _count: { _all: true },
-      _max: { updatedAt: true },
     }),
     ctx.db.thread.groupBy({
       by: ["companyId"],
@@ -335,11 +331,8 @@ export async function getAdminOverview(
   const activeOpMap = new Map(
     activeOperatorCounts.map((row) => [row.companyId, row._count._all]),
   );
-  const knowledgeMap = new Map(
-    knowledgeAgg.map((row) => [
-      row.companyId,
-      { files: row._count._all, lastUploadAt: row._max.updatedAt },
-    ]),
+  const knowledgeFileCountMap = new Map(
+    knowledgeAgg.map((row) => [row.companyId, row._count._all]),
   );
   const hubspotErrorMap = new Map(
     hubspotErrors.map((row) => [row.companyId, row._count._all]),
@@ -432,10 +425,7 @@ export async function getAdminOverview(
     const kapsoStatus = kapsoUsageStatus(usageRatio);
 
     const flags = integrationFlags(company, ctx.encryptionKey);
-    const knowledge = knowledgeMap.get(company.id) ?? {
-      files: 0,
-      lastUploadAt: null,
-    };
+    const knowledgeFiles = knowledgeFileCountMap.get(company.id) ?? 0;
 
     const profile = company.billingProfile;
     const payment = companyMonthPayment(
@@ -481,21 +471,6 @@ export async function getAdminOverview(
           companyName: company.name,
           message: `Uso de Kapso al ${pct}% (${currentMonthMessages} de ${plan.monthlyMessageLimit} mensajes este mes).`,
         });
-      }
-
-      if (knowledge.files > 0 && knowledge.lastUploadAt) {
-        const daysOld = Math.floor(
-          (now.getTime() - knowledge.lastUploadAt.getTime()) / 86_400_000,
-        );
-        if (daysOld > STALE_KNOWLEDGE_DAYS) {
-          alerts.push({
-            kind: "stale_knowledge",
-            severity: "warning",
-            companyId: company.id,
-            companyName: company.name,
-            message: `Conocimiento sin actualizar hace ${daysOld} días.`,
-          });
-        }
       }
 
       // Check synthesized expected subscriptions & Anthropic reimbursements across unpaid months up to currentMonth.
@@ -582,7 +557,7 @@ export async function getAdminOverview(
         whatsapp: flags.whatsapp,
         anthropic: flags.anthropic,
         hubspot: flags.hubspot,
-        knowledgeFiles: knowledge.files,
+        knowledgeFiles,
       },
       kapso: {
         tier: plan.tier,

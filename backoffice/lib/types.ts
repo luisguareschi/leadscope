@@ -838,7 +838,6 @@ export type AdminAlertKind =
   | "assistant_paused"
   | "integration_error"
   | "kapso_near_limit"
-  | "stale_knowledge"
   | "overdue_charge";
 
 export type AdminAlert = {

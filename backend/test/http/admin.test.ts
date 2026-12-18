@@ -802,4 +802,38 @@ describe("audit trail, rollover overdue alerts, and admin metrics company overri
       }),
     ]);
   });
+
+  it("does not emit a stale knowledge alert when files are older than 30 days", async () => {
+    const staleDate = new Date(NOW.getTime() - 45 * 86_400_000);
+    await db.knowledgeFile.create({
+      data: {
+        companyId: altamiraId,
+        name: "Tarifario.pdf",
+        nameKey: "tarifario.pdf",
+        format: "pdf",
+        mimeType: "application/pdf",
+        sizeBytes: 120,
+        sha256: "stale-sha256",
+        text: "Contenido de prueba",
+        charCount: 19,
+        createdAt: staleDate,
+        updatedAt: staleDate,
+      },
+    });
+
+    const overview = await request(app)
+      .get("/internal/admin/overview?month=2026-12")
+      .set(admin)
+      .expect(200);
+
+    const alerts = overview.body.alerts as Array<{ kind: string }>;
+    expect(alerts.some((a) => a.kind === "stale_knowledge")).toBe(false);
+    const altamiraRow = (
+      overview.body.companies as Array<{
+        id: string;
+        integrations: { knowledgeFiles: number };
+      }>
+    ).find((c) => c.id === altamiraId);
+    expect(altamiraRow?.integrations.knowledgeFiles).toBe(1);
+  });
 });
