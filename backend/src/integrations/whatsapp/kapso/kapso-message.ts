@@ -16,6 +16,89 @@ export const transcriptSchema = z
     return null;
   });
 
+const META_MESSAGE_UNAVAILABLE_CODE = 131060;
+const MAX_META_ERROR_CHARS = 500;
+
+/**
+ * Meta's per-message / per-status `errors`. Anything malformed parses as no errors,
+ * so a shape we did not expect never drops the whole webhook payload.
+ */
+const messageErrorEntrySchema = z
+  .object({
+    code: z.union([z.number(), z.string()]).nullish().catch(undefined),
+    title: z.string().nullish().catch(undefined),
+    message: z.string().nullish().catch(undefined),
+    error_data: z
+      .object({
+        details: z.string().nullish().catch(undefined),
+      })
+      .loose()
+      .nullish()
+      .catch(undefined),
+  })
+  .loose();
+
+const messageErrorsSchema = z
+  .array(messageErrorEntrySchema.nullable())
+  .nullish()
+  .catch(null);
+
+export type MetaErrorEntry = z.infer<typeof messageErrorEntrySchema>;
+
+/** Extracts a concise `{ error, errorCode }` from a Meta `errors` array, capped at 500 chars. */
+export function extractMetaError(
+  errors: ReadonlyArray<MetaErrorEntry | null> | null | undefined,
+): { error?: string; errorCode?: number | string } {
+  if (!errors?.length) return {};
+  for (const entry of errors) {
+    if (!entry) continue;
+    const rawCode = entry.code;
+    const errorCode =
+      typeof rawCode === "number"
+        ? rawCode
+        : typeof rawCode === "string"
+          ? rawCode.trim() || undefined
+          : undefined;
+    const title = cleanText(entry.title);
+    const details = cleanText(entry.error_data?.details);
+    const message = cleanText(entry.message);
+
+    let rawError: string | null = null;
+    if (title && details) {
+      rawError =
+        details.toLowerCase() === title.toLowerCase()
+          ? title
+          : `${title}: ${details}`;
+    } else if (title) {
+      if (
+        message &&
+        message.toLowerCase() !== title.toLowerCase() &&
+        !title.toLowerCase().includes(message.toLowerCase()) &&
+        !message.toLowerCase().includes(title.toLowerCase())
+      ) {
+        rawError = `${title}: ${message}`;
+      } else {
+        rawError = title;
+      }
+    } else if (details) {
+      rawError = details;
+    } else if (message) {
+      rawError = message;
+    }
+
+    const error = rawError
+      ? rawError.slice(0, MAX_META_ERROR_CHARS).trim() || undefined
+      : undefined;
+    if (error || errorCode !== undefined) {
+      return {
+        ...(error ? { error } : {}),
+        ...(errorCode !== undefined ? { errorCode } : {}),
+      };
+    }
+  }
+  return {};
+}
+
 export const kapsoExtensionSchema = z
   .object({
     direction: z.string().optional(),
@@ -33,7 +116,15 @@ export const kapsoExtensionSchema = z
     // Optional extras: an unexpected shape here must never make Kapso's message unreadable.
     content: z.string().nullish().catch(undefined),
     statuses: z
-      .array(z.object({ recipient_id: z.string().nullish() }).loose())
+      .array(
+        z
+          .object({
+            recipient_id: z.string().nullish(),
+            status: z.string().nullish().catch(undefined),
+            errors: messageErrorsSchema,
+          })
+          .loose(),
+      )
       .nullish()
       .catch(undefined),
     media_url: z.string().nullish(),
@@ -47,22 +138,6 @@ export const kapsoExtensionSchema = z
       .nullish(),
   })
   .loose();
-
-const META_MESSAGE_UNAVAILABLE_CODE = 131060;
-
-/**
- * Meta's per-message `errors`. Only `code` is read. Anything malformed parses as no
- * errors, so a shape we did not expect never drops the whole inbound message.
- */
-const messageErrorsSchema = z
-  .array(
-    z
-      .object({ code: z.union([z.number(), z.string()]).nullish() })
-      .loose()
-      .nullable(),
-  )
-  .nullish()
-  .catch(null);
 
 /** A message in Meta's Cloud API shape plus Kapso's `kapso` extension. */
 export const kapsoMessageSchema = z

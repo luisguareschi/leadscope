@@ -1,6 +1,7 @@
 import { decryptSecrets } from "../companies/company-secrets.js";
 import type { AppContext } from "../context.js";
 import type { Prisma } from "../generated/prisma/client.js";
+import { ChannelError } from "../integrations/whatsapp/channel.js";
 import {
   downloadKapsoMedia,
   normalizeVisionMimeType,
@@ -549,21 +550,58 @@ const STATUS_RANK = ["sent", "delivered", "read"];
 
 /**
  * Applies a delivery receipt to one company's message without moving a status backwards
- * (receipts can arrive out of order).
+ * (receipts can arrive out of order). Asynchronous `failed` webhooks also persist the
+ * provider error and report once to Sentry.
  */
 export async function applyStatusUpdate(
   ctx: AppContext,
   companyId: string,
   update: StatusUpdate,
 ): Promise<void> {
+  if (update.status === "failed") {
+    const errorMessage = update.error?.trim().slice(0, 500) || undefined;
+    const updated = await ctx.db.message.updateMany({
+      where: {
+        companyId,
+        waMessageId: update.waMessageId,
+        OR: [{ status: null }, { status: { not: "failed" } }],
+      },
+      data: {
+        status: "failed",
+        ...(errorMessage ? { error: errorMessage } : {}),
+      },
+    });
+    if (updated.count > 0) {
+      const err = new ChannelError(
+        errorMessage ?? "WhatsApp message delivery failed",
+        update.errorCode ?? undefined,
+      );
+      ctx.logger.error(
+        {
+          err,
+          companyId,
+          waMessageId: update.waMessageId,
+          errorCode: update.errorCode ?? undefined,
+        },
+        "whatsapp message delivery failed",
+      );
+      reportError(err, {
+        job: "whatsapp_delivery_status",
+        companyId,
+        waMessageId: update.waMessageId,
+      });
+    }
+    return;
+  }
+
   const rank = STATUS_RANK.indexOf(update.status);
-  if (update.status !== "failed" && rank === -1) return;
-  const lower = rank === -1 ? undefined : STATUS_RANK.slice(0, rank);
+  if (rank === -1) return;
+  const lower = STATUS_RANK.slice(0, rank);
   await ctx.db.message.updateMany({
     where: {
       companyId,
       waMessageId: update.waMessageId,
-      ...(lower ? { OR: [{ status: null }, { status: { in: lower } }] } : {}),
+      OR: [{ status: null }, { status: { in: lower } }],
     },
     data: { status: update.status },
   });

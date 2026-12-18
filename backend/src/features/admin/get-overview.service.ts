@@ -32,7 +32,6 @@ import {
 } from "./shared-queries.js";
 
 const STALE_KNOWLEDGE_DAYS = 30;
-const RECENT_FAILED_WA_DAYS = 7;
 
 export type AdminAlert = {
   kind:
@@ -147,9 +146,6 @@ export async function getAdminOverview(
   const month = requestedMonth ?? currentMonth;
   const historyMonths = recentMonths(month, 6);
   const alertWindowMonths = recentMonths(currentMonth, 12);
-  const recentFailedSince = new Date(
-    now.getTime() - RECENT_FAILED_WA_DAYS * 86_400_000,
-  );
 
   const [
     companies,
@@ -157,7 +153,6 @@ export async function getAdminOverview(
     activeOperatorCounts,
     knowledgeAgg,
     hubspotErrors,
-    failedWhatsappCounts,
     historyCharges,
     persistedAlertCharges,
     allPendingCharges,
@@ -209,16 +204,6 @@ export async function getAdminOverview(
       where: {
         crmPendingAction: { not: null },
         crmLastError: { not: null },
-      },
-      _count: { _all: true },
-    }),
-    ctx.db.message.groupBy({
-      by: ["companyId"],
-      where: {
-        direction: "outbound",
-        status: "failed",
-        imported: false,
-        sentAt: { gte: recentFailedSince },
       },
       _count: { _all: true },
     }),
@@ -359,9 +344,6 @@ export async function getAdminOverview(
   const hubspotErrorMap = new Map(
     hubspotErrors.map((row) => [row.companyId, row._count._all]),
   );
-  const failedWaMap = new Map(
-    failedWhatsappCounts.map((row) => [row.companyId, row._count._all]),
-  );
 
   let selectedMonthCharges: AdminChargeDto[] = [];
   let selectedMonthBillingSummary = buildMonthBilling(
@@ -477,29 +459,16 @@ export async function getAdminOverview(
         company.hubspotEnabled === true
           ? (hubspotErrorMap.get(company.id) ?? 0)
           : 0;
-      const waErrors = failedWaMap.get(company.id) ?? 0;
-      if (hsErrors > 0 || waErrors > 0) {
-        const parts: string[] = [];
-        if (hsErrors > 0) {
-          parts.push(
-            hsErrors === 1
-              ? "1 error de sincronización con HubSpot"
-              : `${hsErrors} errores de sincronización con HubSpot`,
-          );
-        }
-        if (waErrors > 0) {
-          parts.push(
-            waErrors === 1
-              ? "1 mensaje fallido de WhatsApp en los últimos 7 días"
-              : `${waErrors} mensajes fallidos de WhatsApp en los últimos 7 días`,
-          );
-        }
+      if (hsErrors > 0) {
         alerts.push({
           kind: "integration_error",
           severity: "error",
           companyId: company.id,
           companyName: company.name,
-          message: `${parts.join(" y ")}.`,
+          message:
+            hsErrors === 1
+              ? "1 error de sincronización con HubSpot."
+              : `${hsErrors} errores de sincronización con HubSpot.`,
         });
       }
 

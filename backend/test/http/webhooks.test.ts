@@ -1,6 +1,14 @@
 import request from "supertest";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const reportErrorMock = vi.hoisted(() => vi.fn());
+vi.mock("../../src/lib/monitoring.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../src/lib/monitoring.js")>()),
+  reportError: reportErrorMock,
+}));
+
 import { createApp } from "../../src/app.js";
+import { ChannelError } from "../../src/integrations/whatsapp/channel.js";
 import {
   createCompany,
   createTestContext,
@@ -24,6 +32,7 @@ let companyId: string;
 
 beforeEach(async () => {
   await resetDb();
+  reportErrorMock.mockClear();
   companyId = (
     await createCompany(db, { slug: "altamira", phoneNumberId: "PNID" })
   ).id;
@@ -237,6 +246,73 @@ describe("Kapso webhook", () => {
     expect(
       (await db.message.findUniqueOrThrow({ where: { id: sent.id } })).status,
     ).toBe("read");
+  });
+
+  it("marks a sent outbound message as failed, stores Meta error details, and reports once to Sentry", async () => {
+    await postWebhook(received("Hola")).expect(200);
+    await settle(ctx);
+    const sent = await db.message.findFirstOrThrow({
+      where: { direction: "outbound" },
+    });
+
+    const baseStatus = kapsoStatus({
+      phoneNumberId: "PNID",
+      waMessageId: sent.waMessageId!,
+      status: "failed",
+    });
+    const failedWebhook = {
+      ...baseStatus,
+      message: {
+        ...baseStatus.message,
+        kapso: {
+          ...baseStatus.message.kapso,
+          statuses: [
+            {
+              status: "failed",
+              errors: [
+                {
+                  code: 131047,
+                  title: "Re-engagement message",
+                  error_data: {
+                    details: "More than 24 hours have passed.",
+                  },
+                },
+              ],
+            },
+          ],
+        },
+      },
+    };
+
+    await postWebhook(failedWebhook, {
+      event: "whatsapp.message.failed",
+    }).expect(200);
+
+    const updated = await db.message.findUniqueOrThrow({
+      where: { id: sent.id },
+    });
+    expect(updated.status).toBe("failed");
+    expect(updated.error).toBe(
+      "Re-engagement message: More than 24 hours have passed.",
+    );
+    expect(reportErrorMock).toHaveBeenCalledTimes(1);
+    const [reportedErr, reportedContext] = reportErrorMock.mock.calls[0]!;
+    expect(reportedErr).toBeInstanceOf(ChannelError);
+    expect((reportedErr as ChannelError).message).toBe(
+      "Re-engagement message: More than 24 hours have passed.",
+    );
+    expect((reportedErr as ChannelError).code).toBe(131047);
+    expect(reportedContext).toEqual({
+      job: "whatsapp_delivery_status",
+      companyId,
+      waMessageId: sent.waMessageId,
+    });
+
+    // Duplicate delivery of the same failed webhook must not report again.
+    await postWebhook(failedWebhook, {
+      event: "whatsapp.message.failed",
+    }).expect(200);
+    expect(reportErrorMock).toHaveBeenCalledTimes(1);
   });
 
   it("normalizes WhatsApp Flow nfm_reply with referral, passes it to the model, and syncs to HubSpot", async () => {

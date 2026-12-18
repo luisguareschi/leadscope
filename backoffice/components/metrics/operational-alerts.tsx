@@ -1,30 +1,19 @@
 "use client";
 
 import Link from "next/link";
-import {
-  AlertTriangleIcon,
-  BookOpenIcon,
-  PauseCircleIcon,
-  PlugZapIcon,
-} from "lucide-react";
+import { BookOpenIcon, PauseCircleIcon, PlugZapIcon } from "lucide-react";
 import { Notice } from "@/components/panel";
 import { Button } from "@/components/ui/button";
 import { formatCount } from "@/lib/metrics-format";
 import type { CompanyMetrics } from "@/lib/types";
 
 export function OperationalAlerts({ metrics }: { metrics: CompanyMetrics }) {
-  const { company, hubspot, assistant, knowledge } = metrics;
+  const { company, hubspot, knowledge } = metrics;
   const hasPaused = company.assistantPaused;
   const hasHubspotErrors = hubspot.enabled && hubspot.failing > 0;
-  const hasFailedMessages = assistant.failedOutboundMessages > 0;
   const hasNoKnowledge = knowledge.files === 0;
 
-  if (
-    !hasPaused &&
-    !hasHubspotErrors &&
-    !hasFailedMessages &&
-    !hasNoKnowledge
-  ) {
+  if (!hasPaused && !hasHubspotErrors && !hasNoKnowledge) {
     return null;
   }
 
@@ -74,30 +63,6 @@ export function OperationalAlerts({ metrics }: { metrics: CompanyMetrics }) {
           {hubspot.pending > hubspot.failing
             ? `Hay ${formatCount(hubspot.pending)} escrituras pendientes en total.`
             : "Revisa la conexión y los permisos de HubSpot en Configuración."}
-        </Notice>
-      ) : null}
-
-      {hasFailedMessages ? (
-        <Notice
-          tone="warning"
-          icon={<AlertTriangleIcon />}
-          title={
-            assistant.failedOutboundMessages === 1
-              ? "1 mensaje de WhatsApp falló en este período"
-              : `${formatCount(assistant.failedOutboundMessages)} mensajes de WhatsApp fallaron en este período`
-          }
-          action={
-            <Button
-              size="sm"
-              variant="outline"
-              nativeButton={false}
-              render={<Link href="/settings?tab=whatsapp" />}
-            >
-              Revisar WhatsApp
-            </Button>
-          }
-        >
-          Comprueba el estado de la conexión con Kapso y el número de WhatsApp.
         </Notice>
       ) : null}
 
