@@ -31,7 +31,12 @@ import {
 import { LeadAvatar } from "./lead-avatar";
 import { CrmIndicator } from "./crm-indicator";
 import { StagePicker } from "./stage-picker";
-import { BotBadge, ColumnHelp, WroteAgainBadge } from "./status-badge";
+import {
+  BotBadge,
+  ColumnHelp,
+  SendFailedBadge,
+  WroteAgainBadge,
+} from "./status-badge";
 
 const HEAD = "h-10 text-xs font-medium text-muted-foreground";
 
@@ -205,6 +210,7 @@ function DesktopTable({
                             {threadLeadTitle(thread)}
                           </Link>
                           <WroteAgainBadge thread={thread} />
+                          <SendFailedBadge thread={thread} />
                         </div>
                         <span className="truncate text-xs text-muted-foreground tabular-nums">
                           {threadLeadSubtitle(thread)}

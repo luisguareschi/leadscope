@@ -25,6 +25,12 @@ export const threadCompanySelect = {
 export const threadInclude = {
   assignedTo: { select: { id: true, email: true, archivedAt: true } },
   company: { select: threadCompanySelect },
+  messages: {
+    where: { direction: "outbound", imported: false },
+    orderBy: [{ sentAt: "desc" }, { createdAt: "desc" }, { id: "desc" }],
+    take: 1,
+    select: { status: true },
+  },
 } satisfies Prisma.ThreadInclude;
 
 export type ThreadRow = Prisma.ThreadGetPayload<{
@@ -128,6 +134,7 @@ export function toThreadDto(thread: ThreadRow) {
     lastInboundAt: thread.lastInboundAt,
     lastMessageAt: thread.lastMessageAt,
     lastMessagePreview: thread.lastMessagePreview,
+    lastOutboundFailed: thread.messages[0]?.status === "failed",
     replyWindowClosesAt: replyWindowClosesAt(thread.lastInboundAt),
     /** Null while the company has HubSpot off: the panel shows no HubSpot status or link. */
     crm:

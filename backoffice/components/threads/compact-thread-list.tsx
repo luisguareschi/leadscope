@@ -4,6 +4,7 @@ import Link from "next/link";
 import {
   ArrowLeftIcon,
   ChevronDownIcon,
+  CircleAlertIcon,
   ClockIcon,
   HandIcon,
   SlidersHorizontalIcon,
@@ -671,8 +672,22 @@ export function CompactThreadRow({
                 · {assigneeLabel}
               </span>
             ) : null}
-            {thread.wroteAgain || thread.crm?.status === "failed" ? (
+            {thread.lastOutboundFailed ||
+            thread.wroteAgain ||
+            thread.crm?.status === "failed" ? (
               <span className="ml-auto flex shrink-0 items-center gap-1">
+                {thread.lastOutboundFailed ? (
+                  <span
+                    title="El último mensaje de WhatsApp no se pudo enviar"
+                    className={cn(
+                      "inline-flex items-center gap-0.5 rounded-full bg-destructive/12 px-1.5 py-0.5 leading-none font-medium text-destructive",
+                      styles.newBadge,
+                    )}
+                  >
+                    <CircleAlertIcon className="size-2.5 shrink-0" />
+                    No enviado
+                  </span>
+                ) : null}
                 {thread.wroteAgain ? (
                   <span
                     title="El lead volvió a escribir"
