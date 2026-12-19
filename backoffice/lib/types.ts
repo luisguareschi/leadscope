@@ -85,6 +85,8 @@ export type Thread = {
   lastInboundAt: string | null;
   lastMessageAt: string | null;
   lastMessagePreview: string | null;
+  /** True when the latest non-imported outbound WhatsApp message failed. */
+  lastOutboundFailed: boolean;
   replyWindowClosesAt: string | null;
   /** Null while the company has HubSpot off. */
   crm: {
@@ -836,7 +838,6 @@ export type AdminAlertKind =
   | "assistant_paused"
   | "integration_error"
   | "kapso_near_limit"
-  | "stale_knowledge"
   | "overdue_charge";
 
 export type AdminAlert = {

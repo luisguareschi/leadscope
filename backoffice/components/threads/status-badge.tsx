@@ -1,6 +1,6 @@
 "use client";
 
-import { MessageCircleMoreIcon } from "lucide-react";
+import { CircleAlertIcon, MessageCircleMoreIcon } from "lucide-react";
 import { HelpTip } from "@/components/help-tip";
 import {
   StatusDot,
@@ -77,6 +77,31 @@ export function WroteAgainBadge({
         {thread.stage === "contacted"
           ? "El lead escribió después de ser contactado."
           : "El lead volvió a escribir mientras espera contacto."}
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+/** The latest non-imported outbound WhatsApp message failed to send. */
+export function SendFailedBadge({
+  thread,
+}: {
+  thread: Pick<Thread, "lastOutboundFailed">;
+}) {
+  if (!thread.lastOutboundFailed) return null;
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-destructive/12 px-2 py-0.5 text-[11px] font-medium text-destructive" />
+        }
+      >
+        <CircleAlertIcon className="size-3" />
+        No enviado
+      </TooltipTrigger>
+      <TooltipContent className="max-w-64">
+        El último mensaje de WhatsApp no se pudo enviar. Abre la conversación
+        para ver el motivo.
       </TooltipContent>
     </Tooltip>
   );

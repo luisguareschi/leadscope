@@ -280,7 +280,122 @@ describe("parseKapsoWebhook", () => {
     ]);
     expect(
       parseKapsoWebhook("whatsapp.message.failed", outbound).statuses,
-    ).toMatchObject([{ status: "failed" }]);
+    ).toEqual([
+      {
+        phoneNumberId: "123456789012345",
+        waMessageId: "wamid.456",
+        status: "failed",
+      },
+    ]);
+
+    const failedFromMessageErrors = {
+      ...outbound,
+      message: {
+        ...outbound.message,
+        errors: [
+          {
+            code: 131047,
+            title: "Re-engagement message",
+            message: "Re-engagement message",
+            error_data: {
+              details:
+                "Message failed to send because more than 24 hours have passed.",
+            },
+          },
+        ],
+      },
+    };
+    expect(
+      parseKapsoWebhook("whatsapp.message.failed", failedFromMessageErrors)
+        .statuses,
+    ).toEqual([
+      {
+        phoneNumberId: "123456789012345",
+        waMessageId: "wamid.456",
+        status: "failed",
+        error:
+          "Re-engagement message: Message failed to send because more than 24 hours have passed.",
+        errorCode: 131047,
+      },
+    ]);
+
+    const longDetails = "x".repeat(600);
+    const failedFromKapsoStatuses = {
+      ...outbound,
+      message: {
+        ...outbound.message,
+        kapso: {
+          direction: "outbound",
+          status: "failed",
+          statuses: [
+            { status: "sent", recipient_id: "15551234567" },
+            {
+              status: "failed",
+              recipient_id: "15551234567",
+              errors: [
+                {
+                  code: "131026",
+                  message: `  ${longDetails}  `,
+                },
+              ],
+            },
+          ],
+        },
+      },
+    };
+    const parsedFromStatuses = parseKapsoWebhook(
+      "whatsapp.message.failed",
+      failedFromKapsoStatuses,
+    ).statuses;
+    expect(parsedFromStatuses).toEqual([
+      {
+        phoneNumberId: "123456789012345",
+        waMessageId: "wamid.456",
+        status: "failed",
+        error: "x".repeat(500),
+        errorCode: "131026",
+      },
+    ]);
+
+    // Malformed entries in `errors` or `statuses` are skipped without dropping valid ones,
+    // and a richer `message` containing `title` is kept over the shorter `title`.
+    const resilientFailed = {
+      ...outbound,
+      message: {
+        ...outbound.message,
+        kapso: {
+          direction: "outbound",
+          status: "failed",
+          statuses: [
+            "not-an-object",
+            {
+              status: "failed",
+              recipient_id: 12345,
+              errors: [
+                "bad-entry",
+                {
+                  code: 132000,
+                  title: "Template error",
+                  message: "Template error: param mismatch",
+                },
+              ],
+            },
+          ],
+        },
+      },
+    };
+    expect(
+      parseKapsoWebhook("whatsapp.message.failed", resilientFailed).statuses,
+    ).toEqual([
+      {
+        phoneNumberId: "123456789012345",
+        waMessageId: "wamid.456",
+        status: "failed",
+        error: "Template error: param mismatch",
+        errorCode: 132000,
+      },
+    ]);
+
     const nothing = {
       messages: [],
       outboundEchoes: [],

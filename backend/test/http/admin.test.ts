@@ -748,4 +748,92 @@ describe("audit trail, rollover overdue alerts, and admin metrics company overri
       .expect(200);
     expect(res.body.company.id).toBe(pasoRealId);
   });
+
+  it("does not emit integration_error for recent failed WhatsApp messages, while still alerting on HubSpot sync errors", async () => {
+    const pasoThread = await db.thread.create({
+      data: {
+        companyId: pasoRealId,
+        phone: "+59899111000",
+        waId: "59899111000",
+      },
+    });
+    await db.message.create({
+      data: {
+        companyId: pasoRealId,
+        threadId: pasoThread.id,
+        direction: "outbound",
+        type: "text",
+        body: "Fallido reciente",
+        status: "failed",
+        imported: false,
+        sentAt: new Date(NOW.getTime() - 60 * 60 * 1000),
+      },
+    });
+
+    await db.thread.create({
+      data: {
+        companyId: altamiraId,
+        phone: "+59899222000",
+        waId: "59899222000",
+        crmPendingAction: "update",
+        crmLastError: "HubSpot 503",
+      },
+    });
+
+    const overview = await request(app)
+      .get("/internal/admin/overview?month=2026-12")
+      .set(admin)
+      .expect(200);
+
+    const integrationAlerts = (
+      overview.body.alerts as Array<{
+        kind: string;
+        companyId: string;
+        message: string;
+      }>
+    ).filter((a) => a.kind === "integration_error");
+
+    expect(integrationAlerts).toEqual([
+      expect.objectContaining({
+        kind: "integration_error",
+        severity: "error",
+        companyId: altamiraId,
+        message: "1 error de sincronización con HubSpot.",
+      }),
+    ]);
+  });
+
+  it("does not emit a stale knowledge alert when files are older than 30 days", async () => {
+    const staleDate = new Date(NOW.getTime() - 45 * 86_400_000);
+    await db.knowledgeFile.create({
+      data: {
+        companyId: altamiraId,
+        name: "Tarifario.pdf",
+        nameKey: "tarifario.pdf",
+        format: "pdf",
+        mimeType: "application/pdf",
+        sizeBytes: 120,
+        sha256: "stale-sha256",
+        text: "Contenido de prueba",
+        charCount: 19,
+        createdAt: staleDate,
+        updatedAt: staleDate,
+      },
+    });
+
+    const overview = await request(app)
+      .get("/internal/admin/overview?month=2026-12")
+      .set(admin)
+      .expect(200);
+
+    const alerts = overview.body.alerts as Array<{ kind: string }>;
+    expect(alerts.some((a) => a.kind === "stale_knowledge")).toBe(false);
+    const altamiraRow = (
+      overview.body.companies as Array<{
+        id: string;
+        integrations: { knowledgeFiles: number };
+      }>
+    ).find((c) => c.id === altamiraId);
+    expect(altamiraRow?.integrations.knowledgeFiles).toBe(1);
+  });
 });

@@ -47,4 +47,6 @@ export type StatusUpdate = {
   phoneNumberId: string;
   waMessageId: string;
   status: string;
+  error?: string | null;
+  errorCode?: number | string | null;
 };

@@ -8,6 +8,7 @@ import {
   cleanText,
   cleanUsername,
   digitsOf,
+  extractMetaError,
   IGNORED_TYPES,
   kapsoMessageContent,
   kapsoMessageSchema,
@@ -106,6 +107,31 @@ function messageFields(
   };
 }
 
+function extractFailedStatusError(
+  message: z.infer<typeof kapsoMessageSchema>,
+): { error?: string; errorCode?: number | string } {
+  const fromMessage = extractMetaError(message.errors);
+  if (fromMessage.error || fromMessage.errorCode !== undefined) {
+    return fromMessage;
+  }
+  const statuses = message.kapso?.statuses;
+  if (!statuses?.length) return {};
+  for (let i = statuses.length - 1; i >= 0; i -= 1) {
+    const entry = statuses[i];
+    if (entry?.status === "failed") {
+      const extracted = extractMetaError(entry.errors);
+      if (extracted.error || extracted.errorCode !== undefined) {
+        return extracted;
+      }
+    }
+  }
+  for (let i = statuses.length - 1; i >= 0; i -= 1) {
+    const extracted = extractMetaError(statuses[i]?.errors);
+    if (extracted.error || extracted.errorCode !== undefined) return extracted;
+  }
+  return {};
+}
+
 export function parseKapsoWebhook(
   eventHeader: string | undefined,
   payload: unknown,
@@ -170,10 +196,15 @@ export function parseKapsoWebhook(
     }
 
     if (statusFromEvent) {
+      const failure =
+        statusFromEvent === "failed"
+          ? extractFailedStatusError(message.data)
+          : {};
       result.statuses.push({
         phoneNumberId,
         waMessageId: message.data.id,
         status: statusFromEvent,
+        ...failure,
       });
       continue;
     }
