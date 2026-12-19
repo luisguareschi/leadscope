@@ -45,7 +45,12 @@ import {
 import { formatBytes } from "@/lib/format";
 import { useKnowledgeFiles, useMe, useSendMessage } from "@/lib/queries";
 import type { KnowledgeFile, Thread } from "@/lib/types";
-import { toggleMarker, type WhatsappMarker } from "@/lib/whatsapp-format";
+import {
+  insertAtSelection,
+  toggleMarker,
+  type WhatsappMarker,
+} from "@/lib/whatsapp-format";
+import { EmojiPickerPopover } from "./emoji-picker";
 import { SendTemplateDialog } from "./send-template-dialog";
 
 /** WhatsApp's limit for one text message. Mirrors the backend. */
@@ -205,6 +210,7 @@ export function MessageComposer({ thread }: { thread: Thread }) {
     () => false,
   );
   const input = useRef<HTMLTextAreaElement>(null);
+  const selectionRef = useRef<{ start: number; end: number } | null>(null);
   const now = useNow(30_000);
 
   const publicFiles = useMemo<PublicFile[]>(() => {
@@ -252,6 +258,7 @@ export function MessageComposer({ thread }: { thread: Thread }) {
   const applyFormat = (marker: WhatsappMarker) => {
     const element = input.current;
     if (!element) return;
+    selectionRef.current = null;
     const next = toggleMarker(
       element.value,
       element.selectionStart,
@@ -265,8 +272,39 @@ export function MessageComposer({ thread }: { thread: Thread }) {
     });
   };
 
+  const snapshotSelection = () => {
+    const element = input.current;
+    selectionRef.current = element
+      ? { start: element.selectionStart, end: element.selectionEnd }
+      : null;
+  };
+
+  const insertEmoji = (emoji: string) => {
+    const element = input.current;
+    const selection =
+      selectionRef.current ??
+      (element
+        ? { start: element.selectionStart, end: element.selectionEnd }
+        : { start: draft.length, end: draft.length });
+    const next = insertAtSelection(
+      draft,
+      selection.start,
+      selection.end,
+      emoji,
+    );
+    setDraft(next.value);
+    selectionRef.current = { start: next.start, end: next.end };
+    requestAnimationFrame(() => {
+      const current = input.current;
+      if (!current) return;
+      current.focus();
+      current.setSelectionRange(next.start, next.end);
+    });
+  };
+
   const submit = () => {
     if (!canSend) return;
+    selectionRef.current = null;
     const wasActive = !thread.paused || thread.needsHuman;
     const payload =
       attachment?.kind === "upload"
@@ -327,6 +365,20 @@ export function MessageComposer({ thread }: { thread: Thread }) {
       className={className}
       onUpload={() => fileInput.current?.click()}
       onPick={(file) => setAttachment({ kind: "knowledge", file })}
+    />
+  );
+  const emojiPicker = (
+    size: "icon-xs" | "icon-sm",
+    className: string,
+    tooltip: boolean,
+  ) => (
+    <EmojiPickerPopover
+      disabled={!open || send.isPending}
+      size={size}
+      className={className}
+      tooltip={tooltip}
+      onOpenStart={snapshotSelection}
+      onSelect={insertEmoji}
     />
   );
 
@@ -401,8 +453,8 @@ export function MessageComposer({ thread }: { thread: Thread }) {
               </TooltipContent>
             </Tooltip>
           ))}
-          {/* Below lg the paperclip sits next to the text field instead. */}
           {attachMenu("icon-xs", "max-lg:hidden")}
+          {emojiPicker("icon-xs", "max-lg:hidden", true)}
           {touch ? null : (
             <span className="ml-auto px-1.5 text-[11px] text-muted-foreground max-sm:hidden">
               Enter para enviar · Shift+Enter nueva línea
@@ -438,7 +490,7 @@ export function MessageComposer({ thread }: { thread: Thread }) {
             type="button"
             variant="ghost"
             size="icon-sm"
-            className="size-10 lg:hidden"
+            className="size-9 lg:hidden"
             aria-label="Formato"
             aria-expanded={formatting}
             aria-controls={`composer-format-${thread.id}`}
@@ -448,11 +500,15 @@ export function MessageComposer({ thread }: { thread: Thread }) {
           >
             <ALargeSmallIcon className={cn(formatting && "text-primary")} />
           </Button>
-          {attachMenu("icon-sm", "size-10 lg:hidden")}
+          {attachMenu("icon-sm", "size-9 lg:hidden")}
+          {emojiPicker("icon-sm", "size-9 lg:hidden", false)}
           <Textarea
             ref={input}
             value={draft}
-            onChange={(event) => setDraft(event.target.value)}
+            onChange={(event) => {
+              selectionRef.current = null;
+              setDraft(event.target.value);
+            }}
             onKeyDown={onKeyDown}
             disabled={!open}
             rows={1}

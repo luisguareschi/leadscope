@@ -9,6 +9,8 @@ const TAGS: Record<WhatsappMarker, "strong" | "em" | "s"> = {
   "~": "s",
 };
 
+export type SelectionEdit = { value: string; start: number; end: number };
+
 const isMarker = (char: string): char is WhatsappMarker => char in TAGS;
 const isSpace = (char: string | undefined) => !char || /\s/u.test(char);
 /** Markers only count next to the start or end, a space, or punctuation, like in WhatsApp. */
@@ -69,7 +71,7 @@ export function toggleMarker(
   start: number,
   end: number,
   marker: WhatsappMarker,
-): { value: string; start: number; end: number } {
+): SelectionEdit {
   let from = start;
   let to = end;
   while (from < to && /\s/u.test(value[from]!)) from += 1;
@@ -91,5 +93,23 @@ export function toggleMarker(
       value.slice(to),
     start: from + 1,
     end: to + 1,
+  };
+}
+
+/** Replaces the selection with `insert` and puts the caret right after it. */
+export function insertAtSelection(
+  value: string,
+  start: number,
+  end: number,
+  insert: string,
+): SelectionEdit {
+  const clamp = (index: number) => Math.min(Math.max(index, 0), value.length);
+  const from = Math.min(clamp(start), clamp(end));
+  const to = Math.max(clamp(start), clamp(end));
+  const caret = from + insert.length;
+  return {
+    value: value.slice(0, from) + insert + value.slice(to),
+    start: caret,
+    end: caret,
   };
 }
