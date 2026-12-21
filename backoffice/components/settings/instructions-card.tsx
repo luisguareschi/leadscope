@@ -1,53 +1,21 @@
 "use client";
 
-import {
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type FormEvent,
-  type KeyboardEvent,
-  type ReactNode,
-} from "react";
+import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import {
-  BoldIcon,
-  Code2Icon,
-  FlaskConicalIcon,
-  Heading1Icon,
-  Heading2Icon,
-  Heading3Icon,
-  ItalicIcon,
-  ListIcon,
-  ListOrderedIcon,
-  PenLineIcon,
-} from "lucide-react";
+import { FlaskConicalIcon } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "cn";
+import {
+  MarkdownEditorSurface,
+  useMarkdownEditorMode,
+} from "@/components/markdown/markdown-editor";
 import { Section } from "@/components/panel";
-import { InstructionsRichEditor } from "@/components/settings/instructions-rich-editor";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
 import { ApiError } from "@/lib/api";
 import { testChatOwner } from "@/lib/assistant-test-storage";
 import { useAuth } from "@/lib/auth";
 import { formatNumber } from "@/lib/format";
-import {
-  parseStoredEditorMode,
-  type InstructionsEditorMode,
-} from "@/lib/instructions-editor-commands";
-import {
-  toggleLinePrefix,
-  toggleWrap,
-  type MarkdownEdit,
-  type MarkdownLineKind,
-  type MarkdownMarker,
-} from "@/lib/markdown-format";
 import { useMe, useSaveInstructions } from "@/lib/queries";
 import {
   clearSettingsTestDraftKeys,
@@ -55,101 +23,8 @@ import {
   saveSettingsTestDraft,
 } from "@/lib/settings-draft-storage";
 
-const VIEW_KEY = "leadscope:instructions-view";
-
 const PLACEHOLDER =
   "## Sobre la empresa\nQué ofrecemos, cómo presentarnos y qué evitar…";
-
-type FormatAction = {
-  label: string;
-  icon: ReactNode;
-  sample: string;
-  shortcut?: string;
-} & ({ wrap: MarkdownMarker } | { line: MarkdownLineKind });
-
-const FORMATS: FormatAction[] = [
-  {
-    wrap: "**",
-    label: "Negrita",
-    shortcut: "b",
-    sample: "**texto**",
-    icon: <BoldIcon />,
-  },
-  {
-    wrap: "_",
-    label: "Cursiva",
-    shortcut: "i",
-    sample: "_texto_",
-    icon: <ItalicIcon />,
-  },
-  {
-    line: "h1",
-    label: "Título 1",
-    sample: "# texto",
-    icon: <Heading1Icon />,
-  },
-  {
-    line: "h2",
-    label: "Título 2",
-    sample: "## texto",
-    icon: <Heading2Icon />,
-  },
-  {
-    line: "h3",
-    label: "Título 3",
-    sample: "### texto",
-    icon: <Heading3Icon />,
-  },
-  {
-    line: "bullet",
-    label: "Lista",
-    sample: "- texto",
-    icon: <ListIcon />,
-  },
-  {
-    line: "numbered",
-    label: "Lista numerada",
-    sample: "1. texto",
-    icon: <ListOrderedIcon />,
-  },
-];
-
-const VIEW_EVENT = "leadscope:instructions-view";
-
-/** This visit's choice, including when localStorage refuses the write. */
-let sessionView: InstructionsEditorMode | null = null;
-
-function subscribeView(onChange: () => void) {
-  window.addEventListener(VIEW_EVENT, onChange);
-  window.addEventListener("storage", onChange);
-  return () => {
-    window.removeEventListener(VIEW_EVENT, onChange);
-    window.removeEventListener("storage", onChange);
-  };
-}
-
-function readStoredView(): InstructionsEditorMode | null {
-  if (sessionView) return sessionView;
-  try {
-    return parseStoredEditorMode(localStorage.getItem(VIEW_KEY));
-  } catch {
-    return null;
-  }
-}
-
-function writeStoredView(view: InstructionsEditorMode) {
-  sessionView = view;
-  try {
-    localStorage.setItem(VIEW_KEY, view);
-  } catch {
-    // Private mode or a full disk: the choice still applies for this visit.
-  }
-  window.dispatchEvent(new Event(VIEW_EVENT));
-}
-
-const DEFAULT_MODE: InstructionsEditorMode = "visual";
-
-const noSubscription = () => () => {};
 
 export function InstructionsCard({
   instructions,
@@ -180,59 +55,13 @@ export function InstructionsCard({
       if (saved?.instructions !== undefined) setDraft(saved.instructions);
     }
   }
-  const input = useRef<HTMLTextAreaElement>(null);
+
   // Server and hydration both start in visual mode. The browser's last choice is read on the
   // client afterwards, same as the dev sign-in token.
-  const mode = useSyncExternalStore(
-    subscribeView,
-    () => readStoredView() ?? DEFAULT_MODE,
-    () => DEFAULT_MODE,
-  );
-  const isMac = useSyncExternalStore(
-    noSubscription,
-    () => /Mac|iPhone|iPad/.test(navigator.userAgent),
-    () => false,
-  );
+  const [mode, changeMode] = useMarkdownEditorMode();
   const dirty = draft.trim() !== instructions;
   const length = draft.trim().length;
   const over = length > maxChars;
-
-  const changeMode = (next: InstructionsEditorMode) => {
-    writeStoredView(next);
-  };
-
-  const shortcutLabel = (key: string) =>
-    `${isMac ? "⌘" : "Ctrl+"}${key.toUpperCase()}`;
-
-  const apply = (
-    edit: (value: string, start: number, end: number) => MarkdownEdit,
-  ) => {
-    const element = input.current;
-    if (!element) return;
-    const next = edit(
-      element.value,
-      element.selectionStart ?? 0,
-      element.selectionEnd ?? 0,
-    );
-    setDraft(next.value);
-    setError(null);
-    requestAnimationFrame(() => {
-      element.focus();
-      element.setSelectionRange(next.start, next.end);
-    });
-  };
-
-  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.nativeEvent.isComposing) return;
-    if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey)
-      return;
-    const key = event.key.toLowerCase();
-    if (key !== "b" && key !== "i") return;
-    event.preventDefault();
-    apply((value, start, end) =>
-      toggleWrap(value, start, end, key === "b" ? "**" : "_"),
-    );
-  };
 
   // A save re-keys this card with the new version, so the outcome is read from the promise.
   const onSubmit = (event: FormEvent) => {
@@ -256,35 +85,6 @@ export function InstructionsCard({
     );
   };
 
-  const modeTabs = (
-    <Tabs
-      value={mode}
-      onValueChange={(value) => {
-        if (value === "visual" || value === "markdown") changeMode(value);
-      }}
-      className="w-fit shrink-0"
-    >
-      <TabsList aria-label="Modo de las instrucciones" className="h-8!">
-        <TabsTrigger
-          value="visual"
-          type="button"
-          className="px-2.5 text-[13px]"
-        >
-          <PenLineIcon />
-          Editor
-        </TabsTrigger>
-        <TabsTrigger
-          value="markdown"
-          type="button"
-          className="px-2.5 text-[13px]"
-        >
-          <Code2Icon />
-          Markdown
-        </TabsTrigger>
-      </TabsList>
-    </Tabs>
-  );
-
   return (
     <Section
       title="Instrucciones"
@@ -298,88 +98,23 @@ export function InstructionsCard({
             "ring-2 ring-destructive focus-within:ring-destructive/60 dark:ring-2",
         )}
       >
-        {mode === "visual" ? (
-          <InstructionsRichEditor
-            value={draft}
-            onChange={(next) => {
-              setDraft(next);
-              setError(null);
-            }}
-            ariaInvalid={Boolean(error)}
-            headerLeading={modeTabs}
-            isMac={isMac}
-          />
-        ) : (
-          <>
-            <div className="flex flex-wrap items-center gap-2 border-b border-border/70 px-3 py-2">
-              {modeTabs}
-              <div className="ml-auto flex max-w-full flex-wrap items-center gap-0.5">
-                {FORMATS.map((format) => {
-                  const shortcut = format.shortcut
-                    ? shortcutLabel(format.shortcut)
-                    : null;
-                  return (
-                    <Tooltip key={format.label}>
-                      <TooltipTrigger
-                        render={
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon-xs"
-                            className="max-md:size-9 md:max-lg:size-8"
-                            aria-label={
-                              shortcut
-                                ? `${format.label} (${shortcut})`
-                                : format.label
-                            }
-                            onMouseDown={(event) => event.preventDefault()}
-                            onClick={() =>
-                              apply((value, start, end) =>
-                                "wrap" in format
-                                  ? toggleWrap(value, start, end, format.wrap)
-                                  : toggleLinePrefix(
-                                      value,
-                                      start,
-                                      end,
-                                      format.line,
-                                    ),
-                              )
-                            }
-                          />
-                        }
-                      >
-                        {format.icon}
-                      </TooltipTrigger>
-                      <TooltipContent>
-                        {format.label}
-                        {shortcut ? ` · ${shortcut}` : null}
-                        {" · "}
-                        <span className="font-mono">{format.sample}</span>
-                      </TooltipContent>
-                    </Tooltip>
-                  );
-                })}
-              </div>
-            </div>
-            <label htmlFor="company-instructions" className="sr-only">
-              Instrucciones de la empresa
-            </label>
-            <textarea
-              ref={input}
-              id="company-instructions"
-              value={draft}
-              maxLength={maxChars + 200}
-              aria-invalid={error ? true : undefined}
-              placeholder={PLACEHOLDER}
-              className="field-sizing-content block min-h-80 w-full resize-none bg-transparent px-5 py-4 font-mono text-base leading-relaxed outline-none md:text-[13px] placeholder:text-muted-foreground"
-              onChange={(event) => {
-                setDraft(event.target.value);
-                setError(null);
-              }}
-              onKeyDown={onKeyDown}
-            />
-          </>
-        )}
+        <MarkdownEditorSurface
+          id="company-instructions"
+          value={draft}
+          onChange={(next) => {
+            setDraft(next);
+            setError(null);
+          }}
+          mode={mode}
+          onModeChange={changeMode}
+          maxLength={maxChars + 200}
+          ariaInvalid={Boolean(error)}
+          ariaLabel="Instrucciones de la empresa"
+          modeTabsAriaLabel="Modo de las instrucciones"
+          toolbarAriaLabel="Formato de instrucciones"
+          visualPlaceholder="Escribe las instrucciones del asistente o usa / para dar formato…"
+          markdownPlaceholder={PLACEHOLDER}
+        />
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-border/70 px-4 py-2.5 sm:px-5">
           <p
             role={error ? "alert" : undefined}

@@ -76,9 +76,11 @@ function canShowBubble(editor: Editor, menuEl: HTMLDivElement | null): boolean {
 export function InstructionsBubbleMenu({
   editor,
   isMac,
+  portalContainer,
 }: {
   editor: Editor;
   isMac: boolean;
+  portalContainer?: HTMLElement | null;
 }) {
   const [view, setView] = useState<BubbleView>({ kind: "format" });
   const [visible, setVisible] = useState(false);
@@ -117,6 +119,7 @@ export function InstructionsBubbleMenu({
     }
     const virtualAnchor = {
       getBoundingClientRect: () => selRect,
+      contextElement: editor.view.dom,
     };
     void computePosition(virtualAnchor, menuEl, {
       strategy: "fixed",
@@ -259,6 +262,7 @@ export function InstructionsBubbleMenu({
     } else if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
+      event.nativeEvent.stopPropagation();
       setView({ kind: "format" });
       editor.commands.focus();
     }
@@ -298,7 +302,7 @@ export function InstructionsBubbleMenu({
               visibility: coords ? "visible" : "hidden",
             }}
             className={cn(
-              "fixed z-50 flex max-w-[calc(100vw-1rem)] flex-col gap-1 rounded-xl border border-border/80 bg-popover p-1 text-popover-foreground shadow-xl shadow-black/10 ring-1 ring-black/5 dark:shadow-black/40 dark:ring-white/10",
+              "fixed z-[60] flex max-w-[calc(100vw-1rem)] flex-col gap-1 rounded-xl border border-border/80 bg-popover p-1 text-popover-foreground shadow-xl shadow-black/10 ring-1 ring-black/5 dark:shadow-black/40 dark:ring-white/10",
               side === "top" ? "origin-bottom" : "origin-top",
             )}
           >
@@ -418,7 +422,7 @@ export function InstructionsBubbleMenu({
         ) : null}
       </AnimatePresence>
     </MotionConfig>,
-    document.body,
+    portalContainer ?? document.body,
   );
 }
 

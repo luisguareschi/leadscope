@@ -38,7 +38,10 @@ import {
 } from "lucide-react";
 import { cn } from "cn";
 import { InstructionsBubbleMenu } from "@/components/settings/instructions-bubble-menu";
-import { createSlashCommandsExtension } from "@/components/settings/instructions-slash-menu";
+import {
+  createSlashCommandsExtension,
+  setSlashMenuPortalContainer,
+} from "@/components/settings/instructions-slash-menu";
 import { Button } from "@/components/ui/button";
 import {
   Tooltip,
@@ -59,12 +62,26 @@ export function InstructionsRichEditor({
   ariaInvalid,
   headerLeading,
   isMac,
+  emptyPlaceholder = "Escribe las instrucciones del asistente o usa / para dar formato…",
+  paragraphPlaceholder = "Escribe / para insertar bloques…",
+  ariaLabel = "Instrucciones de la empresa",
+  toolbarAriaLabel = "Formato de instrucciones",
+  minHeightClassName = "min-h-80",
+  canvasClassName,
+  portalContainer,
 }: {
   value: string;
   onChange: (markdown: string) => void;
   ariaInvalid?: boolean;
   headerLeading: ReactNode;
   isMac: boolean;
+  emptyPlaceholder?: string;
+  paragraphPlaceholder?: string;
+  ariaLabel?: string;
+  toolbarAriaLabel?: string;
+  minHeightClassName?: string;
+  canvasClassName?: string;
+  portalContainer?: HTMLElement | null;
 }) {
   const lastSyncedRef = useRef(value);
   const onChangeRef = useRef(onChange);
@@ -106,17 +123,17 @@ export function InstructionsRichEditor({
         showOnlyCurrent: true,
         placeholder: ({ editor, node }) => {
           if (editor.isEmpty) {
-            return "Escribe las instrucciones del asistente o usa / para dar formato…";
+            return emptyPlaceholder;
           }
           if (node.type.name === "paragraph") {
-            return "Escribe / para insertar bloques…";
+            return paragraphPlaceholder;
           }
           return "";
         },
       }),
       createSlashCommandsExtension(),
     ],
-    [],
+    [emptyPlaceholder, paragraphPlaceholder],
   );
 
   const editor = useEditor({
@@ -128,7 +145,7 @@ export function InstructionsRichEditor({
       attributes: {
         role: "textbox",
         "aria-multiline": "true",
-        "aria-label": "Instrucciones de la empresa",
+        "aria-label": ariaLabel,
         ...(ariaInvalid ? { "aria-invalid": "true" } : {}),
       },
       handlePaste: (_view, event) => {
@@ -166,6 +183,12 @@ export function InstructionsRichEditor({
 
   useEffect(() => {
     if (!editor) return;
+    setSlashMenuPortalContainer(editor, portalContainer ?? null);
+    return () => setSlashMenuPortalContainer(editor, null);
+  }, [editor, portalContainer]);
+
+  useEffect(() => {
+    if (!editor) return;
     const closeLinkBar = () => {
       setLinkBar((current) => (current.open ? { open: false } : current));
     };
@@ -188,9 +211,10 @@ export function InstructionsRichEditor({
   useEffect(() => {
     if (!editor) return;
     const dom = editor.view.dom;
+    dom.setAttribute("aria-label", ariaLabel);
     if (ariaInvalid) dom.setAttribute("aria-invalid", "true");
     else dom.removeAttribute("aria-invalid");
-  }, [editor, ariaInvalid]);
+  }, [editor, ariaInvalid, ariaLabel]);
 
   useEffect(() => {
     if (linkBar.open) {
@@ -259,6 +283,7 @@ export function InstructionsRichEditor({
     } else if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
+      event.nativeEvent.stopPropagation();
       setLinkBar({ open: false });
       editor?.commands.focus();
     }
@@ -285,6 +310,7 @@ export function InstructionsRichEditor({
             editor={editor}
             isMac={isMac}
             linkOpen={linkBar.open}
+            toolbarAriaLabel={toolbarAriaLabel}
             onToggleLink={toggleLinkBar}
           />
         ) : null}
@@ -367,16 +393,24 @@ export function InstructionsRichEditor({
       ) : null}
 
       <div
-        className="instructions-editor min-h-80 cursor-text px-5 py-4"
+        className={cn(
+          "instructions-editor cursor-text px-5 py-4",
+          minHeightClassName,
+          canvasClassName,
+        )}
         onMouseDown={onCanvasMouseDown}
       >
         {editor ? (
           <>
-            <InstructionsBubbleMenu editor={editor} isMac={isMac} />
+            <InstructionsBubbleMenu
+              editor={editor}
+              isMac={isMac}
+              portalContainer={portalContainer}
+            />
             <EditorContent editor={editor} />
           </>
         ) : (
-          <div className="min-h-72" aria-hidden="true" />
+          <div className="min-h-56" aria-hidden="true" />
         )}
       </div>
     </>
@@ -387,11 +421,13 @@ function RichToolbar({
   editor,
   isMac,
   linkOpen,
+  toolbarAriaLabel,
   onToggleLink,
 }: {
   editor: Editor;
   isMac: boolean;
   linkOpen: boolean;
+  toolbarAriaLabel: string;
   onToggleLink: () => void;
 }) {
   const state = useEditorState({
@@ -419,7 +455,7 @@ function RichToolbar({
   return (
     <div
       role="toolbar"
-      aria-label="Formato de instrucciones"
+      aria-label={toolbarAriaLabel}
       className="ml-auto flex max-w-full flex-wrap items-center gap-0.5"
     >
       <ToolbarButton

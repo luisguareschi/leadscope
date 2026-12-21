@@ -449,3 +449,15 @@
   pointer-events: none;
   height: 0;
 }
+
+.markdown-editor-compact .tiptap {
+  min-height: 14rem;
+}
+
+.markdown-preview .tiptap {
+  min-height: 0;
+}
+
+.markdown-preview .tiptap ul[data-type="taskList"] li > label input {
+  pointer-events: none;
+}
