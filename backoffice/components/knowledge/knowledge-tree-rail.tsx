@@ -115,6 +115,30 @@ function rowFolder(row: Row): string | null {
   return row.file.folderId;
 }
 
+const INDENT_STEP_PX = 16;
+const ROW_BASE_PAD_PX = 8;
+const ROW_OUTER_PAD_PX = 6;
+const CHEVRON_CENTER_OFFSET_PX = 7;
+
+function IndentGuides({ depth }: { depth: number }) {
+  const levels = Math.min(depth, 6);
+  if (levels <= 0) return null;
+  return (
+    <>
+      {Array.from({ length: levels }, (_, level) => (
+        <span
+          key={level}
+          aria-hidden
+          style={{
+            left: `${ROW_OUTER_PAD_PX + ROW_BASE_PAD_PX + level * INDENT_STEP_PX + CHEVRON_CENTER_OFFSET_PX}px`,
+          }}
+          className="pointer-events-none absolute inset-y-0 z-10 w-px bg-border/60 transition-colors group-hover/tree:bg-border"
+        />
+      ))}
+    </>
+  );
+}
+
 export type KnowledgeTreeRailHandle = {
   openPath: (folderId: string | null) => void;
 };
@@ -408,13 +432,14 @@ export function KnowledgeTreeRail({
                 </div>
               </div>
             ) : (
-              <ul className="flex flex-col gap-0.5">
+              <ul className="group/tree flex flex-col">
                 <AnimatePresence initial={false}>
                   {rows.map((row) => {
                     const folderId = rowFolder(row);
                     const highlighted = inTarget(folderId);
+                    const depth = Math.min(row.depth, 6);
                     const indentStyle = {
-                      paddingLeft: `calc(0.5rem + ${Math.min(row.depth, 5) * 0.75}rem)`,
+                      paddingLeft: `${ROW_BASE_PAD_PX + depth * INDENT_STEP_PX}px`,
                     } satisfies CSSProperties;
 
                     if (row.kind === "empty") {
@@ -422,17 +447,20 @@ export function KnowledgeTreeRail({
                         <motion.li
                           key={`empty-${row.folderId}`}
                           {...rowMotion}
-                          className="overflow-hidden px-1.5"
+                          className="relative overflow-hidden px-1.5"
                         >
+                          <IndentGuides depth={depth} />
                           <div
                             data-drop-folder={row.folderId}
-                            style={indentStyle}
+                            style={{
+                              paddingLeft: `${ROW_BASE_PAD_PX + depth * INDENT_STEP_PX + 20}px`,
+                            }}
                             className={cn(
                               "flex h-7 items-center rounded-lg pr-2 text-xs text-muted-foreground/80 italic",
                               highlighted && "bg-primary/5",
                             )}
                           >
-                            <span className="truncate pl-5">Carpeta vacía</span>
+                            <span className="truncate">Carpeta vacía</span>
                           </div>
                         </motion.li>
                       );
@@ -495,8 +523,9 @@ export function KnowledgeTreeRail({
                         <motion.li
                           key={folder.id}
                           {...rowMotion}
-                          className="overflow-hidden px-1.5"
+                          className="relative overflow-hidden px-1.5"
                         >
+                          <IndentGuides depth={depth} />
                           <ContextMenu>
                             <ContextMenuTrigger
                               data-drop-folder={folder.id}
@@ -505,7 +534,7 @@ export function KnowledgeTreeRail({
                               onDragEnd={endDrag}
                               style={indentStyle}
                               className={cn(
-                                "group relative flex h-8.5 items-center gap-1.5 rounded-lg pr-1 text-[13px] transition-colors hover:bg-muted/80 data-popup-open:bg-muted/80",
+                                "group relative flex h-8 items-center gap-1.5 rounded-lg pr-1 text-[13px] transition-colors hover:bg-muted/80 data-popup-open:bg-muted/80",
                                 highlighted &&
                                   "bg-primary/5 hover:bg-primary/5",
                                 isTarget && "ring-2 ring-primary ring-inset",
@@ -525,13 +554,15 @@ export function KnowledgeTreeRail({
                                     open && "rotate-90",
                                   )}
                                 />
-                                {open ? (
-                                  <FolderOpenIcon className="size-4 shrink-0 text-primary" />
-                                ) : (
-                                  <FolderIcon className="size-4 shrink-0 text-primary" />
-                                )}
-                                <span className="min-w-0 flex-1 truncate font-medium text-foreground">
-                                  {folder.name}
+                                <span className="flex min-w-0 flex-1 items-center gap-2">
+                                  {open ? (
+                                    <FolderOpenIcon className="size-4 shrink-0 text-primary" />
+                                  ) : (
+                                    <FolderIcon className="size-4 shrink-0 text-primary" />
+                                  )}
+                                  <span className="min-w-0 flex-1 truncate font-medium text-foreground">
+                                    {folder.name}
+                                  </span>
                                 </span>
                               </button>
 
@@ -595,8 +626,9 @@ export function KnowledgeTreeRail({
                       <motion.li
                         key={file.id}
                         {...rowMotion}
-                        className="overflow-hidden px-1.5"
+                        className="relative overflow-hidden px-1.5"
                       >
+                        <IndentGuides depth={depth} />
                         <ContextMenu>
                           <ContextMenuTrigger
                             data-drop-folder={file.folderId ?? ""}
@@ -604,8 +636,13 @@ export function KnowledgeTreeRail({
                             onDragStart={(event) => startDrag(event, item)}
                             onDragEnd={endDrag}
                             style={indentStyle}
+                            title={
+                              file.description
+                                ? `${file.name}\n${file.description}`
+                                : file.name
+                            }
                             className={cn(
-                              "group relative flex h-8.5 items-center gap-1.5 rounded-lg pr-1 text-[13px] transition-colors",
+                              "group relative flex h-8 items-center gap-1.5 rounded-lg pr-1 text-[13px] transition-colors",
                               active
                                 ? "bg-accent font-medium text-foreground"
                                 : "text-foreground/85 hover:bg-muted/80 data-popup-open:bg-muted/80",
@@ -619,14 +656,17 @@ export function KnowledgeTreeRail({
                               type="button"
                               aria-current={active ? "page" : undefined}
                               onClick={() => onSelectFile(file.id)}
-                              className="flex min-w-0 flex-1 items-center gap-2 text-left outline-none after:absolute after:inset-0 focus-visible:underline"
+                              className="flex min-w-0 flex-1 items-center gap-1.5 text-left outline-none after:absolute after:inset-0 focus-visible:underline"
                             >
-                              <FormatIcon
-                                format={file.format}
-                                className="size-4 shrink-0"
-                              />
-                              <span className="min-w-0 flex-1 truncate">
-                                {file.name}
+                              <span aria-hidden className="size-3.5 shrink-0" />
+                              <span className="flex min-w-0 flex-1 items-center gap-2">
+                                <FormatIcon
+                                  format={file.format}
+                                  className="size-4 shrink-0"
+                                />
+                                <span className="min-w-0 flex-1 truncate">
+                                  {file.name}
+                                </span>
                               </span>
                             </button>
 

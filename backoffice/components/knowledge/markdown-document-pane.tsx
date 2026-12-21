@@ -441,6 +441,20 @@ function MarkdownDocumentEditor({
     }
   };
 
+  const discardChanges = () => {
+    if (saving) return;
+    if (isCreate) {
+      onRequestClose();
+      return;
+    }
+    const [base] = splitExtension(baselineName);
+    setNameInput(base);
+    setDescriptionInput(baselineDescription);
+    setContent(baselineContent);
+    setError(null);
+    setNameError(null);
+  };
+
   const onSubmit = (event: FormEvent) => {
     event.preventDefault();
     void submitDocument();
@@ -564,6 +578,18 @@ function MarkdownDocumentEditor({
               className="hidden sm:inline-flex"
             />
           )}
+
+          {dirty ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={saving}
+              onClick={discardChanges}
+            >
+              Descartar
+            </Button>
+          ) : null}
 
           <Button type="submit" size="sm" disabled={!canSubmit}>
             {saving ? <Spinner /> : null}
