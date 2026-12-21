@@ -114,7 +114,7 @@ export function KnowledgeFileViewerPane({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {/* Top bar */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/70 px-3 py-2 sm:px-4">
+      <div className="flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/70 px-3 py-1.5 sm:px-4">
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <Button
             type="button"

@@ -19,8 +19,8 @@ export default function KnowledgePage() {
       ) : query.data ? (
         <KnowledgeWorkspace data={query.data} />
       ) : (
-        <div className="flex min-h-0 flex-1 gap-3 lg:gap-4">
-          <Panel className="flex min-h-0 flex-1 flex-col divide-y-0 p-3.5 lg:w-[272px] lg:flex-none 2xl:w-[300px]">
+        <Panel className="flex min-h-0 flex-1 divide-y-0 overflow-hidden">
+          <div className="flex min-h-0 flex-1 flex-col p-3.5 lg:w-[272px] lg:flex-none lg:border-r lg:border-border/70 2xl:w-[300px]">
             <Skeleton className="h-7 w-32 rounded-md" />
             <div className="mt-4 flex flex-col gap-2">
               <Skeleton className="h-8 w-full rounded-lg" />
@@ -31,14 +31,14 @@ export default function KnowledgePage() {
             <div className="mt-auto pt-4">
               <Skeleton className="h-8 w-full rounded-md" />
             </div>
-          </Panel>
-          <Panel className="hidden min-h-0 min-w-0 flex-1 flex-col items-center justify-center divide-y-0 p-8 lg:flex">
+          </div>
+          <div className="hidden min-h-0 min-w-0 flex-1 flex-col items-center justify-center p-8 lg:flex">
             <Skeleton className="size-12 rounded-full" />
             <Skeleton className="mt-4 h-6 w-56 rounded-md" />
             <Skeleton className="mt-2 h-4 w-72 rounded-md" />
             <Skeleton className="mt-6 h-9 w-64 rounded-lg" />
-          </Panel>
-        </div>
+          </div>
+        </Panel>
       )}
     </div>
   );

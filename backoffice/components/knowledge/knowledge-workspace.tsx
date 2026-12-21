@@ -334,7 +334,7 @@ export function KnowledgeWorkspace({ data }: { data: KnowledgeList }) {
 
   return (
     <>
-      <div className="flex min-h-0 flex-1 gap-3 lg:gap-4">
+      <Panel className="flex min-h-0 flex-1 divide-y-0 overflow-hidden">
         <KnowledgeTreeRail
           ref={railRef}
           data={data}
@@ -362,9 +362,9 @@ export function KnowledgeWorkspace({ data }: { data: KnowledgeList }) {
           fileActions={fileActions}
         />
 
-        <Panel
+        <div
           className={cn(
-            "flex min-h-0 min-w-0 flex-1 flex-col divide-y-0 overflow-hidden",
+            "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden",
             effectiveSelection.kind === "empty" && "max-lg:hidden",
           )}
         >
@@ -415,8 +415,8 @@ export function KnowledgeWorkspace({ data }: { data: KnowledgeList }) {
               onClose={() => navigate({ kind: "empty" })}
             />
           ) : null}
-        </Panel>
-      </div>
+        </div>
+      </Panel>
 
       {queue.input}
 

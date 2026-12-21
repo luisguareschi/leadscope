@@ -23,7 +23,6 @@ import {
   Trash2Icon,
   UploadIcon,
 } from "lucide-react";
-import { Panel } from "@/components/panel";
 import { Button } from "@/components/ui/button";
 import {
   ContextMenu,
@@ -307,11 +306,12 @@ export function KnowledgeTreeRail({
 
   return (
     <MotionConfig reducedMotion="user">
-      <Panel
+      <aside
+        aria-label="Archivos de conocimiento"
         className={cn(
-          "flex min-h-0 flex-col divide-y-0 overflow-hidden transition-shadow lg:w-[272px] lg:shrink-0 2xl:w-[300px]",
+          "flex min-h-0 flex-col overflow-hidden transition-shadow lg:w-[272px] lg:shrink-0 lg:border-r lg:border-border/70 2xl:w-[300px]",
           selection.kind === "empty" ? "max-lg:flex-1" : "max-lg:hidden",
-          dropTarget === null && "ring-2 ring-primary dark:ring-2",
+          dropTarget === null && "ring-2 ring-primary ring-inset",
         )}
       >
         <div
@@ -751,7 +751,7 @@ export function KnowledgeTreeRail({
           <Tooltip>
             <TooltipTrigger
               render={
-                <div className="shrink-0 border-t border-border/70 px-3.5 py-2.5" />
+                <div className="flex h-12 shrink-0 flex-col justify-center border-t border-border/70 px-3.5" />
               }
             >
               <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground tabular-nums">
@@ -787,7 +787,7 @@ export function KnowledgeTreeRail({
             </TooltipContent>
           </Tooltip>
         </div>
-      </Panel>
+      </aside>
     </MotionConfig>
   );
 }
