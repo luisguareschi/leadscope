@@ -1,9 +1,16 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { GlobeIcon, LockIcon, PaperclipIcon, UploadIcon } from "lucide-react";
 import { FilePreviewDialog } from "@/components/knowledge/file-preview-dialog";
-import { KnowledgeBrowser } from "@/components/knowledge/knowledge-browser";
+import {
+  KnowledgeBrowser,
+  type KnowledgeBrowserHandle,
+} from "@/components/knowledge/knowledge-browser";
+import {
+  MarkdownDocumentDialog,
+  type MarkdownDocumentRequest,
+} from "@/components/knowledge/markdown-document-dialog";
 import { useUploadQueue } from "@/components/knowledge/upload-dropzone";
 import { UsageCard } from "@/components/knowledge/usage-card";
 import { Panel, Section } from "@/components/panel";
@@ -11,6 +18,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { buildKnowledgeTree } from "@/lib/knowledge-tree";
 import { useKnowledgeFiles } from "@/lib/queries";
 import type { KnowledgeFile } from "@/lib/types";
 
@@ -18,7 +26,10 @@ type UploadMode = "internal" | "public" | "attach_only";
 
 export default function KnowledgePage() {
   const query = useKnowledgeFiles();
+  const browserRef = useRef<KnowledgeBrowserHandle>(null);
   const [preview, setPreview] = useState<KnowledgeFile | null>(null);
+  const [markdownDoc, setMarkdownDoc] =
+    useState<MarkdownDocumentRequest | null>(null);
   const [uploadMode, setUploadMode] = useState<UploadMode>("internal");
   const accept = query.data?.acceptedExtensions ?? [];
   const queue = useUploadQueue(
@@ -27,6 +38,11 @@ export default function KnowledgePage() {
     uploadMode === "attach_only" ? false : true,
   );
   const files = query.data?.files ?? [];
+  const tree = useMemo(
+    () =>
+      buildKnowledgeTree(query.data?.folders ?? [], query.data?.files ?? []),
+    [query.data?.folders, query.data?.files],
+  );
 
   return (
     <div className="@container/content flex flex-col gap-4 px-4 lg:px-6">
@@ -83,10 +99,15 @@ export default function KnowledgePage() {
 
         {query.data ? (
           <KnowledgeBrowser
+            ref={browserRef}
             data={query.data}
             accept={accept}
             queue={queue}
             onPreview={setPreview}
+            onCreateDocument={(folderId) =>
+              setMarkdownDoc({ mode: "create", folderId })
+            }
+            onEditFile={(file) => setMarkdownDoc({ mode: "edit", file })}
           />
         ) : query.isPending ? (
           <Panel>
@@ -108,7 +129,21 @@ export default function KnowledgePage() {
       </Section>
       {queue.input}
 
-      <FilePreviewDialog file={preview} onClose={() => setPreview(null)} />
+      <FilePreviewDialog
+        file={preview}
+        onEdit={(file) => setMarkdownDoc({ mode: "edit", file })}
+        onClose={() => setPreview(null)}
+      />
+
+      {query.data ? (
+        <MarkdownDocumentDialog
+          request={markdownDoc}
+          tree={tree}
+          usage={query.data.usage}
+          onCreated={(folderId) => browserRef.current?.openPath(folderId)}
+          onClose={() => setMarkdownDoc(null)}
+        />
+      ) : null}
     </div>
   );
 }

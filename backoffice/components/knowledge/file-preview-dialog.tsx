@@ -2,13 +2,16 @@
 
 import { useEffect, useState } from "react";
 import {
+  Code2Icon,
   DownloadIcon,
   ExternalLinkIcon,
   EyeIcon,
   FileTextIcon,
   FileTypeIcon,
+  PenLineIcon,
 } from "lucide-react";
 import { toast } from "sonner";
+import { MarkdownPreview } from "@/components/markdown/markdown-preview";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -35,7 +38,7 @@ const IMAGE_MIMES = new Set([
   "image/gif",
 ]);
 
-export type FilePreviewKind = "image" | "pdf" | "text" | "none";
+export type FilePreviewKind = "image" | "pdf" | "markdown" | "text" | "none";
 export type MediaPreviewKind = "image" | "pdf";
 
 export type MediaPreviewItem = {
@@ -79,6 +82,9 @@ export function filePreviewKind(file: KnowledgeFile): FilePreviewKind {
   }
   if (file.hasFile && (file.format === "pdf" || mime === "application/pdf")) {
     return "pdf";
+  }
+  if (file.format === "md" && file.charCount > 0) {
+    return "markdown";
   }
   if (file.charCount > 0) {
     return "text";
@@ -337,9 +343,11 @@ function MediaPreviewBody({
 
 export function FilePreviewDialog({
   file,
+  onEdit,
   onClose,
 }: {
   file: KnowledgeFile | null;
+  onEdit?: (file: KnowledgeFile) => void;
   onClose: () => void;
 }) {
   const kind: FilePreviewKind = file ? filePreviewKind(file) : "none";
@@ -362,6 +370,8 @@ export function FilePreviewDialog({
             key={`${file.id}:${file.updatedAt}`}
             file={file}
             kind={kind}
+            onEdit={onEdit}
+            onClose={onClose}
           />
         ) : null}
       </DialogContent>
@@ -372,9 +382,13 @@ export function FilePreviewDialog({
 function FilePreviewBody({
   file,
   kind,
+  onEdit,
+  onClose,
 }: {
   file: KnowledgeFile;
   kind: FilePreviewKind;
+  onEdit?: (file: KnowledgeFile) => void;
+  onClose: () => void;
 }) {
   const fetchBlob = useFetchBlob();
   // WebKit shows only the first page of a PDF in an iframe, with no scroll or zoom.
@@ -382,15 +396,18 @@ function FilePreviewBody({
   const [activeTab, setActiveTab] = useState<PreviewTab>("visual");
   const [downloading, setDownloading] = useState(false);
 
-  const hasTabs = kind === "pdf" && file.charCount > 0;
+  const hasTabs = (kind === "pdf" || kind === "markdown") && file.charCount > 0;
   const visualActive =
     kind === "image" || (kind === "pdf" && activeTab === "visual");
   const textActive =
     file.charCount > 0 &&
-    (kind === "text" || (kind === "pdf" && activeTab === "text"));
+    (kind === "text" ||
+      kind === "markdown" ||
+      (kind === "pdf" && activeTab === "text"));
   const visualKind: MediaPreviewKind | null =
     kind === "image" || kind === "pdf" ? kind : null;
   const downloadPath = `/internal/knowledge/files/${file.id}/download?v=${encodeURIComponent(file.updatedAt)}`;
+  const canEdit = file.format === "md" && Boolean(onEdit);
 
   const blobState = useVisualBlob({
     enabled: visualKind !== null,
@@ -442,7 +459,7 @@ function FilePreviewBody({
         <DialogDescription>
           {file.formatLabel} · {formatBytes(file.sizeBytes)}
           {file.charCount > 0
-            ? ` · ${formatNumber(file.charCount)} caracteres extraídos${file.includeInPrompt ? "" : " (solo adjuntable, no entra al conocimiento)"}`
+            ? ` · ${formatNumber(file.charCount)} ${kind === "markdown" ? "caracteres" : "caracteres extraídos"}${file.includeInPrompt ? "" : " (solo adjuntable, no entra al conocimiento)"}`
             : ""}
           {isLegacyPdf
             ? ". Este PDF se subió antes de guardar el archivo original; reemplázalo para ver la vista previa visual."
@@ -465,8 +482,17 @@ function FilePreviewBody({
               Vista previa
             </TabsTrigger>
             <TabsTrigger value="text" className="px-3 text-xs">
-              <FileTextIcon className="size-3.5" />
-              Texto extraído
+              {kind === "markdown" ? (
+                <>
+                  <Code2Icon className="size-3.5" />
+                  Markdown
+                </>
+              ) : (
+                <>
+                  <FileTextIcon className="size-3.5" />
+                  Texto extraído
+                </>
+              )}
             </TabsTrigger>
           </TabsList>
         </Tabs>
@@ -482,6 +508,22 @@ function FilePreviewBody({
           isIOS={isIOS}
           onOpenNewTab={openInNewTab}
         />
+      ) : kind === "markdown" && activeTab === "visual" ? (
+        <div className="max-h-[min(60vh,calc(100dvh-16rem))] overflow-y-auto rounded-xl bg-muted/50 px-5 py-4 ring-1 ring-border/50">
+          {textQuery.data ? (
+            <MarkdownPreview content={textQuery.data.file.text} />
+          ) : textQuery.isError ? (
+            <p className="text-sm text-destructive">
+              {textQuery.error.message}
+            </p>
+          ) : (
+            <div className="flex flex-col gap-2">
+              <Skeleton className="h-4 w-full" />
+              <Skeleton className="h-4 w-5/6" />
+              <Skeleton className="h-4 w-2/3" />
+            </div>
+          )}
+        </div>
       ) : textActive ? (
         <div className="max-h-[min(60vh,calc(100dvh-16rem))] overflow-y-auto rounded-xl bg-muted p-4">
           {textQuery.data ? (
@@ -502,7 +544,7 @@ function FilePreviewBody({
         </div>
       ) : null}
 
-      {file.hasFile ? (
+      {file.hasFile || canEdit ? (
         <DialogFooter>
           {blobState?.blob ? (
             <Button type="button" variant="outline" onClick={openInNewTab}>
@@ -510,14 +552,28 @@ function FilePreviewBody({
               Abrir en nueva pestaña
             </Button>
           ) : null}
-          <Button
-            variant="outline"
-            disabled={downloading}
-            onClick={() => void downloadFile()}
-          >
-            {downloading ? <Spinner /> : <DownloadIcon />}
-            Descargar
-          </Button>
+          {file.hasFile ? (
+            <Button
+              variant="outline"
+              disabled={downloading}
+              onClick={() => void downloadFile()}
+            >
+              {downloading ? <Spinner /> : <DownloadIcon />}
+              Descargar
+            </Button>
+          ) : null}
+          {canEdit && onEdit ? (
+            <Button
+              type="button"
+              onClick={() => {
+                onClose();
+                onEdit(file);
+              }}
+            >
+              <PenLineIcon />
+              Editar
+            </Button>
+          ) : null}
         </DialogFooter>
       ) : null}
     </>

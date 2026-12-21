@@ -546,6 +546,48 @@ export function useUploadKnowledgeFile() {
   });
 }
 
+export type CreateKnowledgeDocumentInput = {
+  name: string;
+  content: string;
+  folderId?: string | null;
+  visibility?: KnowledgeVisibility;
+  includeInPrompt?: boolean;
+  description?: string | null;
+};
+
+export function useCreateKnowledgeDocument() {
+  const api = useApi();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: CreateKnowledgeDocumentInput) =>
+      api<{ file: KnowledgeFile }>("/internal/knowledge/documents", {
+        method: "POST",
+        body: JSON.stringify(input),
+      }),
+    onSuccess: () => refreshKnowledge(client),
+  });
+}
+
+export type UpdateKnowledgeDocumentInput = {
+  id: string;
+  content: string;
+  name?: string;
+  description?: string | null;
+};
+
+export function useUpdateKnowledgeDocument() {
+  const api = useApi();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, ...body }: UpdateKnowledgeDocumentInput) =>
+      api<{ file: KnowledgeFile }>(`/internal/knowledge/documents/${id}`, {
+        method: "PUT",
+        body: JSON.stringify(body),
+      }),
+    onSuccess: () => refreshKnowledge(client),
+  });
+}
+
 export function useDeleteKnowledgeFile() {
   const api = useApi();
   const client = useQueryClient();

@@ -1,11 +1,13 @@
 "use client";
 
 import {
+  useImperativeHandle,
   useMemo,
   useRef,
   useState,
   type CSSProperties,
   type DragEvent,
+  type Ref,
 } from "react";
 import { toast } from "sonner";
 import { AnimatePresence, MotionConfig, motion } from "motion/react";
@@ -17,6 +19,7 @@ import {
   DownloadIcon,
   EllipsisVerticalIcon,
   EyeIcon,
+  FilePlus2Icon,
   FileSpreadsheetIcon,
   FileTextIcon,
   FileTypeIcon,
@@ -28,6 +31,7 @@ import {
   ImageIcon,
   LockIcon,
   PaperclipIcon,
+  PenLineIcon,
   PencilIcon,
   PresentationIcon,
   RefreshCwIcon,
@@ -201,16 +205,26 @@ function rowFolder(row: Row): string | null {
 const rowGrid =
   "relative grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 py-3 pr-4 pl-[calc(1rem+min(var(--depth),4)*0.75rem)] transition-colors @3xl/content:grid-cols-[auto_minmax(0,1fr)_8rem_11rem_auto] @3xl/content:gap-x-5 @3xl/content:pr-5 @3xl/content:pl-[calc(1.25rem+var(--depth)*1.5rem)]";
 
+export type KnowledgeBrowserHandle = {
+  openPath: (folderId: string | null) => void;
+};
+
 export function KnowledgeBrowser({
+  ref,
   data,
   accept,
   queue,
   onPreview,
+  onCreateDocument,
+  onEditFile,
 }: {
+  ref?: Ref<KnowledgeBrowserHandle>;
   data: KnowledgeList;
   accept: string[];
   queue: UploadQueue;
   onPreview: (file: KnowledgeFile) => void;
+  onCreateDocument: (folderId: string | null) => void;
+  onEditFile: (file: KnowledgeFile) => void;
 }) {
   const tree = useMemo(
     () => buildKnowledgeTree(data.folders, data.files),
@@ -310,6 +324,8 @@ export function KnowledgeBrowser({
       current = tree.folders.get(current)?.parentId ?? null;
     }
   };
+
+  useImperativeHandle(ref, () => ({ openPath }));
 
   const target = (folderId: string | null): UploadTarget => ({
     folderId,
@@ -498,7 +514,7 @@ export function KnowledgeBrowser({
         <div
           data-drop-folder=""
           className={cn(
-            "flex min-h-12 items-center justify-between gap-3 px-4 py-2.5 transition-colors @3xl/content:px-5",
+            "flex min-h-12 flex-wrap items-center justify-between gap-2 px-4 py-2.5 transition-colors @3xl/content:px-5",
             dropTarget === null && "bg-primary/10",
           )}
         >
@@ -527,15 +543,24 @@ export function KnowledgeBrowser({
                 : "Suelta para subir a la raíz"}
             </span>
           ) : (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="shrink-0 animate-in fade-in"
-              onClick={() => askNewFolder(null)}
-            >
-              <FolderPlusIcon />
-              Nueva carpeta
-            </Button>
+            <div className="flex shrink-0 items-center gap-1.5 animate-in fade-in">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => onCreateDocument(null)}
+              >
+                <FilePlus2Icon />
+                Nuevo documento
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => askNewFolder(null)}
+              >
+                <FolderPlusIcon />
+                Nueva carpeta
+              </Button>
+            </div>
           )}
         </div>
 
@@ -570,8 +595,8 @@ export function KnowledgeBrowser({
                       >
                         <span className="w-14" />
                         <span className="col-span-2 @3xl/content:col-span-4">
-                          Carpeta vacía. Arrastra archivos aquí o súbelos desde
-                          el menú.
+                          Carpeta vacía. Arrastra archivos aquí o crea un
+                          documento desde el menú.
                         </span>
                       </div>
                     </motion.li>
@@ -590,6 +615,12 @@ export function KnowledgeBrowser({
                   };
                   const folderMenuItems = (
                     <>
+                      <DropdownMenuItem
+                        onClick={() => onCreateDocument(folder.id)}
+                      >
+                        <FilePlus2Icon />
+                        Nuevo documento aquí
+                      </DropdownMenuItem>
                       <DropdownMenuItem
                         onClick={() => queue.pick(target(folder.id))}
                       >
@@ -743,9 +774,17 @@ export function KnowledgeBrowser({
                     {previewKind !== "none" ? (
                       <DropdownMenuItem onClick={() => onPreview(file)}>
                         <EyeIcon />
-                        {previewKind === "image" || previewKind === "pdf"
+                        {previewKind === "image" ||
+                        previewKind === "pdf" ||
+                        previewKind === "markdown"
                           ? "Previsualizar"
                           : "Ver texto"}
+                      </DropdownMenuItem>
+                    ) : null}
+                    {file.format === "md" ? (
+                      <DropdownMenuItem onClick={() => onEditFile(file)}>
+                        <PenLineIcon />
+                        Editar
                       </DropdownMenuItem>
                     ) : null}
                     {file.hasFile ? (
