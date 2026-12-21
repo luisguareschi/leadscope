@@ -143,6 +143,9 @@ dist
 # Prisma client, generated on install
 backend/src/generated/
 
+# Spreadsheet WASM binary, copied from @extend-ai/react-xlsx on install/build
+backoffice/public/duke_sheets_wasm_bg.wasm
+
 # Vite files
 vite.config.js.timestamp-*
 vite.config.ts.timestamp-*

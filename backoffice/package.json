@@ -3,7 +3,10 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "postinstall": "node scripts/sync-xlsx-wasm.mjs",
+    "predev": "node scripts/sync-xlsx-wasm.mjs",
     "dev": "next dev --port 3000",
+    "prebuild": "node scripts/sync-xlsx-wasm.mjs",
     "build": "next build",
     "start": "next start --port 3000",
     "lint": "eslint",
@@ -14,6 +17,7 @@
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",
+    "@extend-ai/react-xlsx": "^0.26.1",
     "@floating-ui/dom": "^1.8.0",
     "@supabase/supabase-js": "^2.117.3",
     "@tanstack/react-query": "^5.104.1",
