@@ -59,8 +59,9 @@ export async function updateKnowledgeDocument(
   await ctx.storage.upload(storagePath, buffer, metadata.mimeType);
 
   let oldStoragePath: string | null = null;
+  let result: { file: ReturnType<typeof toKnowledgeFileDto> };
   try {
-    const result = await withKnowledgeLock(ctx, company.id, async (tx) => {
+    result = await withKnowledgeLock(ctx, company.id, async (tx) => {
       const current = await tx.knowledgeFile.findFirst({
         where: { id: fileId, companyId: company.id },
       });
@@ -117,12 +118,15 @@ export async function updateKnowledgeDocument(
       });
       return { file: toKnowledgeFileDto(saved) };
     });
-    if (oldStoragePath) {
-      await removeStorageIfUnreferenced(ctx, [oldStoragePath]);
-    }
-    return result;
   } catch (error) {
     await ctx.storage.remove([storagePath]).catch(() => undefined);
     throw error;
   }
+
+  if (oldStoragePath) {
+    await removeStorageIfUnreferenced(ctx, [oldStoragePath]).catch(
+      () => undefined,
+    );
+  }
+  return result;
 }

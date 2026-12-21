@@ -84,6 +84,7 @@ export function KnowledgeWorkspace({ data }: { data: KnowledgeList }) {
   const [selection, setSelection] = useState<KnowledgeSelection>(() =>
     initialSelectionFromUrl(data.files),
   );
+  const [createSession, setCreateSession] = useState(0);
   const [pendingSelection, setPendingSelection] =
     useState<KnowledgeSelection | null>(null);
 
@@ -116,11 +117,17 @@ export function KnowledgeWorkspace({ data }: { data: KnowledgeList }) {
       ? (data.files.find((file) => file.id === selection.fileId) ?? null)
       : null;
 
-  const effectiveSelection = useMemo<KnowledgeSelection>(
-    () =>
-      selection.kind === "file" && !activeFile ? { kind: "empty" } : selection,
-    [selection, activeFile],
-  );
+  const effectiveSelection = useMemo<KnowledgeSelection>(() => {
+    if (selection.kind === "file" && !activeFile) return { kind: "empty" };
+    if (
+      selection.kind === "new-markdown" &&
+      selection.folderId &&
+      !tree.folders.has(selection.folderId)
+    ) {
+      return { kind: "new-markdown", folderId: null };
+    }
+    return selection;
+  }, [selection, activeFile, tree]);
 
   // Keep `?file=<id>` in sync with the active file without adding browser history entries.
   useEffect(() => {
@@ -147,6 +154,9 @@ export function KnowledgeWorkspace({ data }: { data: KnowledgeList }) {
     dirtyRef.current = false;
     savingRef.current = false;
     setPendingSelection(null);
+    if (next.kind === "new-markdown") {
+      setCreateSession((current) => current + 1);
+    }
     setSelection(next);
   }, []);
 
@@ -295,6 +305,12 @@ export function KnowledgeWorkspace({ data }: { data: KnowledgeList }) {
           tree.isSameOrInside(folder.id, activeFile.folderId)
         ) {
           applySelection({ kind: "empty" });
+        } else if (
+          selection.kind === "new-markdown" &&
+          selection.folderId &&
+          tree.isSameOrInside(folder.id, selection.folderId)
+        ) {
+          setSelection({ kind: "new-markdown", folderId: null });
         }
         toast.success(
           result.deletedFiles > 0
@@ -381,7 +397,7 @@ export function KnowledgeWorkspace({ data }: { data: KnowledgeList }) {
             />
           ) : effectiveSelection.kind === "new-markdown" ? (
             <MarkdownDocumentPane
-              key={`create:${effectiveSelection.folderId ?? "root"}`}
+              key={`create:${createSession}`}
               request={{
                 mode: "create",
                 folderId: effectiveSelection.folderId,
@@ -393,6 +409,7 @@ export function KnowledgeWorkspace({ data }: { data: KnowledgeList }) {
               onSavingChange={setSaving}
               onCreated={handleCreatedDocument}
               onRequestClose={() => navigate({ kind: "empty" })}
+              onDiscardClose={() => applySelection({ kind: "empty" })}
             />
           ) : activeFile?.format === "md" ? (
             <MarkdownDocumentPane
@@ -405,6 +422,7 @@ export function KnowledgeWorkspace({ data }: { data: KnowledgeList }) {
               onSavingChange={setSaving}
               onCreated={handleCreatedDocument}
               onRequestClose={() => navigate({ kind: "empty" })}
+              onDiscardClose={() => applySelection({ kind: "empty" })}
             />
           ) : activeFile ? (
             <KnowledgeFileViewerPane

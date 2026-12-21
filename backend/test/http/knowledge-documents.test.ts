@@ -247,6 +247,12 @@ describe("knowledge markdown documents", () => {
       beforeRow.updatedAt.getTime(),
     );
 
+    const afterRow = await db.knowledgeFile.findUniqueOrThrow({
+      where: { id: authored.id },
+    });
+    expect(afterRow.storagePath).toBeTruthy();
+    expect(afterRow.storagePath).not.toBe(beforeRow.storagePath);
+
     // Downloadable binary reflects the new content.
     const downloaded = await request(app)
       .get(`/internal/knowledge/files/${authored.id}/download`)
@@ -456,6 +462,17 @@ describe("knowledge markdown documents", () => {
       name: "Catalogo Completo.md",
       charCount: 60_000,
       sizeBytes: Buffer.byteLength(bigContent, "utf8"),
+    });
+
+    const updatedContent = "é".repeat(60_000);
+    const updated = await request(app)
+      .put(`/internal/knowledge/documents/${created.body.file.id}`)
+      .set({ Authorization: "Bearer dev:grande@test.com" })
+      .send({ content: updatedContent })
+      .expect(200);
+    expect(updated.body.file).toMatchObject({
+      charCount: 60_000,
+      sizeBytes: Buffer.byteLength(updatedContent, "utf8"),
     });
   });
 });

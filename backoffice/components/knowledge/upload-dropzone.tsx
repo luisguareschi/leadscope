@@ -1,12 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import {
-  CircleAlertIcon,
-  CircleCheckIcon,
-  UploadIcon,
-  XIcon,
-} from "lucide-react";
+import { CircleAlertIcon, CircleCheckIcon, XIcon } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
@@ -122,29 +117,6 @@ export function useUploadQueue(
       />
     ),
   };
-}
-
-export function EmptyDropzone({ queue }: { queue: UploadQueue }) {
-  return (
-    <button
-      type="button"
-      onClick={() => queue.pick()}
-      className="m-3 flex w-[calc(100%-1.5rem)] flex-col items-center gap-3 rounded-xl border-2 border-dashed border-muted-foreground/25 px-6 py-12 text-center transition-colors outline-none hover:bg-muted/40 focus-visible:ring-3 focus-visible:ring-ring/40"
-    >
-      <span className="flex size-12 items-center justify-center rounded-full bg-primary/10 text-primary">
-        <UploadIcon className="size-4" />
-      </span>
-      <span className="flex flex-col gap-1">
-        <span className="text-sm font-medium">
-          Sube los documentos del asistente
-        </span>
-        <span className="text-[13px] text-muted-foreground">
-          Arrastra archivos aquí o haz clic para seleccionarlos. PDF, Word,
-          Excel, PowerPoint, CSV, texto, Markdown o imágenes (JPG, PNG, WebP).
-        </span>
-      </span>
-    </button>
-  );
 }
 
 /** The list unmounts when empty so the card's dividers stay single; it shrinks out first. */

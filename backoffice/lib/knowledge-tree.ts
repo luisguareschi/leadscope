@@ -124,11 +124,3 @@ export function placeLabel(tree: KnowledgeTree, folderId: string | null) {
   const path = tree.path(folderId);
   return path.length ? path.join(" / ") : "Conocimiento";
 }
-
-/** "3 archivos", "1 archivo y 2 subcarpetas", "Vacía". */
-export function describeContents(stats: FolderStats): string {
-  const files = `${stats.files} ${stats.files === 1 ? "archivo" : "archivos"}`;
-  if (stats.folders === 0) return stats.files === 0 ? "Vacía" : files;
-  const folders = `${stats.folders} ${stats.folders === 1 ? "subcarpeta" : "subcarpetas"}`;
-  return stats.files === 0 ? folders : `${files} y ${folders}`;
-}

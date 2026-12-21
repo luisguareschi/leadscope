@@ -106,6 +106,7 @@ export function MarkdownDocumentPane({
   onSavingChange,
   onCreated,
   onRequestClose,
+  onDiscardClose,
 }: {
   request: MarkdownDocumentPaneRequest;
   tree: KnowledgeTree;
@@ -115,6 +116,7 @@ export function MarkdownDocumentPane({
   onSavingChange: (saving: boolean) => void;
   onCreated: (file: KnowledgeFile) => void;
   onRequestClose: () => void;
+  onDiscardClose: () => void;
 }) {
   if (request.mode === "create") {
     return (
@@ -128,6 +130,7 @@ export function MarkdownDocumentPane({
         onSavingChange={onSavingChange}
         onCreated={onCreated}
         onRequestClose={onRequestClose}
+        onDiscardClose={onDiscardClose}
       />
     );
   }
@@ -142,6 +145,7 @@ export function MarkdownDocumentPane({
       onSavingChange={onSavingChange}
       onCreated={onCreated}
       onRequestClose={onRequestClose}
+      onDiscardClose={onDiscardClose}
     />
   );
 }
@@ -155,6 +159,7 @@ function EditMarkdownLoader({
   onSavingChange,
   onCreated,
   onRequestClose,
+  onDiscardClose,
 }: {
   request: Extract<MarkdownDocumentPaneRequest, { mode: "edit" }>;
   tree: KnowledgeTree;
@@ -164,6 +169,7 @@ function EditMarkdownLoader({
   onSavingChange: (saving: boolean) => void;
   onCreated: (file: KnowledgeFile) => void;
   onRequestClose: () => void;
+  onDiscardClose: () => void;
 }) {
   const { file } = request;
   const textQuery = useKnowledgeFileText(file.id);
@@ -180,13 +186,14 @@ function EditMarkdownLoader({
         onSavingChange={onSavingChange}
         onCreated={onCreated}
         onRequestClose={onRequestClose}
+        onDiscardClose={onDiscardClose}
       />
     );
   }
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/70 px-3 py-2 sm:px-4">
+      <div className="flex min-h-12 shrink-0 items-center justify-between gap-2 border-b border-border/70 px-3 py-1.5 sm:px-4">
         <div className="flex min-w-0 items-center gap-2">
           <Button
             type="button"
@@ -265,6 +272,7 @@ function MarkdownDocumentEditor({
   onSavingChange,
   onCreated,
   onRequestClose,
+  onDiscardClose,
 }: {
   request: MarkdownDocumentPaneRequest;
   initialContent: string;
@@ -275,6 +283,7 @@ function MarkdownDocumentEditor({
   onSavingChange: (saving: boolean) => void;
   onCreated: (file: KnowledgeFile) => void;
   onRequestClose: () => void;
+  onDiscardClose: () => void;
 }) {
   const isCreate = request.mode === "create";
   const file = request.mode === "edit" ? request.file : null;
@@ -306,28 +315,28 @@ function MarkdownDocumentEditor({
   const updateDoc = useUpdateKnowledgeDocument();
   const saving = createDoc.isPending || updateDoc.isPending;
 
-  // Keep clean fields synchronized if the file is renamed/edited/replaced from the left rail.
+  // Keep baselines synchronized with server updates; only overwrite clean draft inputs.
   if (file && file.name !== prevServerName) {
     setPrevServerName(file.name);
     if (normalizeDocumentName(nameInput, extension) === baselineName) {
       setNameInput(splitExtension(file.name)[0]);
-      setBaselineName(file.name);
     }
+    setBaselineName(file.name);
   }
   const serverDescription = file?.description ?? "";
   if (file && serverDescription !== prevServerDescription) {
     setPrevServerDescription(serverDescription);
     if (descriptionInput.trim() === baselineDescription.trim()) {
       setDescriptionInput(serverDescription);
-      setBaselineDescription(serverDescription);
     }
+    setBaselineDescription(serverDescription);
   }
   if (!isCreate && initialContent !== prevServerContent) {
     setPrevServerContent(initialContent);
     if (content.trim() === baselineContent.trim()) {
       setContent(initialContent);
-      setBaselineContent(initialContent);
     }
+    setBaselineContent(initialContent);
   }
 
   const fullName = normalizeDocumentName(nameInput, extension);
@@ -414,9 +423,6 @@ function MarkdownDocumentEditor({
         setDescriptionInput(nextDesc);
         setBaselineContent(content);
         setPrevServerContent(content);
-        queryClient.setQueryData(["knowledge", "file", result.file.id], {
-          file: { ...result.file, text: content },
-        });
         toast.success("Documento actualizado.");
       }
     } catch (cause) {
@@ -444,7 +450,7 @@ function MarkdownDocumentEditor({
   const discardChanges = () => {
     if (saving) return;
     if (isCreate) {
-      onRequestClose();
+      onDiscardClose();
       return;
     }
     const [base] = splitExtension(baselineName);

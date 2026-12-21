@@ -8,7 +8,6 @@ import {
   EyeIcon,
   FileTextIcon,
   FileTypeIcon,
-  PenLineIcon,
 } from "lucide-react";
 import { toast } from "sonner";
 import { MarkdownPreview } from "@/components/markdown/markdown-preview";
@@ -378,11 +377,9 @@ function MediaPreviewBody({
 
 export function FilePreviewDialog({
   file,
-  onEdit,
   onClose,
 }: {
   file: KnowledgeFile | null;
-  onEdit?: (file: KnowledgeFile) => void;
   onClose: () => void;
 }) {
   const kind: FilePreviewKind = file ? filePreviewKind(file) : "none";
@@ -405,8 +402,6 @@ export function FilePreviewDialog({
             key={`${file.id}:${file.updatedAt}`}
             file={file}
             kind={kind}
-            onEdit={onEdit}
-            onClose={onClose}
           />
         ) : null}
       </DialogContent>
@@ -417,13 +412,9 @@ export function FilePreviewDialog({
 function FilePreviewBody({
   file,
   kind,
-  onEdit,
-  onClose,
 }: {
   file: KnowledgeFile;
   kind: FilePreviewKind;
-  onEdit?: (file: KnowledgeFile) => void;
-  onClose: () => void;
 }) {
   const fetchBlob = useFetchBlob();
   // WebKit shows only the first page of a PDF in an iframe, with no scroll or zoom.
@@ -442,7 +433,6 @@ function FilePreviewBody({
   const visualKind: MediaPreviewKind | null =
     kind === "image" || kind === "pdf" ? kind : null;
   const downloadPath = `/internal/knowledge/files/${file.id}/download?v=${encodeURIComponent(file.updatedAt)}`;
-  const canEdit = file.format === "md" && Boolean(onEdit);
 
   const blobState = useVisualBlob({
     enabled: visualKind !== null,
@@ -579,7 +569,7 @@ function FilePreviewBody({
         </div>
       ) : null}
 
-      {file.hasFile || canEdit ? (
+      {file.hasFile ? (
         <DialogFooter>
           {blobState?.blob ? (
             <Button type="button" variant="outline" onClick={openInNewTab}>
@@ -587,28 +577,14 @@ function FilePreviewBody({
               Abrir en nueva pestaña
             </Button>
           ) : null}
-          {file.hasFile ? (
-            <Button
-              variant="outline"
-              disabled={downloading}
-              onClick={() => void downloadFile()}
-            >
-              {downloading ? <Spinner /> : <DownloadIcon />}
-              Descargar
-            </Button>
-          ) : null}
-          {canEdit && onEdit ? (
-            <Button
-              type="button"
-              onClick={() => {
-                onClose();
-                onEdit(file);
-              }}
-            >
-              <PenLineIcon />
-              Editar
-            </Button>
-          ) : null}
+          <Button
+            variant="outline"
+            disabled={downloading}
+            onClick={() => void downloadFile()}
+          >
+            {downloading ? <Spinner /> : <DownloadIcon />}
+            Descargar
+          </Button>
         </DialogFooter>
       ) : null}
     </>
