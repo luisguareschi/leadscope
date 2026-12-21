@@ -72,6 +72,7 @@ export function createApp(ctx: AppContext): Express {
       allowedHeaders: ["Authorization", "Content-Type", COMPANY_ID_HEADER],
     }),
   );
+  backoffice.use("/knowledge/documents", express.json({ limit: "2mb" }));
   backoffice.use(express.json({ limit: "100kb" }));
   backoffice.use(requireSession(ctx));
   backoffice.use("/me", meRoutes(ctx));
