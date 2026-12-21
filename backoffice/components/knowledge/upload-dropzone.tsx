@@ -148,7 +148,13 @@ export function EmptyDropzone({ queue }: { queue: UploadQueue }) {
 }
 
 /** The list unmounts when empty so the card's dividers stay single; it shrinks out first. */
-export function UploadRows({ queue }: { queue: UploadQueue }) {
+export function UploadRows({
+  queue,
+  compact = false,
+}: {
+  queue: UploadQueue;
+  compact?: boolean;
+}) {
   return (
     <AnimatePresence initial={false}>
       {queue.statuses.length > 0 ? (
@@ -156,7 +162,10 @@ export function UploadRows({ queue }: { queue: UploadQueue }) {
           key="uploads"
           {...rowMotion}
           layout={false}
-          className="divide-y divide-border/70 overflow-hidden"
+          className={cn(
+            "divide-y divide-border/70 overflow-hidden",
+            compact && "shrink-0 border-b border-border/70 bg-muted/25",
+          )}
         >
           <AnimatePresence initial={false}>
             {queue.statuses.map((status) => (
@@ -165,8 +174,18 @@ export function UploadRows({ queue }: { queue: UploadQueue }) {
                 {...rowMotion}
                 className="overflow-hidden"
               >
-                <div className="flex items-center gap-3 px-5 py-2.5">
-                  <span className="flex size-9 shrink-0 items-center justify-center">
+                <div
+                  className={cn(
+                    "flex items-center",
+                    compact ? "gap-2 px-3 py-2" : "gap-3 px-5 py-2.5",
+                  )}
+                >
+                  <span
+                    className={cn(
+                      "flex shrink-0 items-center justify-center",
+                      compact ? "size-5" : "size-9",
+                    )}
+                  >
                     {status.state === "uploading" ? (
                       <Spinner className="size-4 text-muted-foreground" />
                     ) : status.state === "done" ? (
@@ -176,12 +195,17 @@ export function UploadRows({ queue }: { queue: UploadQueue }) {
                     )}
                   </span>
                   <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                    <span className="truncate text-sm font-medium">
+                    <span
+                      className={cn(
+                        "truncate font-medium",
+                        compact ? "text-xs" : "text-sm",
+                      )}
+                    >
                       {status.name}
                     </span>
                     <span
                       className={cn(
-                        "text-xs",
+                        compact ? "text-[11px]" : "text-xs",
                         status.state === "error"
                           ? "text-destructive"
                           : "text-muted-foreground",

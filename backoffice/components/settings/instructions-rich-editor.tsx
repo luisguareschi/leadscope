@@ -69,6 +69,9 @@ export function InstructionsRichEditor({
   minHeightClassName = "min-h-80",
   canvasClassName,
   portalContainer,
+  layout = "stacked",
+  documentHeader,
+  scrollContainerClassName,
 }: {
   value: string;
   onChange: (markdown: string) => void;
@@ -82,6 +85,9 @@ export function InstructionsRichEditor({
   minHeightClassName?: string;
   canvasClassName?: string;
   portalContainer?: HTMLElement | null;
+  layout?: "stacked" | "scroll-sheet";
+  documentHeader?: ReactNode;
+  scrollContainerClassName?: string;
 }) {
   const lastSyncedRef = useRef(value);
   const onChangeRef = useRef(onChange);
@@ -301,9 +307,16 @@ export function InstructionsRichEditor({
     ? normalizeLinkUrl(String(editor.getAttributes("link").href ?? ""))
     : null;
 
+  const isScrollSheet = layout === "scroll-sheet";
+
   return (
     <>
-      <div className="flex flex-wrap items-center gap-2 border-b border-border/70 px-3 py-2">
+      <div
+        className={cn(
+          "flex flex-wrap items-center gap-2 border-b border-border/70 py-2",
+          isScrollSheet ? "shrink-0 px-4" : "px-3",
+        )}
+      >
         {headerLeading}
         {editor ? (
           <RichToolbar
@@ -317,7 +330,12 @@ export function InstructionsRichEditor({
       </div>
 
       {linkBar.open && editor ? (
-        <div className="flex flex-wrap items-center gap-2 border-b border-border/70 bg-muted/40 px-4 py-2">
+        <div
+          className={cn(
+            "flex flex-wrap items-center gap-2 border-b border-border/70 bg-muted/40 px-4 py-2",
+            isScrollSheet && "shrink-0",
+          )}
+        >
           <LinkIcon className="size-3.5 shrink-0 text-muted-foreground" />
           <input
             ref={linkInputRef}
@@ -392,27 +410,61 @@ export function InstructionsRichEditor({
         </div>
       ) : null}
 
-      <div
-        className={cn(
-          "instructions-editor cursor-text px-5 py-4",
-          minHeightClassName,
-          canvasClassName,
-        )}
-        onMouseDown={onCanvasMouseDown}
-      >
-        {editor ? (
-          <>
-            <InstructionsBubbleMenu
-              editor={editor}
-              isMac={isMac}
-              portalContainer={portalContainer}
-            />
-            <EditorContent editor={editor} />
-          </>
-        ) : (
-          <div className="min-h-56" aria-hidden="true" />
-        )}
-      </div>
+      {isScrollSheet ? (
+        <div
+          className={cn(
+            "min-h-0 flex-1 overflow-y-auto px-5 py-6 sm:px-8",
+            scrollContainerClassName,
+          )}
+        >
+          <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col">
+            {documentHeader}
+            <div
+              className={cn(
+                "instructions-editor flex-1 cursor-text",
+                minHeightClassName,
+                canvasClassName,
+              )}
+              onMouseDown={onCanvasMouseDown}
+            >
+              {editor ? (
+                <>
+                  <InstructionsBubbleMenu
+                    editor={editor}
+                    isMac={isMac}
+                    portalContainer={portalContainer}
+                  />
+                  <EditorContent editor={editor} />
+                </>
+              ) : (
+                <div className="min-h-56" aria-hidden="true" />
+              )}
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div
+          className={cn(
+            "instructions-editor cursor-text px-5 py-4",
+            minHeightClassName,
+            canvasClassName,
+          )}
+          onMouseDown={onCanvasMouseDown}
+        >
+          {editor ? (
+            <>
+              <InstructionsBubbleMenu
+                editor={editor}
+                isMac={isMac}
+                portalContainer={portalContainer}
+              />
+              <EditorContent editor={editor} />
+            </>
+          ) : (
+            <div className="min-h-56" aria-hidden="true" />
+          )}
+        </div>
+      )}
     </>
   );
 }

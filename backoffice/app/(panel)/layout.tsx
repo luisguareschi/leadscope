@@ -41,6 +41,7 @@ export default function PanelLayout({
   const router = useRouter();
   const pathname = usePathname();
   const isThreadDetail = isThreadDetailPath(pathname);
+  const isKnowledge = pathname === "/knowledge";
   const adminWithoutCompany =
     me.data?.platformAdmin === true && me.data.company == null;
   const adminPlatformPage =
@@ -174,11 +175,14 @@ export default function PanelLayout({
           />
           <div
             className={cn(
-              "@container/main flex flex-1 flex-col gap-4 overflow-y-auto overscroll-contain max-md:min-h-0 md:gap-6 *:mx-auto *:w-full",
+              "@container/main flex flex-1 flex-col gap-4 overscroll-contain max-md:min-h-0 md:gap-6 *:mx-auto *:w-full",
+              isKnowledge ? "min-h-0 overflow-hidden" : "overflow-y-auto",
               // From md the inset has an outer margin (spacing * 4 in total) to leave room for.
               isThreadDetail
                 ? "pt-0 pb-0 md:max-h-[calc(100svh-var(--spacing)*4)] lg:max-h-[calc(100svh-var(--header-height)-var(--spacing)*4)] lg:pb-4"
-                : "pt-2 pb-4 *:max-w-350 md:max-h-[calc(100svh-var(--header-height)-var(--spacing)*4)] md:pb-6",
+                : isKnowledge
+                  ? "pt-2 pb-4 *:max-w-350 md:h-[calc(100svh-var(--header-height)-var(--spacing)*4)] md:max-h-[calc(100svh-var(--header-height)-var(--spacing)*4)]"
+                  : "pt-2 pb-4 *:max-w-350 md:max-h-[calc(100svh-var(--header-height)-var(--spacing)*4)] md:pb-6",
             )}
           >
             {children}

@@ -168,6 +168,9 @@ export function MarkdownEditorSurface({
   canvasClassName,
   textareaClassName,
   portalContainer,
+  layout = "stacked",
+  documentHeader,
+  scrollContainerClassName,
 }: {
   id: string;
   value: string;
@@ -186,6 +189,9 @@ export function MarkdownEditorSurface({
   canvasClassName?: string;
   textareaClassName?: string;
   portalContainer?: HTMLElement | null;
+  layout?: "stacked" | "scroll-sheet";
+  documentHeader?: ReactNode;
+  scrollContainerClassName?: string;
 }) {
   const input = useRef<HTMLTextAreaElement>(null);
   const isMac = useIsMac();
@@ -266,13 +272,23 @@ export function MarkdownEditorSurface({
         minHeightClassName={minHeightClassName}
         canvasClassName={canvasClassName}
         portalContainer={portalContainer}
+        layout={layout}
+        documentHeader={documentHeader}
+        scrollContainerClassName={scrollContainerClassName}
       />
     );
   }
 
+  const isScrollSheet = layout === "scroll-sheet";
+
   return (
     <>
-      <div className="flex flex-wrap items-center gap-2 border-b border-border/70 px-3 py-2">
+      <div
+        className={cn(
+          "flex flex-wrap items-center gap-2 border-b border-border/70 py-2",
+          isScrollSheet ? "shrink-0 px-4" : "px-3",
+        )}
+      >
         {modeTabs}
         <div
           role="toolbar"
@@ -326,24 +342,56 @@ export function MarkdownEditorSurface({
           })}
         </div>
       </div>
-      <label htmlFor={id} className="sr-only">
-        {ariaLabel}
-      </label>
-      <textarea
-        ref={input}
-        id={id}
-        value={value}
-        maxLength={maxLength}
-        aria-invalid={ariaInvalid ? true : undefined}
-        placeholder={markdownPlaceholder}
-        className={cn(
-          "field-sizing-content block w-full resize-none bg-transparent px-5 py-4 font-mono text-base leading-relaxed outline-none md:text-[13px] placeholder:text-muted-foreground",
-          minHeightClassName,
-          textareaClassName,
-        )}
-        onChange={(event) => onChange(event.target.value)}
-        onKeyDown={onKeyDown}
-      />
+      {isScrollSheet ? (
+        <div
+          className={cn(
+            "min-h-0 flex-1 overflow-y-auto px-5 py-6 sm:px-8",
+            scrollContainerClassName,
+          )}
+        >
+          <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col">
+            {documentHeader}
+            <label htmlFor={id} className="sr-only">
+              {ariaLabel}
+            </label>
+            <textarea
+              ref={input}
+              id={id}
+              value={value}
+              maxLength={maxLength}
+              aria-invalid={ariaInvalid ? true : undefined}
+              placeholder={markdownPlaceholder}
+              className={cn(
+                "field-sizing-content block min-h-80 w-full flex-1 resize-none bg-transparent p-0 font-mono text-base leading-relaxed outline-none md:text-sm placeholder:text-muted-foreground",
+                textareaClassName,
+              )}
+              onChange={(event) => onChange(event.target.value)}
+              onKeyDown={onKeyDown}
+            />
+          </div>
+        </div>
+      ) : (
+        <>
+          <label htmlFor={id} className="sr-only">
+            {ariaLabel}
+          </label>
+          <textarea
+            ref={input}
+            id={id}
+            value={value}
+            maxLength={maxLength}
+            aria-invalid={ariaInvalid ? true : undefined}
+            placeholder={markdownPlaceholder}
+            className={cn(
+              "field-sizing-content block w-full resize-none bg-transparent px-5 py-4 font-mono text-base leading-relaxed outline-none md:text-[13px] placeholder:text-muted-foreground",
+              minHeightClassName,
+              textareaClassName,
+            )}
+            onChange={(event) => onChange(event.target.value)}
+            onKeyDown={onKeyDown}
+          />
+        </>
+      )}
     </>
   );
 }
