@@ -6,8 +6,10 @@ import { deleteKnowledgeFileController } from "./delete-knowledge-file.controlle
 import { deleteKnowledgeFolderController } from "./delete-knowledge-folder.controller.js";
 import { downloadKnowledgeFileController } from "./download-knowledge-file.controller.js";
 import { getKnowledgeFileController } from "./get-knowledge-file.controller.js";
+import { getKnowledgeWorkbookController } from "./get-knowledge-workbook.controller.js";
 import { listKnowledgeFilesController } from "./list-knowledge-files.controller.js";
 import { replaceKnowledgeFileController } from "./replace-knowledge-file.controller.js";
+import { saveKnowledgeSpreadsheetController } from "./save-knowledge-spreadsheet.controller.js";
 import { updateKnowledgeDocumentController } from "./update-knowledge-document.controller.js";
 import { updateKnowledgeFileController } from "./update-knowledge-file.controller.js";
 import { updateKnowledgeFolderController } from "./update-knowledge-folder.controller.js";
@@ -19,11 +21,17 @@ export function knowledgeRoutes(ctx: AppContext): Router {
   router.get("/files", listKnowledgeFilesController(ctx));
   router.get("/files/:id", getKnowledgeFileController(ctx));
   router.get("/files/:id/download", downloadKnowledgeFileController(ctx));
+  router.get("/files/:id/workbook", getKnowledgeWorkbookController(ctx));
   router.post("/files", singleFileUpload, uploadKnowledgeFileController(ctx));
   router.put(
     "/files/:id",
     singleFileUpload,
     replaceKnowledgeFileController(ctx),
+  );
+  router.put(
+    "/files/:id/spreadsheet",
+    singleFileUpload,
+    saveKnowledgeSpreadsheetController(ctx),
   );
   router.patch("/files/:id", updateKnowledgeFileController(ctx));
   router.delete("/files/:id", deleteKnowledgeFileController(ctx));
