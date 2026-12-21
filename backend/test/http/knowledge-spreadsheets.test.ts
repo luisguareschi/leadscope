@@ -8,7 +8,12 @@ import {
   detectCsvDelimiter,
   spreadsheetEditMode,
 } from "../../src/features/knowledge/spreadsheet-codec.js";
-import { makePdf, makeSpreadsheet } from "../support/file-fixtures.js";
+import type { FakeFileStorage } from "../../src/integrations/storage/storage.js";
+import {
+  makeDocx,
+  makePdf,
+  makeSpreadsheet,
+} from "../support/file-fixtures.js";
 import {
   createCompany,
   createTestContext,
@@ -60,6 +65,21 @@ function readFirstSheetRows(xlsxBuffer: Buffer): string[][] {
 function makeEmptyXlsx(): Buffer {
   const workbook = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([]), "Hoja1");
+  return Buffer.from(
+    XLSX.write(workbook, { type: "buffer", bookType: "xlsx" }) as Buffer,
+  );
+}
+
+function makeSparseXlsx(): Buffer {
+  const workbook = XLSX.utils.book_new();
+  const sheet: XLSX.WorkSheet = {
+    B2: { t: "s", v: "B2" },
+    C2: { t: "s", v: "C2" },
+    B3: { t: "s", v: "B3" },
+    C3: { t: "s", v: "C3" },
+    "!ref": "B2:C3",
+  };
+  XLSX.utils.book_append_sheet(workbook, sheet, "Hoja1");
   return Buffer.from(
     XLSX.write(workbook, { type: "buffer", bookType: "xlsx" }) as Buffer,
   );
@@ -311,6 +331,41 @@ describe("GET /internal/knowledge/files/:id/workbook", () => {
 
     // Foreign company file -> 404
     await getWorkbook(foreignXlsxFileId).expect(404);
+  });
+
+  it("handles CSV filenames with leading/trailing apostrophes (including at the 31-char truncation boundary) and marks CSV cells with '@' text number format", async () => {
+    const quotedFile = (
+      await upload(
+        "'Precios'.csv",
+        Buffer.from("Telefono,Codigo\n+59899123456,00123\n", "utf8"),
+      ).expect(201)
+    ).body.file;
+
+    const quotedRes = await getWorkbook(quotedFile.id).expect(200);
+    const quotedWb = XLSX.read(quotedRes.body as Buffer, {
+      type: "buffer",
+      cellNF: true,
+    });
+    expect(quotedWb.SheetNames).toEqual(["Precios"]);
+    const sheet = quotedWb.Sheets["Precios"]!;
+    expect(sheet["A1"]?.z).toBe("@");
+    expect(sheet["B1"]?.z).toBe("@");
+    expect(sheet["A2"]?.v).toBe("+59899123456");
+    expect(sheet["A2"]?.z).toBe("@");
+    expect(sheet["B2"]?.v).toBe("00123");
+    expect(sheet["B2"]?.z).toBe("@");
+
+    // 35-char stem where char 31 (index 30) is an apostrophe
+    const boundaryName = `${"a".repeat(30)}'bcde.csv`;
+    const boundaryFile = (
+      await upload(boundaryName, Buffer.from("Col\nVal\n", "utf8")).expect(201)
+    ).body.file;
+
+    const boundaryRes = await getWorkbook(boundaryFile.id).expect(200);
+    const boundaryWb = XLSX.read(boundaryRes.body as Buffer, {
+      type: "buffer",
+    });
+    expect(boundaryWb.SheetNames).toEqual(["a".repeat(30)]);
   });
 });
 
@@ -613,5 +668,167 @@ describe("PUT /internal/knowledge/files/:id/spreadsheet", () => {
       where: { id: foreignXlsxFileId },
     });
     expect(foreignAfter.text).toBe("## Hoja: Precios\nAjeno,100");
+  });
+
+  it("rejects files exceeding maxFileBytes with 413 file_too_large", async () => {
+    const editableXlsx = (
+      await upload("grande.xlsx", makeSpreadsheet([["A", "1"]], "xlsx")).expect(
+        201,
+      )
+    ).body.file;
+
+    // Starts with ZIP magic bytes (PK\x03\x04) so it passes container check and hits maxFileBytes (200_000)
+    const oversized = Buffer.concat([
+      Buffer.from([0x50, 0x4b, 0x03, 0x04]),
+      Buffer.alloc(limits.maxFileBytes + 1024),
+    ]);
+    const res = await saveSpreadsheet(editableXlsx.id, oversized).expect(413);
+    expect(res.body.error.code).toBe("file_too_large");
+  });
+
+  it("rejects valid ZIP archives that are not spreadsheets (e.g. .docx) with 422 corrupt_file", async () => {
+    const editableXlsx = (
+      await upload("hoja.xlsx", makeSpreadsheet([["A", "1"]], "xlsx")).expect(
+        201,
+      )
+    ).body.file;
+    const editableCsv = (
+      await upload("hoja.csv", Buffer.from("A,B\n1,2")).expect(201)
+    ).body.file;
+
+    const docxBytes = await makeDocx(["Esto es un Word, no un Excel"]);
+
+    const xlsxRes = await saveSpreadsheet(editableXlsx.id, docxBytes).expect(
+      422,
+    );
+    expect(xlsxRes.body.error.code).toBe("corrupt_file");
+
+    const csvRes = await saveSpreadsheet(editableCsv.id, docxBytes).expect(422);
+    expect(csvRes.body.error.code).toBe("corrupt_file");
+  });
+
+  it("allows clearing a public spreadsheet to empty (charCount === 0)", async () => {
+    const publicXlsx = (
+      await upload(
+        "publico.xlsx",
+        makeSpreadsheet([["Unidad", "101"]], "xlsx"),
+        { visibility: "public" },
+      ).expect(201)
+    ).body.file;
+    const publicCsv = (
+      await upload("publico.csv", Buffer.from("Unidad,Precio\n101,150000"), {
+        visibility: "public",
+      }).expect(201)
+    ).body.file;
+
+    const savedXlsx = await saveSpreadsheet(
+      publicXlsx.id,
+      makeEmptyXlsx(),
+    ).expect(200);
+    expect(savedXlsx.body.file).toMatchObject({
+      id: publicXlsx.id,
+      visibility: "public",
+      charCount: 0,
+    });
+
+    const savedCsv = await saveSpreadsheet(
+      publicCsv.id,
+      makeEmptyXlsx(),
+    ).expect(200);
+    expect(savedCsv.body.file).toMatchObject({
+      id: publicCsv.id,
+      visibility: "public",
+      charCount: 0,
+    });
+  });
+
+  it("keeps the previous storage object when still referenced by Message.mediaPath", async () => {
+    const originalBytes = makeSpreadsheet([["Unidad", "101"]], "xlsx");
+    const created = (
+      await upload("adjunto.xlsx", originalBytes, {
+        visibility: "public",
+      }).expect(201)
+    ).body.file;
+    const beforeRow = await db.knowledgeFile.findUniqueOrThrow({
+      where: { id: created.id },
+    });
+    const originalStoragePath = beforeRow.storagePath!;
+
+    const thread = await db.thread.create({
+      data: {
+        companyId,
+        phone: "+59899111222",
+        waId: "59899111222",
+      },
+    });
+    await db.message.create({
+      data: {
+        companyId,
+        threadId: thread.id,
+        direction: "outbound",
+        type: "document",
+        body: "",
+        mediaPath: originalStoragePath,
+        mediaMimeType: MIME_BY_FORMAT.xlsx,
+        mediaFileName: "adjunto.xlsx",
+      },
+    });
+
+    const editedBytes = makeSpreadsheet([["Unidad", "102"]], "xlsx");
+    await saveSpreadsheet(created.id, editedBytes).expect(200);
+
+    const afterRow = await db.knowledgeFile.findUniqueOrThrow({
+      where: { id: created.id },
+    });
+    expect(afterRow.storagePath).not.toBe(originalStoragePath);
+
+    // Original storage object must remain downloadable because the message references it.
+    const storedOriginal = await ctx.storage.download(originalStoragePath);
+    expect(Buffer.compare(storedOriginal.data, originalBytes)).toBe(0);
+  });
+
+  it("cleans up the newly uploaded storage object if withKnowledgeLock rejects", async () => {
+    const fakeStorage = ctx.storage as FakeFileStorage;
+    const editableXlsx = (
+      await upload("cuota.xlsx", makeSpreadsheet([["A", "1"]], "xlsx")).expect(
+        201,
+      )
+    ).body.file;
+    await upload("relleno.txt", Buffer.from("r".repeat(380))).expect(201);
+
+    const keysBefore = new Set(fakeStorage.files.keys());
+
+    const overTotalRes = await saveSpreadsheet(
+      editableXlsx.id,
+      makeSpreadsheet([["Texto", "y".repeat(300)]], "xlsx"),
+    ).expect(422);
+    expect(overTotalRes.body.error.code).toBe("company_text_limit");
+
+    expect(new Set(fakeStorage.files.keys())).toEqual(keysBefore);
+  });
+
+  it("preserves leading empty row and empty column A when saving a CSV from a sparse !ref (B2:C3) workbook", async () => {
+    const commaCsv = (
+      await upload("sparse-comma.csv", Buffer.from("A,B,C\n1,2,3")).expect(201)
+    ).body.file;
+    const semiCsv = (
+      await upload("sparse-semi.csv", Buffer.from("A;B;C\n1;2;3")).expect(201)
+    ).body.file;
+
+    const sparseXlsx = makeSparseXlsx();
+
+    await saveSpreadsheet(commaCsv.id, sparseXlsx).expect(200);
+    const downloadedComma = await request(app)
+      .get(`/internal/knowledge/files/${commaCsv.id}/download`)
+      .set(auth)
+      .expect(200);
+    expect(downloadedComma.text).toBe(",,\n,B2,C2\n,B3,C3");
+
+    await saveSpreadsheet(semiCsv.id, sparseXlsx).expect(200);
+    const downloadedSemi = await request(app)
+      .get(`/internal/knowledge/files/${semiCsv.id}/download`)
+      .set(auth)
+      .expect(200);
+    expect(downloadedSemi.text).toBe(";;\n;B2;C2\n;B3;C3");
   });
 });

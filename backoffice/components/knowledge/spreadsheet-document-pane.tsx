@@ -14,6 +14,10 @@ import {
   XlsxViewer,
   XlsxViewerProvider,
   useXlsxViewer,
+  useXlsxViewerEditing,
+  type XlsxContextMenuAction,
+  type XlsxContextMenuActionId,
+  type XlsxContextMenuRenderProps,
 } from "@extend-ai/react-xlsx";
 import {
   ArrowLeftIcon,
@@ -76,9 +80,91 @@ type BufferState = {
   error: string | null;
 };
 
+const CSV_DISALLOWED_CONTEXT_ACTIONS = new Set<XlsxContextMenuActionId>([
+  "mergeCells",
+  "mergeAndCenter",
+  "mergeAcross",
+  "unmergeCells",
+  "hideRows",
+  "unhideRows",
+  "hideColumns",
+  "unhideColumns",
+  "rowHeight",
+  "columnWidth",
+]);
+
+function filterCsvContextActions(
+  actions: XlsxContextMenuAction[],
+): XlsxContextMenuAction[] {
+  const filtered: XlsxContextMenuAction[] = [];
+  let pendingSeparator = false;
+
+  for (const action of actions) {
+    if (action.separatorBefore) {
+      pendingSeparator = true;
+    }
+    if (CSV_DISALLOWED_CONTEXT_ACTIONS.has(action.id)) {
+      continue;
+    }
+    filtered.push({
+      ...action,
+      separatorBefore: filtered.length > 0 && pendingSeparator,
+    });
+    pendingSeparator = false;
+  }
+
+  return filtered;
+}
+
+function renderCsvContextMenu({
+  actions,
+  busy,
+  runAction,
+  closeMenu,
+}: XlsxContextMenuRenderProps) {
+  const visibleActions = filterCsvContextActions(actions);
+  if (visibleActions.length === 0) return null;
+
+  return (
+    <div className="min-w-48 overflow-x-hidden overflow-y-auto rounded-xl bg-popover p-1.5 text-popover-foreground shadow-xl shadow-black/10 ring-1 ring-foreground/8 dark:shadow-black/40 dark:ring-white/8">
+      {visibleActions.map((action) => (
+        <Fragment key={action.id}>
+          {action.separatorBefore ? (
+            <div role="separator" className="-mx-1.5 my-1.5 h-px bg-border" />
+          ) : null}
+          <button
+            type="button"
+            role="menuitem"
+            tabIndex={-1}
+            disabled={busy || action.disabled}
+            className={cn(
+              "flex w-full cursor-default items-center justify-between gap-4 rounded-md px-2.5 py-1.5 text-left text-sm outline-hidden select-none hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:text-accent-foreground disabled:pointer-events-none disabled:opacity-50",
+              action.destructive &&
+                "text-destructive hover:bg-destructive/10 hover:text-destructive focus-visible:bg-destructive/10 focus-visible:text-destructive dark:hover:bg-destructive/20 dark:focus-visible:bg-destructive/20",
+            )}
+            onClick={() => {
+              void runAction(action.id).then((completed) => {
+                if (completed) closeMenu();
+              });
+            }}
+          >
+            <span>{action.label}</span>
+            {action.shortcut ? (
+              <span className="ml-auto text-xs tracking-widest text-muted-foreground">
+                {action.shortcut}
+              </span>
+            ) : null}
+          </button>
+        </Fragment>
+      ))}
+    </div>
+  );
+}
+
 export type SpreadsheetDocumentPaneProps = {
   file: KnowledgeFile;
   capabilities: SpreadsheetCapabilities;
+  maxFileBytes: number;
   tree: KnowledgeTree;
   fileActions: KnowledgeFileActions;
   onDirtyChange: (dirty: boolean) => void;
@@ -89,6 +175,7 @@ export type SpreadsheetDocumentPaneProps = {
 export function SpreadsheetDocumentPane({
   file,
   capabilities,
+  maxFileBytes,
   tree,
   fileActions,
   onDirtyChange,
@@ -212,6 +299,8 @@ export function SpreadsheetDocumentPane({
     }
   }, [file.hasFile, file.name, fetchBlob, downloadPath]);
 
+  const effectiveTab: ViewTab = file.charCount > 0 ? activeTab : "sheet";
+
   // Nudge the canvas grid to re-measure when returning from "Texto extraído".
   const handleTabChange = (next: ViewTab) => {
     setActiveTab(next);
@@ -231,7 +320,7 @@ export function SpreadsheetDocumentPane({
         fileActions={fileActions}
         downloading={downloading}
         error={bufferState.error}
-        activeTab={activeTab}
+        activeTab={effectiveTab}
         onTabChange={handleTabChange}
         onDownload={() => void handleDownload()}
         onRetry={() => setFetchNonce((current) => current + 1)}
@@ -245,6 +334,7 @@ export function SpreadsheetDocumentPane({
       key={providerKey}
       file={bufferState.buffer}
       fileName={file.name}
+      maxFileSizeBytes={maxFileBytes}
       readOnly={!capabilities.editable}
       isDark={isDark}
       locale="es"
@@ -256,7 +346,7 @@ export function SpreadsheetDocumentPane({
         tree={tree}
         fileActions={fileActions}
         isDark={isDark}
-        activeTab={activeTab}
+        activeTab={effectiveTab}
         downloading={downloading}
         onTabChange={handleTabChange}
         onDownload={() => void handleDownload()}
@@ -597,9 +687,13 @@ function SpreadsheetWorkbookSurface({
   onClose: () => void;
 }) {
   const controller = useXlsxViewer();
+  const editing = useXlsxViewerEditing();
   const isMac = useIsMac();
   const saveSpreadsheet = useSaveKnowledgeSpreadsheet();
 
+  const paneRef = useRef<HTMLDivElement>(null);
+  const pendingSaveRef = useRef(false);
+  const [saveRequestCount, setSaveRequestCount] = useState(0);
   const [savedRevision, setSavedRevision] = useState<number | null>(null);
   const [hasSavedOnce, setHasSavedOnce] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -615,7 +709,8 @@ function SpreadsheetWorkbookSurface({
     savedRevision !== null &&
     !controller.isLoading &&
     !controller.error &&
-    controller.revision !== savedRevision;
+    controller.revision !== savedRevision &&
+    (hasSavedOnce || editing.canUndo);
 
   useEffect(() => {
     onDirtyChange(dirty);
@@ -624,6 +719,13 @@ function SpreadsheetWorkbookSurface({
   useEffect(() => {
     onSavingChange(saving);
   }, [saving, onSavingChange]);
+
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
 
   const handleSave = useCallback(async () => {
     if (!capabilities.editable || !dirty || saving || controller.isLoading) {
@@ -639,12 +741,12 @@ function SpreadsheetWorkbookSurface({
         );
         return;
       }
-      const result = await saveSpreadsheet.mutateAsync({
+      await saveSpreadsheet.mutateAsync({
         id: file.id,
         bytes,
         fileName: file.name,
+        onPersisted: (savedFile) => onSaved(savedFile, bytes),
       });
-      onSaved(result.file, bytes);
       setSavedRevision(revisionAtSave);
       setHasSavedOnce(true);
       toast.success("Hoja de cálculo guardada.");
@@ -670,6 +772,19 @@ function SpreadsheetWorkbookSurface({
     onSaved,
   ]);
 
+  useEffect(() => {
+    if (!pendingSaveRef.current) return;
+    pendingSaveRef.current = false;
+    if (!dirty) return;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) void handleSave();
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [saveRequestCount, controller.revision, dirty, handleSave]);
+
   const onPaneKeyDownCapture = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.nativeEvent.isComposing) return;
     if (
@@ -679,9 +794,22 @@ function SpreadsheetWorkbookSurface({
       event.key.toLowerCase() === "s"
     ) {
       event.preventDefault();
-      if (capabilities.editable) {
-        void handleSave();
+      if (!capabilities.editable) return;
+      const activeEl = document.activeElement;
+      const isEditingInput =
+        activeEl instanceof HTMLElement &&
+        paneRef.current?.contains(activeEl) &&
+        (activeEl.tagName === "INPUT" ||
+          activeEl.tagName === "TEXTAREA" ||
+          activeEl.isContentEditable);
+      if (isEditingInput) {
+        // Blurring synchronously commits both the formula bar <input> and XlsxViewer's inline <textarea>.
+        pendingSaveRef.current = true;
+        activeEl.blur();
+        setSaveRequestCount((count) => count + 1);
+        return;
       }
+      void handleSave();
     }
   };
 
@@ -696,6 +824,7 @@ function SpreadsheetWorkbookSurface({
 
   return (
     <div
+      ref={paneRef}
       onKeyDownCapture={onPaneKeyDownCapture}
       className="flex min-h-0 flex-1 flex-col overflow-hidden"
     >
@@ -834,6 +963,16 @@ function SpreadsheetWorkbookSurface({
             readOnly={!capabilities.editable}
             isDark={isDark}
             messages={SPANISH_XLSX_MESSAGES}
+            renderContextMenu={
+              capabilities.mode === "csv-editable"
+                ? renderCsvContextMenu
+                : undefined
+            }
+            contextMenuClassName={
+              capabilities.mode === "csv-editable"
+                ? "min-w-0 border-0 bg-transparent p-0 shadow-none"
+                : undefined
+            }
             loadingState={
               <div className="flex h-full flex-col gap-3 p-4">
                 <Skeleton className="h-7 w-full rounded-md" />

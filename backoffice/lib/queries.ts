@@ -371,7 +371,17 @@ export function useFetchBlob() {
         },
       });
       if (!response.ok) {
-        throw new ApiError(response.status, "No se pudo descargar el archivo.");
+        const contentType = response.headers.get("content-type") ?? "";
+        let message = "No se pudo descargar el archivo.";
+        let code: string | undefined;
+        if (contentType.includes("application/json")) {
+          const json = (await response.json().catch(() => null)) as {
+            error?: { message?: string; code?: string };
+          } | null;
+          if (json?.error?.message) message = json.error.message;
+          code = json?.error?.code;
+        }
+        throw new ApiError(response.status, message, code);
       }
       return response.blob();
     },
@@ -592,6 +602,7 @@ export type SaveKnowledgeSpreadsheetInput = {
   id: string;
   bytes: Uint8Array;
   fileName: string;
+  onPersisted?: (savedFile: KnowledgeFile) => void;
 };
 
 export function useSaveKnowledgeSpreadsheet() {
@@ -616,7 +627,8 @@ export function useSaveKnowledgeSpreadsheet() {
         },
       );
     },
-    onSuccess: (_result, { id }) => {
+    onSuccess: (result, { id, onPersisted }) => {
+      onPersisted?.(result.file);
       void client.invalidateQueries({ queryKey: ["knowledge", "file", id] });
       return refreshKnowledge(client);
     },

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type KeyboardEvent } from "react";
+import { useRef, useState, type KeyboardEvent } from "react";
 import {
   useXlsxViewer,
   useXlsxViewerEditing,
@@ -59,21 +59,21 @@ const NUMBER_FORMATS: NumberFormatOption[] = [
   },
   {
     label: "Moneda ($)",
-    preview: "$1,234.50",
+    preview: "$1.234,50",
     style: {
       numberFormat: { formatType: "custom", formatString: "$#,##0.00" },
     },
   },
   {
     label: "Número",
-    preview: "1,234.50",
+    preview: "1.234,50",
     style: {
       numberFormat: { formatType: "custom", formatString: "#,##0.00" },
     },
   },
   {
     label: "Porcentaje (%)",
-    preview: "12.5%",
+    preview: "12,5%",
     style: {
       numberFormat: { formatType: "custom", formatString: "0.0%" },
     },
@@ -131,6 +131,115 @@ const EMPTY_STYLE: ActiveCellStyleSnapshot = {
   horizontal: null,
   wrapText: false,
 };
+
+type RawCellSnapshot = {
+  text: string;
+  isTextValue: boolean;
+  isTextFormatted: boolean;
+};
+
+const EMPTY_RAW_CELL: RawCellSnapshot = {
+  text: "",
+  isTextValue: false,
+  isTextFormatted: false,
+};
+
+const decimalSeparatorCache = new Map<string, string>();
+
+function getLocaleDecimalSeparator(locale: string): string {
+  const cached = decimalSeparatorCache.get(locale);
+  if (cached) return cached;
+  const separator =
+    new Intl.NumberFormat(locale)
+      .formatToParts(1.1)
+      .find((part) => part.type === "decimal")?.value ?? ".";
+  decimalSeparatorCache.set(locale, separator);
+  return separator;
+}
+
+function readRawCellSnapshot(
+  getActiveWorksheet: ReturnType<typeof useXlsxViewer>["getActiveWorksheet"],
+  activeCell: XlsxCellAddress | null,
+  formula: string,
+  locale: string,
+  fallbackDisplayValue: () => string,
+): RawCellSnapshot {
+  if (!activeCell) return EMPTY_RAW_CELL;
+
+  let worksheet: ReturnType<typeof getActiveWorksheet> = null;
+  let isTextFormatted = false;
+  try {
+    worksheet = getActiveWorksheet();
+    if (worksheet) {
+      const style = worksheet.getCellStyleAt(activeCell.row, activeCell.col) as
+        | { numberFormat?: { formatString?: string; id?: number } }
+        | null
+        | undefined;
+      isTextFormatted =
+        style?.numberFormat?.formatString === "@" ||
+        style?.numberFormat?.id === 49;
+    }
+  } catch {
+    worksheet = null;
+  }
+
+  if (formula) {
+    return {
+      text: formula.startsWith("=") ? formula : `=${formula}`,
+      isTextValue: false,
+      isTextFormatted,
+    };
+  }
+
+  if (!worksheet) {
+    return {
+      text: fallbackDisplayValue(),
+      isTextValue: false,
+      isTextFormatted,
+    };
+  }
+
+  try {
+    const cellValue = worksheet.getCellAt(activeCell.row, activeCell.col);
+    try {
+      if (!cellValue || cellValue.is_empty) {
+        return { text: "", isTextValue: false, isTextFormatted };
+      }
+      if (cellValue.is_number) {
+        const numeric = cellValue.asNumber();
+        const decimal = getLocaleDecimalSeparator(locale);
+        return {
+          text:
+            numeric !== undefined
+              ? String(numeric).replace(".", decimal)
+              : cellValue.toString(),
+          isTextValue: false,
+          isTextFormatted,
+        };
+      }
+      if (cellValue.is_text) {
+        return {
+          text: cellValue.asText() ?? cellValue.toString(),
+          isTextValue: true,
+          isTextFormatted,
+        };
+      }
+      return {
+        text: cellValue.toString(),
+        isTextValue: false,
+        isTextFormatted,
+      };
+    } finally {
+      cellValue?.free?.();
+    }
+  } catch {
+    return {
+      text: fallbackDisplayValue(),
+      isTextValue: false,
+      isTextFormatted,
+    };
+  }
+}
 
 function readActiveCellStyle(
   getActiveWorksheet: ReturnType<typeof useXlsxViewer>["getActiveWorksheet"],
@@ -214,6 +323,7 @@ export function SpreadsheetToolbar({
   const [draft, setDraft] = useState<{ key: string; value: string } | null>(
     null,
   );
+  const skipNextBlurCommitRef = useRef(false);
 
   const disabled =
     controller.isLoading || Boolean(controller.error) || editing.readOnly;
@@ -249,15 +359,16 @@ export function SpreadsheetToolbar({
     : selection.activeCell
       ? editing.getCellFormula(selection.activeCell)
       : "";
-  const cellText = chartFormulaTarget
-    ? activeFormula
-    : selection.activeCell
-      ? activeFormula
-        ? activeFormula.startsWith("=")
-          ? activeFormula
-          : `=${activeFormula}`
-        : editing.getCellDisplayValue(selection.activeCell)
-      : "";
+  const rawCell = chartFormulaTarget
+    ? { text: activeFormula, isTextValue: false, isTextFormatted: false }
+    : readRawCellSnapshot(
+        controller.getActiveWorksheet,
+        selection.activeCell,
+        activeFormula,
+        controller.locale,
+        () => editing.getCellDisplayValue(selection.activeCell),
+      );
+  const cellText = rawCell.text;
 
   const selectionKey = chartFormulaTarget
     ? `chart:${chartFormulaTarget.chartId}:${chartFormulaTarget.seriesIndex}:${controller.revision}`
@@ -279,22 +390,50 @@ export function SpreadsheetToolbar({
       editing.setSelectedFormula(nextValue);
       return;
     }
+    if (nextValue === "") {
+      editing.setSelectedCellValue("");
+      return;
+    }
+    if (!capabilities.supportsFormatting) {
+      // In CSV/TSV mode every cell is plain text; prefixing "'" prevents number/formula coercion
+      // and react-xlsx strips the single leading apostrophe before storing the literal string.
+      const literal =
+        rawCell.isTextFormatted && !nextValue.startsWith("'")
+          ? nextValue
+          : `'${nextValue}`;
+      editing.setSelectedCellValue(
+        literal === rawCell.text && !nextValue.startsWith("'")
+          ? nextValue
+          : literal,
+      );
+      return;
+    }
+    if (nextValue.startsWith("'")) {
+      editing.setSelectedCellValue(nextValue);
+      return;
+    }
+    if (rawCell.isTextFormatted) {
+      editing.setSelectedCellValue(nextValue);
+      return;
+    }
     const trimmed = nextValue.trim();
     if (trimmed.startsWith("=")) {
       editing.setSelectedFormula(trimmed);
-    } else {
-      editing.setSelectedCellValue(nextValue);
+      return;
     }
+    editing.setSelectedCellValue(nextValue);
   };
 
   const onFormulaKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing) return;
     if (event.key === "Enter") {
       event.preventDefault();
+      skipNextBlurCommitRef.current = true;
       commitFormulaBar(formulaInputValue);
       event.currentTarget.blur();
     } else if (event.key === "Escape") {
       event.preventDefault();
+      skipNextBlurCommitRef.current = true;
       setDraft(null);
       event.currentTarget.blur();
     }
@@ -695,7 +834,9 @@ export function SpreadsheetToolbar({
             !selection.activeCell && !chartFormulaTarget
               ? "Selecciona una celda…"
               : capabilities.editable
-                ? "Escribe un valor o fórmula (=SUM…)"
+                ? capabilities.supportsFormatting
+                  ? "Escribe un valor o fórmula (=SUM…)"
+                  : "Escribe un valor…"
                 : ""
           }
           className={cn(
@@ -710,6 +851,10 @@ export function SpreadsheetToolbar({
           }}
           onKeyDown={onFormulaKeyDown}
           onBlur={() => {
+            if (skipNextBlurCommitRef.current) {
+              skipNextBlurCommitRef.current = false;
+              return;
+            }
             if (isEditingBar) commitFormulaBar(draft.value);
           }}
         />

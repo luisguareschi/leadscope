@@ -183,8 +183,12 @@ function parseDelimitedRows(
 
 function sheetNameFromFileName(fileName: string): string {
   const stem = fileName.replace(/\.[^.]+$/, "");
-  const cleaned = stem.replace(EXCEL_INVALID_SHEET_CHARS, " ").trim();
-  return cleaned.slice(0, 31) || "Hoja1";
+  const cleaned = stem
+    .replace(EXCEL_INVALID_SHEET_CHARS, " ")
+    .trim()
+    .slice(0, 31)
+    .replace(/^['\s]+|['\s]+$/g, "");
+  return cleaned || "Hoja1";
 }
 
 function escapeDelimitedField(value: string, delimiter: CsvDelimiter): string {
@@ -221,6 +225,16 @@ export function toWorkbookXlsxBuffer(
       const rows = parseDelimitedRows(rawText, delimiter);
       const workbook = XLSX.utils.book_new();
       const worksheet = XLSX.utils.aoa_to_sheet(rows);
+      for (const [address, cell] of Object.entries(worksheet)) {
+        if (address.startsWith("!")) continue;
+        if (
+          cell &&
+          typeof cell === "object" &&
+          (cell as XLSX.CellObject).t === "s"
+        ) {
+          (cell as XLSX.CellObject).z = "@";
+        }
+      }
       const colWidths: number[] = [];
       for (const row of rows.slice(0, 200)) {
         for (let c = 0; c < row.length; c++) {
@@ -315,11 +329,17 @@ export function xlsxBufferToDelimitedBuffer(
     );
   }
 
+  const ref = sheet["!ref"];
+  const range = ref
+    ? { s: { r: 0, c: 0 }, e: XLSX.utils.decode_range(ref).e }
+    : undefined;
+
   const rawRows = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
     header: 1,
     raw: false,
     defval: "",
     blankrows: true,
+    ...(range ? { range } : {}),
   });
 
   const stringRows = rawRows.map((row) =>

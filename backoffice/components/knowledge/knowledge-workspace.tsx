@@ -456,6 +456,7 @@ export function KnowledgeWorkspace({ data }: { data: KnowledgeList }) {
               key={`sheet:${activeFile.id}`}
               file={activeFile}
               capabilities={activeSpreadsheetCapabilities}
+              maxFileBytes={data.usage.maxFileBytes}
               tree={tree}
               fileActions={fileActions}
               onDirtyChange={setDirty}

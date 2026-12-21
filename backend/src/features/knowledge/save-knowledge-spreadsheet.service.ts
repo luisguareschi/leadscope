@@ -112,7 +112,11 @@ export async function saveKnowledgeSpreadsheet(
       });
       if (!current) throw notFound("Archivo no encontrado");
       const currentMode = spreadsheetEditMode(current.format, current.name);
-      if (currentMode !== mode) {
+      if (
+        currentMode !== mode ||
+        current.name.toLowerCase().endsWith(".tsv") !==
+          found.name.toLowerCase().endsWith(".tsv")
+      ) {
         throw badRequest(NOT_EDITABLE_MESSAGE, "spreadsheet_not_editable");
       }
       if (current.visibility === "internal" && metadata.charCount === 0) {
