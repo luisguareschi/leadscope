@@ -588,6 +588,41 @@ export function useUpdateKnowledgeDocument() {
   });
 }
 
+export type SaveKnowledgeSpreadsheetInput = {
+  id: string;
+  bytes: Uint8Array;
+  fileName: string;
+};
+
+export function useSaveKnowledgeSpreadsheet() {
+  const api = useApi();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, bytes, fileName }: SaveKnowledgeSpreadsheetInput) => {
+      const copy = new Uint8Array(bytes.byteLength);
+      copy.set(bytes);
+      const body = new FormData();
+      body.append(
+        "file",
+        new File([copy], fileName, {
+          type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        }),
+      );
+      return api<{ file: KnowledgeFile }>(
+        `/internal/knowledge/files/${id}/spreadsheet`,
+        {
+          method: "PUT",
+          body,
+        },
+      );
+    },
+    onSuccess: (_result, { id }) => {
+      void client.invalidateQueries({ queryKey: ["knowledge", "file", id] });
+      return refreshKnowledge(client);
+    },
+  });
+}
+
 export function useDeleteKnowledgeFile() {
   const api = useApi();
   const client = useQueryClient();

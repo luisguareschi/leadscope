@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Panel } from "@/components/panel";
@@ -13,6 +14,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { formatNumber } from "@/lib/format";
 import {
@@ -50,7 +52,28 @@ import {
 import { MarkdownDocumentPane } from "./markdown-document-pane";
 import { MoveDialog, type MoveRequest } from "./move-dialog";
 import { NameDialog, splitExtension, type NameRequest } from "./name-dialog";
+import { spreadsheetCapabilities } from "./spreadsheet-model";
 import { useUploadQueue } from "./upload-dropzone";
+
+const SpreadsheetDocumentPane = dynamic(
+  () =>
+    import("./spreadsheet-document-pane").then(
+      (mod) => mod.SpreadsheetDocumentPane,
+    ),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="flex min-h-0 flex-1 flex-col gap-3 p-4">
+        <div className="flex items-center justify-between gap-2 border-b border-border/70 pb-3">
+          <Skeleton className="h-5 w-48 rounded-md" />
+          <Skeleton className="h-8 w-24 rounded-full" />
+        </div>
+        <Skeleton className="h-8 w-full rounded-md" />
+        <Skeleton className="min-h-0 w-full flex-1 rounded-lg" />
+      </div>
+    ),
+  },
+);
 
 function initialSelectionFromUrl(files: KnowledgeFile[]): KnowledgeSelection {
   if (typeof window === "undefined") return { kind: "empty" };
@@ -116,6 +139,10 @@ export function KnowledgeWorkspace({ data }: { data: KnowledgeList }) {
     selection.kind === "file"
       ? (data.files.find((file) => file.id === selection.fileId) ?? null)
       : null;
+
+  const activeSpreadsheetCapabilities = activeFile
+    ? spreadsheetCapabilities(activeFile)
+    : null;
 
   const effectiveSelection = useMemo<KnowledgeSelection>(() => {
     if (selection.kind === "file" && !activeFile) return { kind: "empty" };
@@ -423,6 +450,17 @@ export function KnowledgeWorkspace({ data }: { data: KnowledgeList }) {
               onCreated={handleCreatedDocument}
               onRequestClose={() => navigate({ kind: "empty" })}
               onDiscardClose={() => applySelection({ kind: "empty" })}
+            />
+          ) : activeFile && activeSpreadsheetCapabilities ? (
+            <SpreadsheetDocumentPane
+              key={`sheet:${activeFile.id}`}
+              file={activeFile}
+              capabilities={activeSpreadsheetCapabilities}
+              tree={tree}
+              fileActions={fileActions}
+              onDirtyChange={setDirty}
+              onSavingChange={setSaving}
+              onClose={() => navigate({ kind: "empty" })}
             />
           ) : activeFile ? (
             <KnowledgeFileViewerPane
