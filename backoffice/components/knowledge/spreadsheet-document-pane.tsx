@@ -120,13 +120,12 @@ function renderCsvContextMenu({
   actions,
   busy,
   runAction,
-  closeMenu,
 }: XlsxContextMenuRenderProps) {
   const visibleActions = filterCsvContextActions(actions);
   if (visibleActions.length === 0) return null;
 
   return (
-    <div className="min-w-48 overflow-x-hidden overflow-y-auto rounded-xl bg-popover p-1.5 text-popover-foreground shadow-xl shadow-black/10 ring-1 ring-foreground/8 dark:shadow-black/40 dark:ring-white/8">
+    <>
       {visibleActions.map((action) => (
         <Fragment key={action.id}>
           {action.separatorBefore ? (
@@ -143,9 +142,7 @@ function renderCsvContextMenu({
                 "text-destructive hover:bg-destructive/10 hover:text-destructive focus-visible:bg-destructive/10 focus-visible:text-destructive dark:hover:bg-destructive/20 dark:focus-visible:bg-destructive/20",
             )}
             onClick={() => {
-              void runAction(action.id).then((completed) => {
-                if (completed) closeMenu();
-              });
+              void runAction(action.id);
             }}
           >
             <span>{action.label}</span>
@@ -157,7 +154,7 @@ function renderCsvContextMenu({
           </button>
         </Fragment>
       ))}
-    </div>
+    </>
   );
 }
 
@@ -693,6 +690,8 @@ function SpreadsheetWorkbookSurface({
 
   const paneRef = useRef<HTMLDivElement>(null);
   const pendingSaveRef = useRef(false);
+  const savingInFlightRef = useRef(false);
+  const [exporting, setExporting] = useState(false);
   const [saveRequestCount, setSaveRequestCount] = useState(0);
   const [savedRevision, setSavedRevision] = useState<number | null>(null);
   const [hasSavedOnce, setHasSavedOnce] = useState(false);
@@ -703,7 +702,7 @@ function SpreadsheetWorkbookSurface({
     setSavedRevision(controller.revision);
   }
 
-  const saving = saveSpreadsheet.isPending;
+  const saving = exporting || saveSpreadsheet.isPending;
   const dirty =
     capabilities.editable &&
     savedRevision !== null &&
@@ -728,9 +727,17 @@ function SpreadsheetWorkbookSurface({
   }, [dirty]);
 
   const handleSave = useCallback(async () => {
-    if (!capabilities.editable || !dirty || saving || controller.isLoading) {
+    if (
+      !capabilities.editable ||
+      !dirty ||
+      saving ||
+      savingInFlightRef.current ||
+      controller.isLoading
+    ) {
       return;
     }
+    savingInFlightRef.current = true;
+    setExporting(true);
     setSaveError(null);
     const revisionAtSave = controller.revision;
     try {
@@ -760,6 +767,9 @@ function SpreadsheetWorkbookSurface({
             : "No se pudo guardar la hoja de cálculo.",
         );
       }
+    } finally {
+      savingInFlightRef.current = false;
+      setExporting(false);
     }
   }, [
     capabilities.editable,
@@ -970,7 +980,7 @@ function SpreadsheetWorkbookSurface({
             }
             contextMenuClassName={
               capabilities.mode === "csv-editable"
-                ? "min-w-0 border-0 bg-transparent p-0 shadow-none"
+                ? "min-w-48 overflow-x-hidden overflow-y-auto rounded-xl border-0 bg-popover p-1.5 text-popover-foreground shadow-xl shadow-black/10 ring-1 ring-foreground/8 dark:shadow-black/40 dark:ring-white/8"
                 : undefined
             }
             loadingState={

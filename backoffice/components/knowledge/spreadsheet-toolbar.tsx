@@ -134,13 +134,11 @@ const EMPTY_STYLE: ActiveCellStyleSnapshot = {
 
 type RawCellSnapshot = {
   text: string;
-  isTextValue: boolean;
   isTextFormatted: boolean;
 };
 
 const EMPTY_RAW_CELL: RawCellSnapshot = {
   text: "",
-  isTextValue: false,
   isTextFormatted: false,
 };
 
@@ -186,7 +184,6 @@ function readRawCellSnapshot(
   if (formula) {
     return {
       text: formula.startsWith("=") ? formula : `=${formula}`,
-      isTextValue: false,
       isTextFormatted,
     };
   }
@@ -194,7 +191,6 @@ function readRawCellSnapshot(
   if (!worksheet) {
     return {
       text: fallbackDisplayValue(),
-      isTextValue: false,
       isTextFormatted,
     };
   }
@@ -203,7 +199,7 @@ function readRawCellSnapshot(
     const cellValue = worksheet.getCellAt(activeCell.row, activeCell.col);
     try {
       if (!cellValue || cellValue.is_empty) {
-        return { text: "", isTextValue: false, isTextFormatted };
+        return { text: "", isTextFormatted };
       }
       if (cellValue.is_number) {
         const numeric = cellValue.asNumber();
@@ -213,20 +209,17 @@ function readRawCellSnapshot(
             numeric !== undefined
               ? String(numeric).replace(".", decimal)
               : cellValue.toString(),
-          isTextValue: false,
           isTextFormatted,
         };
       }
       if (cellValue.is_text) {
         return {
           text: cellValue.asText() ?? cellValue.toString(),
-          isTextValue: true,
           isTextFormatted,
         };
       }
       return {
         text: cellValue.toString(),
-        isTextValue: false,
         isTextFormatted,
       };
     } finally {
@@ -235,7 +228,6 @@ function readRawCellSnapshot(
   } catch {
     return {
       text: fallbackDisplayValue(),
-      isTextValue: false,
       isTextFormatted,
     };
   }
@@ -360,7 +352,7 @@ export function SpreadsheetToolbar({
       ? editing.getCellFormula(selection.activeCell)
       : "";
   const rawCell = chartFormulaTarget
-    ? { text: activeFormula, isTextValue: false, isTextFormatted: false }
+    ? { text: activeFormula, isTextFormatted: false }
     : readRawCellSnapshot(
         controller.getActiveWorksheet,
         selection.activeCell,
@@ -401,11 +393,14 @@ export function SpreadsheetToolbar({
         rawCell.isTextFormatted && !nextValue.startsWith("'")
           ? nextValue
           : `'${nextValue}`;
-      editing.setSelectedCellValue(
-        literal === rawCell.text && !nextValue.startsWith("'")
-          ? nextValue
-          : literal,
-      );
+      if (literal === rawCell.text && !nextValue.startsWith("'")) {
+        editing.setSelectedCellStyle({
+          numberFormat: { formatType: "custom", formatString: "@" },
+        });
+        editing.setSelectedCellValue(nextValue);
+        return;
+      }
+      editing.setSelectedCellValue(literal);
       return;
     }
     if (nextValue.startsWith("'")) {
