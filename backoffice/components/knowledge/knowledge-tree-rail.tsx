@@ -642,7 +642,8 @@ export function KnowledgeTreeRail({
                                 : file.name
                             }
                             className={cn(
-                              "group relative flex h-8 items-center gap-1.5 rounded-lg pr-1 text-[13px] transition-colors",
+                              "group relative flex items-center gap-1.5 rounded-lg pr-1 text-[13px] transition-colors",
+                              file.description ? "min-h-8 py-1.5" : "h-8",
                               active
                                 ? "bg-accent font-medium text-foreground"
                                 : "text-foreground/85 hover:bg-muted/80 data-popup-open:bg-muted/80",
@@ -656,16 +657,38 @@ export function KnowledgeTreeRail({
                               type="button"
                               aria-current={active ? "page" : undefined}
                               onClick={() => onSelectFile(file.id)}
-                              className="flex min-w-0 flex-1 items-center gap-1.5 text-left outline-none after:absolute after:inset-0 focus-visible:underline"
+                              className={cn(
+                                "flex min-w-0 flex-1 gap-1.5 text-left outline-none after:absolute after:inset-0 focus-visible:underline",
+                                file.description
+                                  ? "items-start"
+                                  : "items-center",
+                              )}
                             >
                               <span aria-hidden className="size-3.5 shrink-0" />
-                              <span className="flex min-w-0 flex-1 items-center gap-2">
+                              <span
+                                className={cn(
+                                  "flex min-w-0 flex-1 gap-2",
+                                  file.description
+                                    ? "items-start"
+                                    : "items-center",
+                                )}
+                              >
                                 <FormatIcon
                                   format={file.format}
-                                  className="size-4 shrink-0"
+                                  className={cn(
+                                    "size-4 shrink-0",
+                                    file.description && "mt-px",
+                                  )}
                                 />
-                                <span className="min-w-0 flex-1 truncate">
-                                  {file.name}
+                                <span className="flex min-w-0 flex-1 flex-col">
+                                  <span className="truncate leading-tight">
+                                    {file.name}
+                                  </span>
+                                  {file.description ? (
+                                    <span className="mt-0.5 truncate text-[11px] leading-tight font-normal text-muted-foreground">
+                                      {file.description}
+                                    </span>
+                                  ) : null}
                                 </span>
                               </span>
                             </button>
