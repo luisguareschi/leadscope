@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import {
+  Code2Icon,
   DownloadIcon,
   ExternalLinkIcon,
   EyeIcon,
@@ -9,6 +10,7 @@ import {
   FileTypeIcon,
 } from "lucide-react";
 import { toast } from "sonner";
+import { MarkdownPreview } from "@/components/markdown/markdown-preview";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -35,7 +37,7 @@ const IMAGE_MIMES = new Set([
   "image/gif",
 ]);
 
-export type FilePreviewKind = "image" | "pdf" | "text" | "none";
+export type FilePreviewKind = "image" | "pdf" | "markdown" | "text" | "none";
 export type MediaPreviewKind = "image" | "pdf";
 
 export type MediaPreviewItem = {
@@ -80,6 +82,9 @@ export function filePreviewKind(file: KnowledgeFile): FilePreviewKind {
   if (file.hasFile && (file.format === "pdf" || mime === "application/pdf")) {
     return "pdf";
   }
+  if (file.format === "md" && file.charCount > 0) {
+    return "markdown";
+  }
   if (file.charCount > 0) {
     return "text";
   }
@@ -103,7 +108,7 @@ function safeImageMime(mimeType: string, rawBlob: Blob): string {
   return "image/png";
 }
 
-function useVisualBlob({
+export function useVisualBlob({
   enabled,
   downloadPath,
   kind,
@@ -153,7 +158,7 @@ function useVisualBlob({
   return blobState;
 }
 
-function VisualPreviewPane({
+export function VisualPreviewPane({
   kind,
   name,
   loading,
@@ -161,6 +166,7 @@ function VisualPreviewPane({
   url,
   isIOS,
   onOpenNewTab,
+  fillHeight = false,
 }: {
   kind: MediaPreviewKind;
   name: string;
@@ -169,12 +175,23 @@ function VisualPreviewPane({
   url: string | null;
   isIOS: boolean;
   onOpenNewTab: () => void;
+  fillHeight?: boolean;
 }) {
   if (kind === "image") {
     return (
-      <div className="flex min-h-48 items-center justify-center overflow-hidden rounded-xl bg-muted/60 p-4">
+      <div
+        className={cn(
+          "flex items-center justify-center overflow-hidden rounded-xl bg-muted/60 p-4",
+          fillHeight ? "min-h-0 flex-1" : "min-h-48",
+        )}
+      >
         {loading ? (
-          <Skeleton className="h-64 w-full rounded-lg" />
+          <Skeleton
+            className={cn(
+              "w-full rounded-lg",
+              fillHeight ? "h-full min-h-64" : "h-64",
+            )}
+          />
         ) : error ? (
           <p className="text-sm text-destructive">{error}</p>
         ) : url ? (
@@ -182,7 +199,12 @@ function VisualPreviewPane({
           <img
             src={url}
             alt={name}
-            className="max-h-[min(60vh,calc(100dvh-16rem))] max-w-full rounded-lg object-contain"
+            className={cn(
+              "max-w-full rounded-lg object-contain",
+              fillHeight
+                ? "max-h-full"
+                : "max-h-[min(60vh,calc(100dvh-16rem))]",
+            )}
           />
         ) : null}
       </div>
@@ -190,17 +212,32 @@ function VisualPreviewPane({
   }
 
   return (
-    <div className="overflow-hidden rounded-xl bg-muted/60">
+    <div
+      className={cn(
+        "overflow-hidden rounded-xl bg-muted/60",
+        fillHeight && "flex min-h-0 flex-1 flex-col",
+      )}
+    >
       {loading ? (
-        <div className="p-4">
-          <Skeleton className="h-[min(68vh,calc(100dvh-16rem))] min-h-64 w-full rounded-lg" />
+        <div className={cn("p-4", fillHeight && "flex min-h-0 flex-1")}>
+          <Skeleton
+            className={cn(
+              "min-h-64 w-full rounded-lg",
+              fillHeight ? "h-full" : "h-[min(68vh,calc(100dvh-16rem))]",
+            )}
+          />
         </div>
       ) : error ? (
         <div className="p-4">
           <p className="text-sm text-destructive">{error}</p>
         </div>
       ) : url && isIOS ? (
-        <div className="flex flex-col items-center gap-3 px-6 py-10 text-center">
+        <div
+          className={cn(
+            "flex flex-col items-center justify-center gap-3 px-6 py-10 text-center",
+            fillHeight && "flex-1",
+          )}
+        >
           <span className="flex size-12 items-center justify-center rounded-full bg-primary/10">
             <FileTypeIcon className="size-5 text-red-600" />
           </span>
@@ -218,7 +255,10 @@ function VisualPreviewPane({
         <iframe
           src={url}
           title={name}
-          className="h-[min(68vh,calc(100dvh-16rem))] min-h-64 w-full rounded-xl border border-border/60 bg-white"
+          className={cn(
+            "min-h-64 w-full rounded-xl border border-border/60 bg-white",
+            fillHeight ? "h-full flex-1" : "h-[min(68vh,calc(100dvh-16rem))]",
+          )}
         />
       ) : null}
     </div>
@@ -382,12 +422,14 @@ function FilePreviewBody({
   const [activeTab, setActiveTab] = useState<PreviewTab>("visual");
   const [downloading, setDownloading] = useState(false);
 
-  const hasTabs = kind === "pdf" && file.charCount > 0;
+  const hasTabs = (kind === "pdf" || kind === "markdown") && file.charCount > 0;
   const visualActive =
     kind === "image" || (kind === "pdf" && activeTab === "visual");
   const textActive =
     file.charCount > 0 &&
-    (kind === "text" || (kind === "pdf" && activeTab === "text"));
+    (kind === "text" ||
+      kind === "markdown" ||
+      (kind === "pdf" && activeTab === "text"));
   const visualKind: MediaPreviewKind | null =
     kind === "image" || kind === "pdf" ? kind : null;
   const downloadPath = `/internal/knowledge/files/${file.id}/download?v=${encodeURIComponent(file.updatedAt)}`;
@@ -442,7 +484,7 @@ function FilePreviewBody({
         <DialogDescription>
           {file.formatLabel} · {formatBytes(file.sizeBytes)}
           {file.charCount > 0
-            ? ` · ${formatNumber(file.charCount)} caracteres extraídos${file.includeInPrompt ? "" : " (solo adjuntable, no entra al conocimiento)"}`
+            ? ` · ${formatNumber(file.charCount)} ${kind === "markdown" ? "caracteres" : "caracteres extraídos"}${file.includeInPrompt ? "" : " (solo adjuntable, no entra al conocimiento)"}`
             : ""}
           {isLegacyPdf
             ? ". Este PDF se subió antes de guardar el archivo original; reemplázalo para ver la vista previa visual."
@@ -465,8 +507,17 @@ function FilePreviewBody({
               Vista previa
             </TabsTrigger>
             <TabsTrigger value="text" className="px-3 text-xs">
-              <FileTextIcon className="size-3.5" />
-              Texto extraído
+              {kind === "markdown" ? (
+                <>
+                  <Code2Icon className="size-3.5" />
+                  Markdown
+                </>
+              ) : (
+                <>
+                  <FileTextIcon className="size-3.5" />
+                  Texto extraído
+                </>
+              )}
             </TabsTrigger>
           </TabsList>
         </Tabs>
@@ -482,6 +533,22 @@ function FilePreviewBody({
           isIOS={isIOS}
           onOpenNewTab={openInNewTab}
         />
+      ) : kind === "markdown" && activeTab === "visual" ? (
+        <div className="max-h-[min(60vh,calc(100dvh-16rem))] overflow-y-auto rounded-xl bg-muted/50 px-5 py-4 ring-1 ring-border/50">
+          {textQuery.data ? (
+            <MarkdownPreview content={textQuery.data.file.text} />
+          ) : textQuery.isError ? (
+            <p className="text-sm text-destructive">
+              {textQuery.error.message}
+            </p>
+          ) : (
+            <div className="flex flex-col gap-2">
+              <Skeleton className="h-4 w-full" />
+              <Skeleton className="h-4 w-5/6" />
+              <Skeleton className="h-4 w-2/3" />
+            </div>
+          )}
+        </div>
       ) : textActive ? (
         <div className="max-h-[min(60vh,calc(100dvh-16rem))] overflow-y-auto rounded-xl bg-muted p-4">
           {textQuery.data ? (

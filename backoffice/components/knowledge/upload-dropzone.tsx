@@ -1,12 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import {
-  CircleAlertIcon,
-  CircleCheckIcon,
-  UploadIcon,
-  XIcon,
-} from "lucide-react";
+import { CircleAlertIcon, CircleCheckIcon, XIcon } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
@@ -124,31 +119,14 @@ export function useUploadQueue(
   };
 }
 
-export function EmptyDropzone({ queue }: { queue: UploadQueue }) {
-  return (
-    <button
-      type="button"
-      onClick={() => queue.pick()}
-      className="m-3 flex w-[calc(100%-1.5rem)] flex-col items-center gap-3 rounded-xl border-2 border-dashed border-muted-foreground/25 px-6 py-12 text-center transition-colors outline-none hover:bg-muted/40 focus-visible:ring-3 focus-visible:ring-ring/40"
-    >
-      <span className="flex size-12 items-center justify-center rounded-full bg-primary/10 text-primary">
-        <UploadIcon className="size-4" />
-      </span>
-      <span className="flex flex-col gap-1">
-        <span className="text-sm font-medium">
-          Sube los documentos del asistente
-        </span>
-        <span className="text-[13px] text-muted-foreground">
-          Arrastra archivos aquí o haz clic para seleccionarlos. PDF, Word,
-          Excel, PowerPoint, CSV, texto, Markdown o imágenes (JPG, PNG, WebP).
-        </span>
-      </span>
-    </button>
-  );
-}
-
 /** The list unmounts when empty so the card's dividers stay single; it shrinks out first. */
-export function UploadRows({ queue }: { queue: UploadQueue }) {
+export function UploadRows({
+  queue,
+  compact = false,
+}: {
+  queue: UploadQueue;
+  compact?: boolean;
+}) {
   return (
     <AnimatePresence initial={false}>
       {queue.statuses.length > 0 ? (
@@ -156,7 +134,10 @@ export function UploadRows({ queue }: { queue: UploadQueue }) {
           key="uploads"
           {...rowMotion}
           layout={false}
-          className="divide-y divide-border/70 overflow-hidden"
+          className={cn(
+            "divide-y divide-border/70 overflow-hidden",
+            compact && "shrink-0 border-b border-border/70 bg-muted/25",
+          )}
         >
           <AnimatePresence initial={false}>
             {queue.statuses.map((status) => (
@@ -165,8 +146,18 @@ export function UploadRows({ queue }: { queue: UploadQueue }) {
                 {...rowMotion}
                 className="overflow-hidden"
               >
-                <div className="flex items-center gap-3 px-5 py-2.5">
-                  <span className="flex size-9 shrink-0 items-center justify-center">
+                <div
+                  className={cn(
+                    "flex items-center",
+                    compact ? "gap-2 px-3 py-2" : "gap-3 px-5 py-2.5",
+                  )}
+                >
+                  <span
+                    className={cn(
+                      "flex shrink-0 items-center justify-center",
+                      compact ? "size-5" : "size-9",
+                    )}
+                  >
                     {status.state === "uploading" ? (
                       <Spinner className="size-4 text-muted-foreground" />
                     ) : status.state === "done" ? (
@@ -176,12 +167,17 @@ export function UploadRows({ queue }: { queue: UploadQueue }) {
                     )}
                   </span>
                   <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                    <span className="truncate text-sm font-medium">
+                    <span
+                      className={cn(
+                        "truncate font-medium",
+                        compact ? "text-xs" : "text-sm",
+                      )}
+                    >
                       {status.name}
                     </span>
                     <span
                       className={cn(
-                        "text-xs",
+                        compact ? "text-[11px]" : "text-xs",
                         status.state === "error"
                           ? "text-destructive"
                           : "text-muted-foreground",

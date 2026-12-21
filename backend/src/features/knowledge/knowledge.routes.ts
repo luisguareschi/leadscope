@@ -1,5 +1,6 @@
 import { Router } from "express";
 import type { AppContext } from "../../context.js";
+import { createKnowledgeDocumentController } from "./create-knowledge-document.controller.js";
 import { createKnowledgeFolderController } from "./create-knowledge-folder.controller.js";
 import { deleteKnowledgeFileController } from "./delete-knowledge-file.controller.js";
 import { deleteKnowledgeFolderController } from "./delete-knowledge-folder.controller.js";
@@ -7,6 +8,7 @@ import { downloadKnowledgeFileController } from "./download-knowledge-file.contr
 import { getKnowledgeFileController } from "./get-knowledge-file.controller.js";
 import { listKnowledgeFilesController } from "./list-knowledge-files.controller.js";
 import { replaceKnowledgeFileController } from "./replace-knowledge-file.controller.js";
+import { updateKnowledgeDocumentController } from "./update-knowledge-document.controller.js";
 import { updateKnowledgeFileController } from "./update-knowledge-file.controller.js";
 import { updateKnowledgeFolderController } from "./update-knowledge-folder.controller.js";
 import { singleFileUpload } from "./upload-middleware.js";
@@ -25,6 +27,8 @@ export function knowledgeRoutes(ctx: AppContext): Router {
   );
   router.patch("/files/:id", updateKnowledgeFileController(ctx));
   router.delete("/files/:id", deleteKnowledgeFileController(ctx));
+  router.post("/documents", createKnowledgeDocumentController(ctx));
+  router.put("/documents/:id", updateKnowledgeDocumentController(ctx));
   router.post("/folders", createKnowledgeFolderController(ctx));
   router.patch("/folders/:id", updateKnowledgeFolderController(ctx));
   router.delete("/folders/:id", deleteKnowledgeFolderController(ctx));

@@ -8,6 +8,7 @@ import {
   useState,
   type ComponentType,
 } from "react";
+import { shift } from "@floating-ui/dom";
 import {
   Extension,
   type ChainedCommands,
@@ -44,6 +45,16 @@ import {
 
 const SLASH_PLUGIN_KEY = new PluginKey("instructionsSlashCommands");
 const EXIT_DURATION_MS = 130;
+const slashMenuPortals = new WeakMap<Editor, HTMLElement>();
+
+/** Registers a dialog/modal container so the slash menu mounts inside its focus trap. */
+export function setSlashMenuPortalContainer(
+  editor: Editor,
+  container: HTMLElement | null,
+) {
+  if (container) slashMenuPortals.set(editor, container);
+  else slashMenuPortals.delete(editor);
+}
 
 const SLASH_ICONS: Record<
   SlashCommandId,
@@ -160,7 +171,7 @@ const SlashMenuList = forwardRef<SlashMenuHandle, SlashMenuListProps>(
             ease: [0.22, 1, 0.36, 1],
           }}
           className={cn(
-            "z-50 w-72 overflow-hidden rounded-xl border border-border/80 bg-popover text-popover-foreground shadow-xl shadow-black/10 ring-1 ring-black/5 dark:shadow-black/40 dark:ring-white/10",
+            "z-[60] w-72 overflow-hidden rounded-xl border border-border/80 bg-popover text-popover-foreground shadow-xl shadow-black/10 ring-1 ring-black/5 dark:shadow-black/40 dark:ring-white/10",
             opensAbove ? "origin-bottom-left" : "origin-top-left",
             !open && "pointer-events-none",
           )}
@@ -240,6 +251,10 @@ export function createSlashCommandsExtension() {
           allowedPrefixes: [" "],
           placement: "bottom-start",
           offset: { mainAxis: 6, crossAxis: 0 },
+          floatingUi: {
+            strategy: "fixed",
+            middleware: [shift({ padding: 8 })],
+          },
           initialItems: [...SLASH_COMMANDS],
           dismissOnOutsideClick: true,
           allow: ({ state }) => !state.selection.$from.parent.type.spec.code,
@@ -263,6 +278,7 @@ export function createSlashCommandsExtension() {
               SlashMenuListProps
             > | null = null;
             let unmount: (() => void) | null = null;
+            let mountedExternally = false;
             let exitTimer: ReturnType<typeof setTimeout> | null = null;
             let exiting = false;
             let lastProps: Omit<SlashMenuListProps, "open"> | null = null;
@@ -275,6 +291,10 @@ export function createSlashCommandsExtension() {
               exiting = false;
               unmount?.();
               unmount = null;
+              if (mountedExternally) {
+                component?.element.remove();
+                mountedExternally = false;
+              }
               component?.destroy();
               component = null;
               lastProps = null;
@@ -296,13 +316,19 @@ export function createSlashCommandsExtension() {
                   editor: props.editor,
                 });
                 const element = component.element;
+                const portalContainer =
+                  slashMenuPortals.get(props.editor) ?? null;
+                if (portalContainer) {
+                  portalContainer.appendChild(element);
+                  mountedExternally = true;
+                }
                 unmount = props.mount(element, {
                   onPosition: ({ x, y, placement, strategy }) => {
                     if (exiting || !component || !lastProps) return;
                     element.style.position = strategy;
                     element.style.left = `${x}px`;
                     element.style.top = `${y}px`;
-                    element.style.zIndex = "50";
+                    element.style.zIndex = "60";
                     if (lastProps.placement !== placement) {
                       lastProps = { ...lastProps, placement };
                       component.updateProps({ ...lastProps, open: true });
@@ -325,6 +351,7 @@ export function createSlashCommandsExtension() {
               onKeyDown: (props: SuggestionKeyDownProps) => {
                 if (props.event.key === "Escape") {
                   props.event.preventDefault();
+                  props.event.stopPropagation();
                   exitSuggestion(props.view, SLASH_PLUGIN_KEY);
                   return true;
                 }

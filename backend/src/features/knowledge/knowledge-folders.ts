@@ -127,7 +127,7 @@ export async function assertFileNameFree(
     companyId: string;
     folderId: string | null;
     nameKey: string;
-    exceptId: string;
+    exceptId?: string;
   },
 ): Promise<void> {
   const clash = await tx.knowledgeFile.findFirst({
@@ -135,7 +135,7 @@ export async function assertFileNameFree(
       companyId: input.companyId,
       folderId: input.folderId,
       nameKey: input.nameKey,
-      NOT: { id: input.exceptId },
+      ...(input.exceptId ? { NOT: { id: input.exceptId } } : {}),
     },
   });
   if (clash)
