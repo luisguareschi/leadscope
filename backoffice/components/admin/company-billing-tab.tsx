@@ -3,7 +3,9 @@
 import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import {
+  Building2Icon,
   CheckCircle2Icon,
+  FileTextIcon,
   PencilIcon,
   PlusIcon,
   Trash2Icon,
@@ -15,6 +17,17 @@ import {
   PaymentStatusPill,
   resolveChargeDisplayStatus,
 } from "@/components/admin/billing-helpers";
+import { BillingIssuerDialog } from "@/components/admin/billing-issuer-dialog";
+import { CreateInvoiceDialog } from "@/components/admin/create-invoice-dialog";
+import {
+  isChargeInvoiceable,
+  toInvoiceMediaPreview,
+} from "@/components/admin/invoice-helpers";
+import { InvoicesPanel } from "@/components/admin/invoices-panel";
+import {
+  MediaPreviewDialog,
+  type MediaPreviewItem,
+} from "@/components/knowledge/file-preview-dialog";
 import { FieldRow, Panel } from "@/components/panel";
 import {
   AlertDialog,
@@ -63,6 +76,7 @@ import {
 import type {
   ClientBillingStatus,
   ClientChargeDto,
+  ClientInvoiceDto,
   CompanyBillingProfileDto,
 } from "@/lib/types";
 
@@ -78,12 +92,16 @@ const BILLING_STATUS_OPTIONS: Array<{
 
 export function CompanyBillingTab({
   companyId,
+  companyName,
   billingProfile,
   charges,
+  invoices,
 }: {
   companyId: string;
+  companyName: string;
   billingProfile: CompanyBillingProfileDto | null;
   charges: ClientChargeDto[];
+  invoices: ClientInvoiceDto[];
 }) {
   const saveProfile = useUpdateAdminCompanyBilling(companyId);
   const markCompanyPaid = useMarkCompanyPaid();
@@ -121,6 +139,16 @@ export function CompanyBillingTab({
   const [deletingCharge, setDeletingCharge] = useState<ClientChargeDto | null>(
     null,
   );
+  const [invoiceDialog, setInvoiceDialog] = useState<{
+    open: boolean;
+    initialCharge: ClientChargeDto | null;
+  }>({ open: false, initialCharge: null });
+  const [issuerDialogOpen, setIssuerDialogOpen] = useState(false);
+  const [previewInvoice, setPreviewInvoice] = useState<MediaPreviewItem | null>(
+    null,
+  );
+
+  const hasInvoiceableCharges = charges.some(isChargeInvoiceable);
 
   const onSaveProfile = (event: FormEvent) => {
     event.preventDefault();
@@ -339,14 +367,27 @@ export function CompanyBillingTab({
         title="Historial de cobros"
         description="Abonos mensuales y cobros únicos registrados para esta empresa."
         actions={
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => setCreatingCharge(true)}
-          >
-            <PlusIcon />
-            Cobro único
-          </Button>
+          <>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!hasInvoiceableCharges}
+              onClick={() =>
+                setInvoiceDialog({ open: true, initialCharge: null })
+              }
+            >
+              <FileTextIcon />
+              Crear factura
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setCreatingCharge(true)}
+            >
+              <PlusIcon />
+              Cobro único
+            </Button>
+          </>
         }
       >
         {charges.length === 0 ? (
@@ -379,8 +420,45 @@ export function CompanyBillingTab({
                       </span>
                     </div>
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <PaymentStatusPill status={displayStatus} />
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <PaymentStatusPill status={displayStatus} />
+                        {charge.invoice ? (
+                          <Button
+                            size="xs"
+                            variant="secondary"
+                            className="font-mono"
+                            onClick={() =>
+                              setPreviewInvoice(
+                                toInvoiceMediaPreview({
+                                  id: charge.invoice!.id,
+                                  number: charge.invoice!.number,
+                                  companyName,
+                                  updatedAt: charge.updatedAt,
+                                }),
+                              )
+                            }
+                          >
+                            <FileTextIcon />
+                            {charge.invoice.number}
+                          </Button>
+                        ) : null}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {isChargeInvoiceable(charge) ? (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() =>
+                              setInvoiceDialog({
+                                open: true,
+                                initialCharge: charge,
+                              })
+                            }
+                          >
+                            <FileTextIcon />
+                            Facturar
+                          </Button>
+                        ) : null}
                         {displayStatus !== "paid" &&
                         displayStatus !== "waived" ? (
                           <Button
@@ -408,7 +486,17 @@ export function CompanyBillingTab({
                           <Button
                             size="icon-sm"
                             variant="ghost"
-                            aria-label="Eliminar cobro"
+                            disabled={Boolean(charge.invoice)}
+                            title={
+                              charge.invoice
+                                ? "Anula la factura para eliminar el cobro"
+                                : "Eliminar cobro"
+                            }
+                            aria-label={
+                              charge.invoice
+                                ? "Anula la factura para eliminar el cobro"
+                                : "Eliminar cobro"
+                            }
                             onClick={() => setDeletingCharge(charge)}
                           >
                             <Trash2Icon className="text-destructive" />
@@ -470,6 +558,41 @@ export function CompanyBillingTab({
                         </TableCell>
                         <TableCell className="text-right">
                           <div className="inline-flex items-center justify-end gap-1">
+                            {charge.invoice ? (
+                              <Button
+                                size="xs"
+                                variant="secondary"
+                                className="font-mono"
+                                title="Ver factura PDF"
+                                onClick={() =>
+                                  setPreviewInvoice(
+                                    toInvoiceMediaPreview({
+                                      id: charge.invoice!.id,
+                                      number: charge.invoice!.number,
+                                      companyName,
+                                      updatedAt: charge.updatedAt,
+                                    }),
+                                  )
+                                }
+                              >
+                                <FileTextIcon />
+                                {charge.invoice.number}
+                              </Button>
+                            ) : isChargeInvoiceable(charge) ? (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() =>
+                                  setInvoiceDialog({
+                                    open: true,
+                                    initialCharge: charge,
+                                  })
+                                }
+                              >
+                                <FileTextIcon />
+                                Facturar
+                              </Button>
+                            ) : null}
                             {displayStatus !== "paid" &&
                             displayStatus !== "waived" ? (
                               <Button
@@ -497,7 +620,17 @@ export function CompanyBillingTab({
                               <Button
                                 size="icon-sm"
                                 variant="ghost"
-                                aria-label="Eliminar cobro"
+                                disabled={Boolean(charge.invoice)}
+                                title={
+                                  charge.invoice
+                                    ? "Anula la factura para eliminar el cobro"
+                                    : "Eliminar cobro"
+                                }
+                                aria-label={
+                                  charge.invoice
+                                    ? "Anula la factura para eliminar el cobro"
+                                    : "Eliminar cobro"
+                                }
                                 onClick={() => setDeletingCharge(charge)}
                               >
                                 <Trash2Icon className="text-destructive" />
@@ -514,6 +647,52 @@ export function CompanyBillingTab({
           </div>
         )}
       </Panel>
+
+      <InvoicesPanel
+        title="Facturas"
+        description="Facturas comerciales emitidas en PDF para esta empresa."
+        invoices={invoices}
+        showCompanyColumn={false}
+        actions={
+          <>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setIssuerDialogOpen(true)}
+            >
+              <Building2Icon />
+              Datos del emisor
+            </Button>
+            <Button
+              size="sm"
+              disabled={!hasInvoiceableCharges}
+              onClick={() =>
+                setInvoiceDialog({ open: true, initialCharge: null })
+              }
+            >
+              <FileTextIcon />
+              Nueva factura
+            </Button>
+          </>
+        }
+        emptyDescription="Emite una factura desde cualquier cobro de esta empresa o usando Nueva factura."
+        emptyAction={
+          hasInvoiceableCharges ? (
+            <Button
+              size="sm"
+              onClick={() =>
+                setInvoiceDialog({ open: true, initialCharge: null })
+              }
+            >
+              <FileTextIcon />
+              Nueva factura
+            </Button>
+          ) : null
+        }
+        onPreviewInvoice={(inv) =>
+          setPreviewInvoice(toInvoiceMediaPreview(inv))
+        }
+      />
 
       {creatingCharge ? (
         <ClientChargeDialog
@@ -576,6 +755,34 @@ export function CompanyBillingTab({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      <CreateInvoiceDialog
+        open={invoiceDialog.open}
+        onOpenChange={(open) =>
+          setInvoiceDialog((prev) =>
+            open
+              ? { ...prev, open: true }
+              : { open: false, initialCharge: null },
+          )
+        }
+        defaultCompanyId={companyId}
+        defaultCompanyName={companyName}
+        initialCharge={invoiceDialog.initialCharge}
+        availableCharges={charges}
+        onCreated={(invoice) =>
+          setPreviewInvoice(toInvoiceMediaPreview(invoice))
+        }
+      />
+
+      <BillingIssuerDialog
+        open={issuerDialogOpen}
+        onOpenChange={setIssuerDialogOpen}
+      />
+
+      <MediaPreviewDialog
+        item={previewInvoice}
+        onClose={() => setPreviewInvoice(null)}
+      />
     </div>
   );
 }

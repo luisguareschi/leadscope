@@ -488,8 +488,10 @@ function CompanyDetailContent() {
           <CompanyBillingTab
             key={JSON.stringify(data.billingProfile)}
             companyId={company.id}
+            companyName={company.name}
             billingProfile={data.billingProfile}
             charges={data.charges}
+            invoices={data.invoices ?? []}
           />
         </TabsContent>
 

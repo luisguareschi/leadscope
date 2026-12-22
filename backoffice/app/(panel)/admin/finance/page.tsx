@@ -5,7 +5,9 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
 import { toast } from "sonner";
 import {
+  Building2Icon,
   CheckCircle2Icon,
+  FileTextIcon,
   PencilIcon,
   PlusIcon,
   ReceiptIcon,
@@ -23,10 +25,21 @@ import {
   PaymentStatusPill,
   resolveChargeDisplayStatus,
 } from "@/components/admin/billing-helpers";
+import { BillingIssuerDialog } from "@/components/admin/billing-issuer-dialog";
+import { CreateInvoiceDialog } from "@/components/admin/create-invoice-dialog";
 import { FinanceHistoryChart } from "@/components/admin/finance-history-chart";
+import {
+  isChargeInvoiceable,
+  toInvoiceMediaPreview,
+} from "@/components/admin/invoice-helpers";
+import { InvoicesPanel } from "@/components/admin/invoices-panel";
 import { MonthPicker } from "@/components/admin/month-picker";
 import { PlatformCostDialog } from "@/components/admin/platform-cost-dialog";
-import { Panel } from "@/components/panel";
+import {
+  MediaPreviewDialog,
+  type MediaPreviewItem,
+} from "@/components/knowledge/file-preview-dialog";
+import { Notice, Panel } from "@/components/panel";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
   AlertDialog,
@@ -67,7 +80,9 @@ import {
 import { formatCount } from "@/lib/metrics-format";
 import {
   useAdminBilling,
+  useAdminBillingSettings,
   useAdminCosts,
+  useAdminInvoices,
   useCompanies,
   useDeleteClientCharge,
   useDeletePlatformCost,
@@ -77,7 +92,17 @@ import {
 } from "@/lib/queries";
 import type { ClientChargeDto, PlatformCostDto } from "@/lib/types";
 
-type FinanceTab = "billing" | "costs";
+type FinanceTab = "billing" | "invoices" | "costs";
+type InvoiceStatusFilter = "all" | "issued" | "voided";
+
+const INVOICE_FILTER_OPTIONS: Array<{
+  value: InvoiceStatusFilter;
+  label: string;
+}> = [
+  { value: "all", label: "Todas" },
+  { value: "issued", label: "Emitidas" },
+  { value: "voided", label: "Anuladas" },
+];
 
 function costMonthlyCents(cost: PlatformCostDto): number {
   if (cost.monthlyEquivalentCents != null) return cost.monthlyEquivalentCents;
@@ -110,11 +135,26 @@ function FinanceContent() {
   const rawMonth = params.get("month");
   const month = isValidYearMonth(rawMonth) ? rawMonth : currentYearMonth();
   const rawTab = params.get("tab");
-  const activeTab: FinanceTab = rawTab === "costs" ? "costs" : "billing";
+  const activeTab: FinanceTab =
+    rawTab === "costs"
+      ? "costs"
+      : rawTab === "invoices"
+        ? "invoices"
+        : "billing";
+
+  const [invoiceStatusFilter, setInvoiceStatusFilter] =
+    useState<InvoiceStatusFilter>("all");
 
   const billingQuery = useAdminBilling(month, isAdmin);
   const costsQuery = useAdminCosts(month, isAdmin);
   const companiesQuery = useCompanies(isAdmin, "all");
+  const invoicesQuery = useAdminInvoices(
+    { status: invoiceStatusFilter },
+    isAdmin && activeTab === "invoices",
+  );
+  const billingSettingsQuery = useAdminBillingSettings(
+    isAdmin && activeTab === "invoices",
+  );
 
   const markCompanyPaid = useMarkCompanyPaid();
   const updateCharge = useUpdateClientCharge();
@@ -132,6 +172,15 @@ function FinanceContent() {
   const [creatingCost, setCreatingCost] = useState(false);
   const [editingCost, setEditingCost] = useState<PlatformCostDto | null>(null);
   const [deletingCost, setDeletingCost] = useState<PlatformCostDto | null>(
+    null,
+  );
+
+  const [invoiceDialog, setInvoiceDialog] = useState<{
+    open: boolean;
+    initialCharge: ClientChargeDto | null;
+  }>({ open: false, initialCharge: null });
+  const [issuerDialogOpen, setIssuerDialogOpen] = useState(false);
+  const [previewInvoice, setPreviewInvoice] = useState<MediaPreviewItem | null>(
     null,
   );
 
@@ -305,12 +354,20 @@ function FinanceContent() {
       <Tabs
         value={activeTab}
         onValueChange={(next) =>
-          updateParams({ tab: next === "costs" ? "costs" : "billing" })
+          updateParams({
+            tab:
+              next === "costs"
+                ? "costs"
+                : next === "invoices"
+                  ? "invoices"
+                  : "billing",
+          })
         }
         className="gap-5"
       >
         <TabsList>
           <TabsTrigger value="billing">Cobros a clientes</TabsTrigger>
+          <TabsTrigger value="invoices">Facturas</TabsTrigger>
           <TabsTrigger value="costs">Costos de plataforma</TabsTrigger>
         </TabsList>
 
@@ -320,14 +377,27 @@ function FinanceContent() {
             title={`Cobros de ${formatYearMonth(month)}`}
             description="Abonos mensuales esperados y cobros únicos registrados."
             actions={
-              <Button
-                size="sm"
-                disabled={companies.length === 0}
-                onClick={() => setCreatingCharge(true)}
-              >
-                <PlusIcon />
-                Agregar cobro
-              </Button>
+              <>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={companies.length === 0}
+                  onClick={() =>
+                    setInvoiceDialog({ open: true, initialCharge: null })
+                  }
+                >
+                  <FileTextIcon />
+                  Nueva factura
+                </Button>
+                <Button
+                  size="sm"
+                  disabled={companies.length === 0}
+                  onClick={() => setCreatingCharge(true)}
+                >
+                  <PlusIcon />
+                  Agregar cobro
+                </Button>
+              </>
             }
           >
             {charges.length === 0 ? (
@@ -383,8 +453,45 @@ function FinanceContent() {
                           </span>
                         </div>
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <PaymentStatusPill status={displayStatus} />
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <PaymentStatusPill status={displayStatus} />
+                            {charge.invoice ? (
+                              <Button
+                                size="xs"
+                                variant="secondary"
+                                className="font-mono"
+                                onClick={() =>
+                                  setPreviewInvoice(
+                                    toInvoiceMediaPreview({
+                                      id: charge.invoice!.id,
+                                      number: charge.invoice!.number,
+                                      companyName: charge.companyName,
+                                      updatedAt: charge.updatedAt,
+                                    }),
+                                  )
+                                }
+                              >
+                                <FileTextIcon />
+                                {charge.invoice.number}
+                              </Button>
+                            ) : null}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {isChargeInvoiceable(charge) ? (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() =>
+                                  setInvoiceDialog({
+                                    open: true,
+                                    initialCharge: charge,
+                                  })
+                                }
+                              >
+                                <FileTextIcon />
+                                Facturar
+                              </Button>
+                            ) : null}
                             {displayStatus !== "paid" &&
                             displayStatus !== "waived" ? (
                               <Button
@@ -412,7 +519,17 @@ function FinanceContent() {
                               <Button
                                 size="icon-sm"
                                 variant="ghost"
-                                aria-label="Eliminar cobro"
+                                disabled={Boolean(charge.invoice)}
+                                title={
+                                  charge.invoice
+                                    ? "Anula la factura para eliminar el cobro"
+                                    : "Eliminar cobro"
+                                }
+                                aria-label={
+                                  charge.invoice
+                                    ? "Anula la factura para eliminar el cobro"
+                                    : "Eliminar cobro"
+                                }
                                 onClick={() => setDeletingCharge(charge)}
                               >
                                 <Trash2Icon className="text-destructive" />
@@ -484,6 +601,41 @@ function FinanceContent() {
                             </TableCell>
                             <TableCell className="text-right">
                               <div className="inline-flex items-center justify-end gap-1">
+                                {charge.invoice ? (
+                                  <Button
+                                    size="xs"
+                                    variant="secondary"
+                                    className="font-mono"
+                                    title="Ver factura PDF"
+                                    onClick={() =>
+                                      setPreviewInvoice(
+                                        toInvoiceMediaPreview({
+                                          id: charge.invoice!.id,
+                                          number: charge.invoice!.number,
+                                          companyName: charge.companyName,
+                                          updatedAt: charge.updatedAt,
+                                        }),
+                                      )
+                                    }
+                                  >
+                                    <FileTextIcon />
+                                    {charge.invoice.number}
+                                  </Button>
+                                ) : isChargeInvoiceable(charge) ? (
+                                  <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    onClick={() =>
+                                      setInvoiceDialog({
+                                        open: true,
+                                        initialCharge: charge,
+                                      })
+                                    }
+                                  >
+                                    <FileTextIcon />
+                                    Facturar
+                                  </Button>
+                                ) : null}
                                 {displayStatus !== "paid" &&
                                 displayStatus !== "waived" ? (
                                   <Button
@@ -511,7 +663,17 @@ function FinanceContent() {
                                   <Button
                                     size="icon-sm"
                                     variant="ghost"
-                                    aria-label="Eliminar cobro"
+                                    disabled={Boolean(charge.invoice)}
+                                    title={
+                                      charge.invoice
+                                        ? "Anula la factura para eliminar el cobro"
+                                        : "Eliminar cobro"
+                                    }
+                                    aria-label={
+                                      charge.invoice
+                                        ? "Anula la factura para eliminar el cobro"
+                                        : "Eliminar cobro"
+                                    }
                                     onClick={() => setDeletingCharge(charge)}
                                   >
                                     <Trash2Icon className="text-destructive" />
@@ -530,7 +692,96 @@ function FinanceContent() {
           </Panel>
         </TabsContent>
 
-        {/* Tab 2: Platform Costs */}
+        {/* Tab 2: Invoices */}
+        <TabsContent value="invoices" className="flex flex-col gap-4">
+          {billingSettingsQuery.data &&
+          billingSettingsQuery.data.settings.updatedAt === null ? (
+            <Notice
+              tone="neutral"
+              icon={<Building2Icon />}
+              title="Configura los datos del emisor"
+              action={
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setIssuerDialogOpen(true)}
+                >
+                  Datos del emisor
+                </Button>
+              }
+            >
+              Agrega tu razón social, dirección y datos bancarios para que se
+              muestren en las próximas facturas PDF.
+            </Notice>
+          ) : null}
+
+          <InvoicesPanel
+            title="Facturas emitidas"
+            description="Facturas comerciales en PDF generadas desde los cobros de tus clientes."
+            showCompanyColumn
+            invoices={invoicesQuery.data?.invoices ?? []}
+            loading={invoicesQuery.isPending && !invoicesQuery.data}
+            error={invoicesQuery.isError ? invoicesQuery.error.message : null}
+            actions={
+              <>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setIssuerDialogOpen(true)}
+                >
+                  <Building2Icon />
+                  Datos del emisor
+                </Button>
+                <Button
+                  size="sm"
+                  disabled={companies.length === 0}
+                  onClick={() =>
+                    setInvoiceDialog({ open: true, initialCharge: null })
+                  }
+                >
+                  <FileTextIcon />
+                  Nueva factura
+                </Button>
+              </>
+            }
+            toolbar={
+              <div className="flex flex-wrap items-center gap-1.5">
+                {INVOICE_FILTER_OPTIONS.map((option) => (
+                  <Button
+                    key={option.value}
+                    size="xs"
+                    variant={
+                      invoiceStatusFilter === option.value
+                        ? "secondary"
+                        : "ghost"
+                    }
+                    onClick={() => setInvoiceStatusFilter(option.value)}
+                  >
+                    {option.label}
+                  </Button>
+                ))}
+              </div>
+            }
+            emptyAction={
+              companies.length > 0 ? (
+                <Button
+                  size="sm"
+                  onClick={() =>
+                    setInvoiceDialog({ open: true, initialCharge: null })
+                  }
+                >
+                  <FileTextIcon />
+                  Nueva factura
+                </Button>
+              ) : null
+            }
+            onPreviewInvoice={(inv) =>
+              setPreviewInvoice(toInvoiceMediaPreview(inv))
+            }
+          />
+        </TabsContent>
+
+        {/* Tab 3: Platform Costs */}
         <TabsContent value="costs" className="flex flex-col gap-5">
           <Panel
             title={`Costos activos en ${formatYearMonth(month)}`}
@@ -864,6 +1115,35 @@ function FinanceContent() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      {/* Invoice & Issuer dialogs */}
+      <CreateInvoiceDialog
+        open={invoiceDialog.open}
+        onOpenChange={(open) =>
+          setInvoiceDialog((prev) =>
+            open
+              ? { ...prev, open: true }
+              : { open: false, initialCharge: null },
+          )
+        }
+        companies={companies}
+        defaultCompanyId={invoiceDialog.initialCharge?.companyId}
+        defaultCompanyName={invoiceDialog.initialCharge?.companyName}
+        initialCharge={invoiceDialog.initialCharge}
+        onCreated={(invoice) =>
+          setPreviewInvoice(toInvoiceMediaPreview(invoice))
+        }
+      />
+
+      <BillingIssuerDialog
+        open={issuerDialogOpen}
+        onOpenChange={setIssuerDialogOpen}
+      />
+
+      <MediaPreviewDialog
+        item={previewInvoice}
+        onClose={() => setPreviewInvoice(null)}
+      />
     </div>
   );
 }
