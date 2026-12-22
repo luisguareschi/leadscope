@@ -7,9 +7,36 @@ function ContextMenu({ ...props }: ContextMenuPrimitive.Root.Props) {
   return <ContextMenuPrimitive.Root data-slot="context-menu" {...props} />;
 }
 
-function ContextMenuTrigger({ ...props }: ContextMenuPrimitive.Trigger.Props) {
+function ContextMenuTrigger({
+  onContextMenu,
+  onTouchStart,
+  ...props
+}: ContextMenuPrimitive.Trigger.Props) {
   return (
-    <ContextMenuPrimitive.Trigger data-slot="context-menu-trigger" {...props} />
+    <ContextMenuPrimitive.Trigger
+      data-slot="context-menu-trigger"
+      {...props}
+      onContextMenu={(event) => {
+        if (
+          event.target instanceof Node &&
+          !event.currentTarget.contains(event.target)
+        ) {
+          event.preventBaseUIHandler();
+          return;
+        }
+        onContextMenu?.(event);
+      }}
+      onTouchStart={(event) => {
+        if (
+          event.target instanceof Node &&
+          !event.currentTarget.contains(event.target)
+        ) {
+          event.preventBaseUIHandler();
+          return;
+        }
+        onTouchStart?.(event);
+      }}
+    />
   );
 }
 

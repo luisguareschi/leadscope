@@ -337,12 +337,23 @@ function CreateSpreadsheetSurface({
   const [descriptionInput, setDescriptionInput] = useState("");
   const [nameError, setNameError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [saveErrorRevision, setSaveErrorRevision] = useState<number | null>(
+    null,
+  );
   const [exporting, setExporting] = useState(false);
   const [saveRequestCount, setSaveRequestCount] = useState(0);
   const [initialRevision, setInitialRevision] = useState<number | null>(null);
 
   if (initialRevision === null && !controller.isLoading && !controller.error) {
     setInitialRevision(controller.revision);
+  }
+  if (
+    saveError !== null &&
+    saveErrorRevision !== null &&
+    controller.revision !== saveErrorRevision
+  ) {
+    setSaveError(null);
+    setSaveErrorRevision(null);
   }
 
   const fullName = normalizeSpreadsheetName(nameInput, request.format);
@@ -398,6 +409,7 @@ function CreateSpreadsheetSurface({
         setSaveError(
           "No se pudieron preparar los datos de la hoja para crear el archivo.",
         );
+        setSaveErrorRevision(controller.revision);
         return;
       }
       const result = await createSpreadsheet.mutateAsync({
@@ -424,6 +436,7 @@ function CreateSpreadsheetSurface({
           nameInputRef.current?.focus();
         } else {
           setSaveError(cause.message);
+          setSaveErrorRevision(controller.revision);
         }
       } else {
         setSaveError(
@@ -431,6 +444,7 @@ function CreateSpreadsheetSurface({
             ? cause.message
             : "No se pudo crear el archivo.",
         );
+        setSaveErrorRevision(controller.revision);
       }
     } finally {
       savingInFlightRef.current = false;
@@ -449,10 +463,11 @@ function CreateSpreadsheetSurface({
 
   useEffect(() => {
     if (!pendingSaveRef.current) return;
-    pendingSaveRef.current = false;
     let cancelled = false;
     queueMicrotask(() => {
-      if (!cancelled) void handleCreate();
+      if (cancelled || !pendingSaveRef.current) return;
+      pendingSaveRef.current = false;
+      void handleCreate();
     });
     return () => {
       cancelled = true;
@@ -1465,11 +1480,15 @@ function SpreadsheetWorkbookSurface({
 
   useEffect(() => {
     if (!pendingSaveRef.current) return;
-    pendingSaveRef.current = false;
-    if (!dirty) return;
+    if (!dirty) {
+      pendingSaveRef.current = false;
+      return;
+    }
     let cancelled = false;
     queueMicrotask(() => {
-      if (!cancelled) void handleSave();
+      if (cancelled || !pendingSaveRef.current) return;
+      pendingSaveRef.current = false;
+      void handleSave();
     });
     return () => {
       cancelled = true;

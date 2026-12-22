@@ -406,10 +406,13 @@ export function KnowledgeWorkspace({ data }: { data: KnowledgeList }) {
     }
   };
 
-  const handleCreatedDocument = (created: KnowledgeFile) => {
-    railRef.current?.openPath(created.folderId);
-    applySelection({ kind: "file", fileId: created.id });
-  };
+  const handleCreatedDocument = useCallback(
+    (created: KnowledgeFile) => {
+      railRef.current?.openPath(created.folderId);
+      applySelection({ kind: "file", fileId: created.id });
+    },
+    [applySelection],
+  );
 
   return (
     <>
@@ -565,7 +568,7 @@ export function KnowledgeWorkspace({ data }: { data: KnowledgeList }) {
         onClose={() => setMoveRequest(null)}
       />
 
-      {/* Discard unsaved Markdown changes guard */}
+      {/* Discard unsaved changes guard */}
       <AlertDialog
         open={pendingSelection !== null}
         onOpenChange={(open) => {
