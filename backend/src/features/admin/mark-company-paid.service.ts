@@ -7,6 +7,7 @@ import {
   monthEndDueDate,
 } from "./month-math.js";
 import {
+  ADMIN_CHARGE_INCLUDE,
   loadAbsorbedAnthropicForMonth,
   toRealChargeDto,
   type AdminChargeDto,
@@ -75,7 +76,7 @@ export async function markCompanySubscriptionPaid(
             ? { notes: input.notes?.trim() || null }
             : {}),
         },
-        include: { company: { select: { id: true, name: true, slug: true } } },
+        include: ADMIN_CHARGE_INCLUDE,
       });
       return toRealChargeDto(updated, now);
     }
@@ -126,7 +127,7 @@ export async function markCompanySubscriptionPaid(
           paymentMethod: input.paymentMethod?.trim() || null,
           notes: input.notes?.trim() || null,
         },
-        include: { company: { select: { id: true, name: true, slug: true } } },
+        include: ADMIN_CHARGE_INCLUDE,
       });
       return toRealChargeDto(created, now);
     } catch (error) {

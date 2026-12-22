@@ -10,7 +10,11 @@ import {
   billingDueDate,
   monthEndDueDate,
 } from "./month-math.js";
-import { toRealChargeDto, type AdminChargeDto } from "./shared-queries.js";
+import {
+  ADMIN_CHARGE_INCLUDE,
+  toRealChargeDto,
+  type AdminChargeDto,
+} from "./shared-queries.js";
 
 export type CreateChargeInput = {
   companyId: string;
@@ -88,7 +92,7 @@ export async function createClientCharge(
           paymentMethod: input.paymentMethod?.trim() || null,
           notes: input.notes?.trim() || null,
         },
-        include: { company: { select: { id: true, name: true, slug: true } } },
+        include: ADMIN_CHARGE_INCLUDE,
       });
       return toRealChargeDto(created, now);
     });

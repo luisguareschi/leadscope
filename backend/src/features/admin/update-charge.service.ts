@@ -1,7 +1,11 @@
 import type { AppContext } from "../../context.js";
 import type { ClientChargeStatus } from "../../generated/prisma/client.js";
-import { notFound } from "../../lib/http-error.js";
-import { toRealChargeDto, type AdminChargeDto } from "./shared-queries.js";
+import { conflict, notFound } from "../../lib/http-error.js";
+import {
+  ADMIN_CHARGE_INCLUDE,
+  toRealChargeDto,
+  type AdminChargeDto,
+} from "./shared-queries.js";
 
 export type UpdateChargeInput = {
   description?: string;
@@ -20,9 +24,12 @@ export async function updateClientCharge(
 ): Promise<AdminChargeDto> {
   const existing = await ctx.db.clientCharge.findUnique({
     where: { id: chargeId },
-    select: { id: true, status: true, paidAt: true },
+    select: { id: true, status: true, paidAt: true, invoiceId: true },
   });
   if (!existing) throw notFound("Cobro no encontrado");
+  if (input.status === "waived" && existing.invoiceId !== null) {
+    throw conflict("Anula la factura antes de exonerar este cobro.");
+  }
 
   const now = ctx.now();
   let nextPaidAt: Date | null | undefined = input.paidAt;
@@ -56,7 +63,7 @@ export async function updateClientCharge(
         ? { notes: input.notes?.trim() || null }
         : {}),
     },
-    include: { company: { select: { id: true, name: true, slug: true } } },
+    include: ADMIN_CHARGE_INCLUDE,
   });
 
   return toRealChargeDto(updated, now);

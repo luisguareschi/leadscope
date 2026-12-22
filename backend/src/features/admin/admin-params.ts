@@ -57,6 +57,65 @@ export const costIdParamsSchema = z.object({
   costId: z.string().min(1),
 });
 
+export const invoiceIdParamsSchema = z.object({
+  invoiceId: z.string().min(1),
+});
+
+export const updateBillingSettingsBodySchema = z.strictObject({
+  issuerName: z.string().trim().min(1).max(120),
+  issuerEmail: z.string().trim().max(160).nullable().optional(),
+  issuerPhone: z.string().trim().max(60).nullable().optional(),
+  issuerAddress: z.string().trim().max(500).nullable().optional(),
+  paymentDetails: z.string().trim().max(1000).nullable().optional(),
+  footerNotes: z.string().trim().max(1000).nullable().optional(),
+  invoicePrefix: z
+    .string()
+    .trim()
+    .regex(
+      /^[A-Za-z0-9]{1,10}$/,
+      "El prefijo debe tener entre 1 y 10 letras o números.",
+    )
+    .transform((v) => v.toUpperCase())
+    .default("FAC"),
+});
+
+export const listInvoicesQuerySchema = z.object({
+  companyId: z.string().trim().optional(),
+  month: monthSchema.optional(),
+  status: z.enum(["issued", "voided", "all"]).default("all"),
+});
+
+export const invoiceChargeRefSchema = z.discriminatedUnion("type", [
+  z.strictObject({
+    type: z.literal("persisted"),
+    chargeId: z.string().min(1),
+    description: z.string().trim().min(1).max(200).optional(),
+  }),
+  z.strictObject({
+    type: z.literal("expected"),
+    month: monthSchema,
+    kind: z.enum(["subscription", "anthropic_reimbursement"]),
+    description: z.string().trim().min(1).max(200).optional(),
+    amountCents: z.number().int().min(0).max(100_000_000).optional(),
+  }),
+]);
+
+export const createInvoiceBodySchema = z.strictObject({
+  companyId: z.string().min(1),
+  charges: z
+    .array(invoiceChargeRefSchema)
+    .min(1, "Selecciona al menos un cobro.")
+    .max(30),
+  recipientName: z.string().trim().min(1).max(160).optional(),
+  issueDate: dateInputSchema.optional(),
+  dueDate: dateInputSchema.nullable().optional(),
+  notes: z.string().trim().max(1000).nullable().optional(),
+});
+
+export const voidInvoiceBodySchema = z.strictObject({
+  reason: z.string().trim().max(500).nullable().optional(),
+});
+
 export const updateKapsoPlanBodySchema = z.strictObject({
   kapsoPlan: kapsoPlanSchema,
 });

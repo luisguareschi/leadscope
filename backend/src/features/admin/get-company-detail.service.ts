@@ -19,6 +19,11 @@ import {
   isBillingActiveForMonth,
 } from "./finance-math.js";
 import {
+  CLIENT_INVOICE_INCLUDE,
+  toClientInvoiceDto,
+  type ClientInvoiceDto,
+} from "./invoice-dto.js";
+import {
   PLATFORM_TIME_ZONE,
   currentMonthInTz,
   daysInMonth,
@@ -26,6 +31,7 @@ import {
   monthsRange,
 } from "./month-math.js";
 import {
+  ADMIN_CHARGE_INCLUDE,
   integrationFlags,
   loadAbsorbedAnthropicForMonth,
   synthesizeExpectedAnthropicCharge,
@@ -68,6 +74,7 @@ export type AdminCompanyDetail = {
     updatedAt: Date | null;
   };
   charges: AdminChargeDto[];
+  invoices: ClientInvoiceDto[];
   quickStats: {
     leadsLast30d: number;
     unassignedToContact: number;
@@ -172,6 +179,7 @@ export async function getAdminCompanyDetail(
     knowledgeLatest,
     currentMonthMessages,
     realCharges,
+    invoices,
     leadsLast30d,
     unassignedToContact,
     needsHuman,
@@ -199,7 +207,12 @@ export async function getAdminCompanyDetail(
     ctx.db.clientCharge.findMany({
       where: { companyId },
       orderBy: [{ month: "desc" }, { createdAt: "desc" }],
-      include: { company: { select: { id: true, name: true, slug: true } } },
+      include: ADMIN_CHARGE_INCLUDE,
+    }),
+    ctx.db.clientInvoice.findMany({
+      where: { companyId },
+      orderBy: [{ issueDate: "desc" }, { createdAt: "desc" }],
+      include: CLIENT_INVOICE_INCLUDE,
     }),
     ctx.db.thread.count({
       where: {
@@ -374,6 +387,7 @@ export async function getAdminCompanyDetail(
           updatedAt: null,
         },
     charges: chargeDtos,
+    invoices: invoices.map(toClientInvoiceDto),
     quickStats: {
       leadsLast30d,
       unassignedToContact,
