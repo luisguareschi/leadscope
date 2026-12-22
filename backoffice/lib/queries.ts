@@ -371,7 +371,17 @@ export function useFetchBlob() {
         },
       });
       if (!response.ok) {
-        throw new ApiError(response.status, "No se pudo descargar el archivo.");
+        const contentType = response.headers.get("content-type") ?? "";
+        let message = "No se pudo descargar el archivo.";
+        let code: string | undefined;
+        if (contentType.includes("application/json")) {
+          const json = (await response.json().catch(() => null)) as {
+            error?: { message?: string; code?: string };
+          } | null;
+          if (json?.error?.message) message = json.error.message;
+          code = json?.error?.code;
+        }
+        throw new ApiError(response.status, message, code);
       }
       return response.blob();
     },
@@ -585,6 +595,43 @@ export function useUpdateKnowledgeDocument() {
         body: JSON.stringify(body),
       }),
     onSuccess: () => refreshKnowledge(client),
+  });
+}
+
+export type SaveKnowledgeSpreadsheetInput = {
+  id: string;
+  bytes: Uint8Array;
+  fileName: string;
+  onPersisted?: (savedFile: KnowledgeFile) => void;
+};
+
+export function useSaveKnowledgeSpreadsheet() {
+  const api = useApi();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, bytes, fileName }: SaveKnowledgeSpreadsheetInput) => {
+      const copy = new Uint8Array(bytes.byteLength);
+      copy.set(bytes);
+      const body = new FormData();
+      body.append(
+        "file",
+        new File([copy], fileName, {
+          type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        }),
+      );
+      return api<{ file: KnowledgeFile }>(
+        `/internal/knowledge/files/${id}/spreadsheet`,
+        {
+          method: "PUT",
+          body,
+        },
+      );
+    },
+    onSuccess: (result, { id, onPersisted }) => {
+      onPersisted?.(result.file);
+      void client.invalidateQueries({ queryKey: ["knowledge", "file", id] });
+      return refreshKnowledge(client);
+    },
   });
 }
 
