@@ -598,6 +598,51 @@ export function useUpdateKnowledgeDocument() {
   });
 }
 
+export type CreateKnowledgeSpreadsheetInput = {
+  name: string;
+  format: "xlsx" | "csv";
+  bytes: Uint8Array;
+  folderId?: string | null;
+  description?: string | null;
+};
+
+export function useCreateKnowledgeSpreadsheet() {
+  const api = useApi();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      name,
+      format,
+      bytes,
+      folderId,
+      description,
+    }: CreateKnowledgeSpreadsheetInput) => {
+      const copy = new Uint8Array(bytes.byteLength);
+      copy.set(bytes);
+      const body = new FormData();
+      body.append("name", name);
+      body.append("format", format);
+      if (folderId) body.append("folderId", folderId);
+      const trimmedDescription = description?.trim();
+      if (trimmedDescription) body.append("description", trimmedDescription);
+      const uploadFileName = name.toLowerCase().endsWith(".xlsx")
+        ? name
+        : `${name.replace(/\.csv$/i, "") || "hoja"}.xlsx`;
+      body.append(
+        "file",
+        new File([copy], uploadFileName, {
+          type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        }),
+      );
+      return api<{ file: KnowledgeFile }>("/internal/knowledge/spreadsheets", {
+        method: "POST",
+        body,
+      });
+    },
+    onSuccess: () => refreshKnowledge(client),
+  });
+}
+
 export type SaveKnowledgeSpreadsheetInput = {
   id: string;
   bytes: Uint8Array;

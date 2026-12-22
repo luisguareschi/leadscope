@@ -6,9 +6,11 @@ import {
   Fragment,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type KeyboardEvent,
+  type ReactNode,
 } from "react";
 import {
   XlsxViewer,
@@ -52,12 +54,15 @@ import { ApiError } from "@/lib/api";
 import { formatBytes, formatNumber, formatRelative } from "@/lib/format";
 import type { KnowledgeTree } from "@/lib/knowledge-tree";
 import {
+  useCreateKnowledgeSpreadsheet,
   useFetchBlob,
   useKnowledgeFileText,
   useSaveKnowledgeSpreadsheet,
 } from "@/lib/queries";
 import type { KnowledgeFile } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { createBlankWorkbookBuffer } from "./blank-workbook";
+import { DESCRIPTION_MAX_LENGTH } from "./description-dialog";
 import {
   AttachOnlyBadge,
   FormatIcon,
@@ -67,7 +72,9 @@ import {
   type KnowledgeFileActions,
 } from "./knowledge-shared";
 import {
+  createSpreadsheetCapabilities,
   SPANISH_XLSX_MESSAGES,
+  type CreatableSpreadsheetFormat,
   type SpreadsheetCapabilities,
 } from "./spreadsheet-model";
 import { SpreadsheetToolbar } from "./spreadsheet-toolbar";
@@ -158,18 +165,683 @@ function renderCsvContextMenu({
   );
 }
 
+export type SpreadsheetDocumentPaneRequest =
+  | {
+      mode: "create";
+      format: CreatableSpreadsheetFormat;
+      folderId: string | null;
+    }
+  | {
+      mode: "edit";
+      file: KnowledgeFile;
+      capabilities: SpreadsheetCapabilities;
+    };
+
 export type SpreadsheetDocumentPaneProps = {
-  file: KnowledgeFile;
-  capabilities: SpreadsheetCapabilities;
+  request: SpreadsheetDocumentPaneRequest;
   maxFileBytes: number;
   tree: KnowledgeTree;
   fileActions: KnowledgeFileActions;
   onDirtyChange: (dirty: boolean) => void;
   onSavingChange: (saving: boolean) => void;
-  onClose: () => void;
+  onCreated: (file: KnowledgeFile) => void;
+  onRequestClose: () => void;
+  onDiscardClose: () => void;
 };
 
+/** Strips any duplicate trailing `.xlsx`/`.csv` the user typed so we never save `Lista.xlsx.xlsx`. */
+function normalizeSpreadsheetName(
+  raw: string,
+  format: CreatableSpreadsheetFormat,
+): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  const pattern = format === "xlsx" ? /\.xlsx$/i : /\.csv$/i;
+  const stripped = trimmed.replace(pattern, "").trim();
+  if (!stripped) return "";
+  return `${stripped}.${format}`;
+}
+
 export function SpreadsheetDocumentPane({
+  request,
+  maxFileBytes,
+  tree,
+  fileActions,
+  onDirtyChange,
+  onSavingChange,
+  onCreated,
+  onRequestClose,
+  onDiscardClose,
+}: SpreadsheetDocumentPaneProps) {
+  if (request.mode === "create") {
+    return (
+      <CreateSpreadsheetPane
+        request={request}
+        maxFileBytes={maxFileBytes}
+        tree={tree}
+        onDirtyChange={onDirtyChange}
+        onSavingChange={onSavingChange}
+        onCreated={onCreated}
+        onRequestClose={onRequestClose}
+        onDiscardClose={onDiscardClose}
+      />
+    );
+  }
+
+  return (
+    <EditSpreadsheetPane
+      file={request.file}
+      capabilities={request.capabilities}
+      maxFileBytes={maxFileBytes}
+      tree={tree}
+      fileActions={fileActions}
+      onDirtyChange={onDirtyChange}
+      onSavingChange={onSavingChange}
+      onClose={onRequestClose}
+    />
+  );
+}
+
+function CreateSpreadsheetPane({
+  request,
+  maxFileBytes,
+  tree,
+  onDirtyChange,
+  onSavingChange,
+  onCreated,
+  onRequestClose,
+  onDiscardClose,
+}: {
+  request: Extract<SpreadsheetDocumentPaneRequest, { mode: "create" }>;
+  maxFileBytes: number;
+  tree: KnowledgeTree;
+  onDirtyChange: (dirty: boolean) => void;
+  onSavingChange: (saving: boolean) => void;
+  onCreated: (file: KnowledgeFile) => void;
+  onRequestClose: () => void;
+  onDiscardClose: () => void;
+}) {
+  const { resolvedTheme } = useTheme();
+  const isDark = resolvedTheme === "dark";
+  const blankBuffer = useMemo(() => createBlankWorkbookBuffer(), []);
+  const capabilities = useMemo(
+    () => createSpreadsheetCapabilities(request.format),
+    [request.format],
+  );
+
+  useEffect(() => {
+    return () => {
+      onDirtyChange(false);
+      onSavingChange(false);
+    };
+  }, [onDirtyChange, onSavingChange]);
+
+  return (
+    <XlsxViewerProvider
+      file={blankBuffer}
+      fileName={request.format === "xlsx" ? "nueva-hoja.xlsx" : "nuevo.csv"}
+      maxFileSizeBytes={maxFileBytes}
+      readOnly={false}
+      isDark={isDark}
+      locale="es"
+      messages={SPANISH_XLSX_MESSAGES}
+    >
+      <CreateSpreadsheetSurface
+        request={request}
+        capabilities={capabilities}
+        tree={tree}
+        isDark={isDark}
+        onDirtyChange={onDirtyChange}
+        onSavingChange={onSavingChange}
+        onCreated={onCreated}
+        onRequestClose={onRequestClose}
+        onDiscardClose={onDiscardClose}
+      />
+    </XlsxViewerProvider>
+  );
+}
+
+function CreateSpreadsheetSurface({
+  request,
+  capabilities,
+  tree,
+  isDark,
+  onDirtyChange,
+  onSavingChange,
+  onCreated,
+  onRequestClose,
+  onDiscardClose,
+}: {
+  request: Extract<SpreadsheetDocumentPaneRequest, { mode: "create" }>;
+  capabilities: SpreadsheetCapabilities;
+  tree: KnowledgeTree;
+  isDark: boolean;
+  onDirtyChange: (dirty: boolean) => void;
+  onSavingChange: (saving: boolean) => void;
+  onCreated: (file: KnowledgeFile) => void;
+  onRequestClose: () => void;
+  onDiscardClose: () => void;
+}) {
+  const controller = useXlsxViewer();
+  const editing = useXlsxViewerEditing();
+  const isMac = useIsMac();
+  const createSpreadsheet = useCreateKnowledgeSpreadsheet();
+
+  const paneRef = useRef<HTMLDivElement>(null);
+  const nameInputRef = useRef<HTMLInputElement>(null);
+  const descriptionInputRef = useRef<HTMLInputElement>(null);
+  const pendingSaveRef = useRef(false);
+  const savingInFlightRef = useRef(false);
+
+  const [nameInput, setNameInput] = useState("");
+  const [descriptionInput, setDescriptionInput] = useState("");
+  const [nameError, setNameError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const [saveRequestCount, setSaveRequestCount] = useState(0);
+  const [initialRevision, setInitialRevision] = useState<number | null>(null);
+
+  if (initialRevision === null && !controller.isLoading && !controller.error) {
+    setInitialRevision(controller.revision);
+  }
+
+  const fullName = normalizeSpreadsheetName(nameInput, request.format);
+  const trimmedDescription = descriptionInput.trim();
+  const saving = exporting || createSpreadsheet.isPending;
+
+  const hasCellEdits =
+    initialRevision !== null &&
+    !controller.isLoading &&
+    !controller.error &&
+    controller.revision !== initialRevision &&
+    editing.canUndo;
+
+  const dirty =
+    nameInput.trim() !== "" || trimmedDescription !== "" || hasCellEdits;
+
+  useEffect(() => {
+    onDirtyChange(dirty);
+  }, [dirty, onDirtyChange]);
+
+  useEffect(() => {
+    onSavingChange(saving);
+  }, [saving, onSavingChange]);
+
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
+
+  const handleCreate = useCallback(async () => {
+    if (
+      saving ||
+      savingInFlightRef.current ||
+      controller.isLoading ||
+      controller.error
+    ) {
+      return;
+    }
+    if (!fullName) {
+      setNameError("Escribe un nombre para el archivo.");
+      nameInputRef.current?.focus();
+      return;
+    }
+    savingInFlightRef.current = true;
+    setExporting(true);
+    setSaveError(null);
+    setNameError(null);
+    try {
+      const bytes = await controller.getXlsxBytes();
+      if (!bytes || bytes.byteLength === 0) {
+        setSaveError(
+          "No se pudieron preparar los datos de la hoja para crear el archivo.",
+        );
+        return;
+      }
+      const result = await createSpreadsheet.mutateAsync({
+        name: fullName,
+        format: request.format,
+        bytes,
+        folderId: request.folderId,
+        ...(trimmedDescription ? { description: trimmedDescription } : {}),
+      });
+      toast.success(
+        request.format === "xlsx"
+          ? `Hoja "${result.file.name}" creada.`
+          : `Archivo "${result.file.name}" creado.`,
+      );
+      onCreated(result.file);
+    } catch (cause) {
+      if (cause instanceof ApiError) {
+        const isNameError =
+          Boolean(cause.fields?.name) ||
+          cause.code === "name_taken" ||
+          cause.code === "invalid_name";
+        if (isNameError) {
+          setNameError(cause.fields?.name ?? cause.message);
+          nameInputRef.current?.focus();
+        } else {
+          setSaveError(cause.message);
+        }
+      } else {
+        setSaveError(
+          cause instanceof Error
+            ? cause.message
+            : "No se pudo crear el archivo.",
+        );
+      }
+    } finally {
+      savingInFlightRef.current = false;
+      setExporting(false);
+    }
+  }, [
+    saving,
+    controller,
+    fullName,
+    createSpreadsheet,
+    request.format,
+    request.folderId,
+    trimmedDescription,
+    onCreated,
+  ]);
+
+  useEffect(() => {
+    if (!pendingSaveRef.current) return;
+    pendingSaveRef.current = false;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) void handleCreate();
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [saveRequestCount, controller.revision, handleCreate]);
+
+  const requestCreate = () => {
+    if (
+      saving ||
+      savingInFlightRef.current ||
+      controller.isLoading ||
+      controller.error
+    ) {
+      return;
+    }
+    if (!fullName) {
+      setNameError("Escribe un nombre para el archivo.");
+      nameInputRef.current?.focus();
+      return;
+    }
+    const activeEl = document.activeElement;
+    const isGridEditorInput =
+      activeEl instanceof HTMLElement &&
+      paneRef.current?.contains(activeEl) &&
+      activeEl !== nameInputRef.current &&
+      activeEl !== descriptionInputRef.current &&
+      (activeEl.tagName === "INPUT" ||
+        activeEl.tagName === "TEXTAREA" ||
+        activeEl.isContentEditable);
+    if (isGridEditorInput) {
+      // Blurring synchronously commits both the formula bar <input> and XlsxViewer's inline <textarea>.
+      pendingSaveRef.current = true;
+      activeEl.blur();
+      setSaveRequestCount((count) => count + 1);
+      return;
+    }
+    void handleCreate();
+  };
+
+  const onPaneKeyDownCapture = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.nativeEvent.isComposing) return;
+    if (
+      (event.metaKey || event.ctrlKey) &&
+      !event.altKey &&
+      !event.shiftKey &&
+      event.key.toLowerCase() === "s"
+    ) {
+      event.preventDefault();
+      requestCreate();
+    }
+  };
+
+  const isXlsx = request.format === "xlsx";
+  const shortcut = isMac ? "⌘S" : "Ctrl+S";
+  const inlineError = saveError ?? controller.error?.message ?? null;
+
+  return (
+    <div
+      ref={paneRef}
+      onKeyDownCapture={onPaneKeyDownCapture}
+      className="flex min-h-0 flex-1 flex-col overflow-hidden"
+    >
+      <div className="flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/70 px-3 py-1.5 sm:px-4">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="-ml-1.5 shrink-0 lg:hidden"
+            onClick={onRequestClose}
+          >
+            <ArrowLeftIcon />
+            Conocimiento
+          </Button>
+          <PaneBreadcrumb
+            tree={tree}
+            folderId={request.folderId}
+            name={isXlsx ? "Nueva hoja Excel" : "Nuevo archivo CSV"}
+            onClickRoot={onRequestClose}
+          />
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1.5">
+          <VisibilityBadge
+            visibility="internal"
+            className="hidden sm:inline-flex"
+          />
+
+          {dirty ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={saving}
+              onClick={onDiscardClose}
+            >
+              Descartar
+            </Button>
+          ) : null}
+
+          <Button
+            type="button"
+            size="sm"
+            disabled={
+              saving ||
+              controller.isLoading ||
+              Boolean(controller.error) ||
+              !fullName
+            }
+            onClick={requestCreate}
+          >
+            {saving ? <Spinner /> : null}
+            {isXlsx ? "Crear hoja" : "Crear CSV"}
+          </Button>
+
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Cerrar archivo"
+            className="hidden lg:inline-flex"
+            onClick={onRequestClose}
+          >
+            <XIcon />
+          </Button>
+        </div>
+      </div>
+
+      {/* Compact inline name & description bar */}
+      <div className="shrink-0 border-b border-border/60 bg-muted/25 px-3 py-2.5 sm:px-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <FormatIcon format={request.format} className="size-4 shrink-0" />
+          <input
+            ref={nameInputRef}
+            id="knowledge-sheet-name"
+            type="text"
+            autoFocus
+            autoComplete="off"
+            maxLength={200}
+            value={nameInput}
+            placeholder={
+              isXlsx ? "Ej.: Lista de precios" : "Ej.: Catálogo de productos"
+            }
+            aria-label={
+              isXlsx ? "Nombre de la hoja de cálculo" : "Nombre del archivo CSV"
+            }
+            aria-invalid={nameError ? true : undefined}
+            className="min-w-40 flex-1 bg-transparent font-heading text-base font-semibold tracking-tight text-foreground outline-none placeholder:text-muted-foreground/55"
+            onKeyDown={(event) => {
+              if (event.key === "Enter") event.preventDefault();
+            }}
+            onChange={(event) => {
+              setNameInput(event.target.value);
+              setNameError(null);
+              setSaveError(null);
+            }}
+          />
+          <span className="shrink-0 rounded-md bg-muted px-2 py-0.5 font-mono text-xs text-muted-foreground">
+            .{request.format}
+          </span>
+          {!isXlsx ? (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <span className="inline-flex shrink-0 cursor-default items-center rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground" />
+                }
+              >
+                Solo datos · formato CSV
+              </TooltipTrigger>
+              <TooltipContent side="bottom">
+                Los archivos CSV/TSV guardan los valores de las celdas sin
+                estilos ni pestañas múltiples.
+              </TooltipContent>
+            </Tooltip>
+          ) : null}
+        </div>
+        {nameError ? (
+          <p role="alert" className="mt-1 pl-6 text-xs text-destructive">
+            {nameError}
+          </p>
+        ) : null}
+        <input
+          ref={descriptionInputRef}
+          id="knowledge-sheet-description"
+          type="text"
+          autoComplete="off"
+          maxLength={DESCRIPTION_MAX_LENGTH}
+          value={descriptionInput}
+          placeholder="Añade una descripción breve para el asistente (opcional)…"
+          aria-label="Descripción del archivo"
+          className="mt-1 w-full bg-transparent pl-6 text-xs text-muted-foreground outline-none placeholder:text-muted-foreground/60"
+          onKeyDown={(event) => {
+            if (event.key === "Enter") event.preventDefault();
+          }}
+          onChange={(event) => {
+            setDescriptionInput(event.target.value);
+            setSaveError(null);
+          }}
+        />
+      </div>
+
+      {inlineError ? (
+        <div className="shrink-0 border-b border-border/60 px-3 py-2 sm:px-4">
+          <Alert variant="destructive">
+            <AlertTitle>
+              {saveError
+                ? "No se pudo crear el archivo"
+                : "No se pudo abrir la hoja de cálculo"}
+            </AlertTitle>
+            <AlertDescription>{inlineError}</AlertDescription>
+          </Alert>
+        </div>
+      ) : null}
+
+      <SpreadsheetGridSection
+        capabilities={capabilities}
+        isDark={isDark}
+        status={
+          <span
+            className={cn(
+              "shrink-0 whitespace-nowrap",
+              dirty ? "font-medium text-foreground" : "text-muted-foreground",
+              !saving && !dirty && "hidden sm:inline",
+            )}
+          >
+            {saving ? (
+              "Creando…"
+            ) : dirty ? (
+              <>
+                Cambios sin guardar
+                <span className="hidden sm:inline">
+                  {" "}
+                  · {shortcut} para crear
+                </span>
+              </>
+            ) : (
+              `${shortcut} para crear`
+            )}
+          </span>
+        }
+      />
+    </div>
+  );
+}
+
+function SpreadsheetGridSection({
+  capabilities,
+  isDark,
+  hidden = false,
+  status,
+}: {
+  capabilities: SpreadsheetCapabilities;
+  isDark: boolean;
+  hidden?: boolean;
+  status: ReactNode;
+}) {
+  const controller = useXlsxViewer();
+  const canRemoveActiveSheet =
+    capabilities.supportsSheets &&
+    !controller.isLoading &&
+    controller.sheets.length > 1 &&
+    controller.activeTab?.kind === "sheet";
+
+  return (
+    <div
+      className={cn(
+        "flex min-h-0 flex-1 flex-col overflow-hidden",
+        hidden && "hidden",
+      )}
+    >
+      <SpreadsheetToolbar capabilities={capabilities} />
+
+      <div className="relative min-h-0 flex-1 overflow-hidden">
+        <XlsxViewer
+          showDefaultToolbar={false}
+          rounded={false}
+          height="100%"
+          readOnly={!capabilities.editable}
+          isDark={isDark}
+          messages={SPANISH_XLSX_MESSAGES}
+          renderContextMenu={
+            capabilities.mode === "csv-editable"
+              ? renderCsvContextMenu
+              : undefined
+          }
+          contextMenuClassName={
+            capabilities.mode === "csv-editable"
+              ? "min-w-48 overflow-x-hidden overflow-y-auto rounded-xl border-0 bg-popover p-1.5 text-popover-foreground shadow-xl shadow-black/10 ring-1 ring-foreground/8 dark:shadow-black/40 dark:ring-white/8"
+              : undefined
+          }
+          loadingState={
+            <div className="flex h-full flex-col gap-3 p-4">
+              <Skeleton className="h-7 w-full rounded-md" />
+              <Skeleton className="min-h-0 w-full flex-1 rounded-lg" />
+            </div>
+          }
+        />
+      </div>
+
+      <div className="flex min-h-10 shrink-0 items-center justify-between gap-3 border-t border-border/70 bg-muted/25 px-3 py-1 text-xs sm:px-4">
+        <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+          {controller.tabs.length > 0 ? (
+            <div
+              role="tablist"
+              aria-label="Hojas del libro"
+              className="flex items-center gap-1"
+            >
+              {controller.tabs.map((tab, index) => {
+                const selected = index === controller.activeTabIndex;
+                const canDeleteThisTab =
+                  selected && canRemoveActiveSheet && tab.kind === "sheet";
+                return (
+                  <div
+                    key={tab.id}
+                    className={cn(
+                      "inline-flex shrink-0 items-center rounded-md border transition-colors",
+                      selected
+                        ? "border-border bg-background text-foreground shadow-2xs"
+                        : "border-transparent text-muted-foreground hover:bg-muted/70 hover:text-foreground",
+                    )}
+                  >
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={selected}
+                      className={cn(
+                        "px-2.5 py-1 text-xs font-medium outline-none focus-visible:underline",
+                        (tab.visibility === "hidden" ||
+                          tab.visibility === "veryHidden") &&
+                          "italic opacity-75",
+                      )}
+                      onClick={() => controller.setActiveTabIndex(index)}
+                    >
+                      {tab.name}
+                    </button>
+                    {canDeleteThisTab ? (
+                      <Tooltip>
+                        <TooltipTrigger
+                          render={
+                            <button
+                              type="button"
+                              aria-label={`Eliminar hoja ${tab.name}`}
+                              className="mr-1 inline-flex size-5 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
+                              onClick={() => controller.removeActiveSheet()}
+                            />
+                          }
+                        >
+                          <XIcon className="size-3" />
+                        </TooltipTrigger>
+                        <TooltipContent side="top">
+                          Eliminar hoja (se puede deshacer)
+                        </TooltipContent>
+                      </Tooltip>
+                    ) : null}
+                  </div>
+                );
+              })}
+            </div>
+          ) : null}
+
+          {capabilities.supportsSheets ? (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    disabled={controller.isLoading || Boolean(controller.error)}
+                    aria-label="Añadir hoja"
+                    className="size-6 shrink-0 rounded-md text-muted-foreground hover:text-foreground"
+                    onClick={() => controller.addSheet("Hoja")}
+                  />
+                }
+              >
+                <PlusIcon className="size-3.5" />
+              </TooltipTrigger>
+              <TooltipContent side="top">Añadir hoja</TooltipContent>
+            </Tooltip>
+          ) : null}
+        </div>
+
+        {status}
+      </div>
+    </div>
+  );
+}
+
+function EditSpreadsheetPane({
   file,
   capabilities,
   maxFileBytes,
@@ -178,7 +850,16 @@ export function SpreadsheetDocumentPane({
   onDirtyChange,
   onSavingChange,
   onClose,
-}: SpreadsheetDocumentPaneProps) {
+}: {
+  file: KnowledgeFile;
+  capabilities: SpreadsheetCapabilities;
+  maxFileBytes: number;
+  tree: KnowledgeTree;
+  fileActions: KnowledgeFileActions;
+  onDirtyChange: (dirty: boolean) => void;
+  onSavingChange: (saving: boolean) => void;
+  onClose: () => void;
+}) {
   const fetchBlob = useFetchBlob();
   const { resolvedTheme } = useTheme();
   const isDark = resolvedTheme === "dark";
@@ -826,11 +1507,6 @@ function SpreadsheetWorkbookSurface({
   const attachOnly = isAttachOnly(file);
   const shortcut = isMac ? "⌘S" : "Ctrl+S";
   const inlineError = saveError ?? controller.error?.message ?? null;
-  const canRemoveActiveSheet =
-    capabilities.supportsSheets &&
-    !controller.isLoading &&
-    controller.sheets.length > 1 &&
-    controller.activeTab?.kind === "sheet";
 
   return (
     <div
@@ -957,126 +1633,11 @@ function SpreadsheetWorkbookSurface({
       ) : null}
 
       {/* Keep spreadsheet mounted when inspecting extracted text so unsaved edits stay intact */}
-      <div
-        className={cn(
-          "flex min-h-0 flex-1 flex-col overflow-hidden",
-          activeTab !== "sheet" && "hidden",
-        )}
-      >
-        <SpreadsheetToolbar capabilities={capabilities} />
-
-        <div className="relative min-h-0 flex-1 overflow-hidden">
-          <XlsxViewer
-            showDefaultToolbar={false}
-            rounded={false}
-            height="100%"
-            readOnly={!capabilities.editable}
-            isDark={isDark}
-            messages={SPANISH_XLSX_MESSAGES}
-            renderContextMenu={
-              capabilities.mode === "csv-editable"
-                ? renderCsvContextMenu
-                : undefined
-            }
-            contextMenuClassName={
-              capabilities.mode === "csv-editable"
-                ? "min-w-48 overflow-x-hidden overflow-y-auto rounded-xl border-0 bg-popover p-1.5 text-popover-foreground shadow-xl shadow-black/10 ring-1 ring-foreground/8 dark:shadow-black/40 dark:ring-white/8"
-                : undefined
-            }
-            loadingState={
-              <div className="flex h-full flex-col gap-3 p-4">
-                <Skeleton className="h-7 w-full rounded-md" />
-                <Skeleton className="min-h-0 w-full flex-1 rounded-lg" />
-              </div>
-            }
-          />
-        </div>
-
-        <div className="flex min-h-10 shrink-0 items-center justify-between gap-3 border-t border-border/70 bg-muted/25 px-3 py-1 text-xs sm:px-4">
-          <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
-            {controller.tabs.length > 0 ? (
-              <div
-                role="tablist"
-                aria-label="Hojas del libro"
-                className="flex items-center gap-1"
-              >
-                {controller.tabs.map((tab, index) => {
-                  const selected = index === controller.activeTabIndex;
-                  const canDeleteThisTab =
-                    selected && canRemoveActiveSheet && tab.kind === "sheet";
-                  return (
-                    <div
-                      key={tab.id}
-                      className={cn(
-                        "inline-flex shrink-0 items-center rounded-md border transition-colors",
-                        selected
-                          ? "border-border bg-background text-foreground shadow-2xs"
-                          : "border-transparent text-muted-foreground hover:bg-muted/70 hover:text-foreground",
-                      )}
-                    >
-                      <button
-                        type="button"
-                        role="tab"
-                        aria-selected={selected}
-                        className={cn(
-                          "px-2.5 py-1 text-xs font-medium outline-none focus-visible:underline",
-                          (tab.visibility === "hidden" ||
-                            tab.visibility === "veryHidden") &&
-                            "italic opacity-75",
-                        )}
-                        onClick={() => controller.setActiveTabIndex(index)}
-                      >
-                        {tab.name}
-                      </button>
-                      {canDeleteThisTab ? (
-                        <Tooltip>
-                          <TooltipTrigger
-                            render={
-                              <button
-                                type="button"
-                                aria-label={`Eliminar hoja ${tab.name}`}
-                                className="mr-1 inline-flex size-5 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
-                                onClick={() => controller.removeActiveSheet()}
-                              />
-                            }
-                          >
-                            <XIcon className="size-3" />
-                          </TooltipTrigger>
-                          <TooltipContent side="top">
-                            Eliminar hoja (se puede deshacer)
-                          </TooltipContent>
-                        </Tooltip>
-                      ) : null}
-                    </div>
-                  );
-                })}
-              </div>
-            ) : null}
-
-            {capabilities.supportsSheets ? (
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-xs"
-                      disabled={
-                        controller.isLoading || Boolean(controller.error)
-                      }
-                      aria-label="Añadir hoja"
-                      className="size-6 shrink-0 rounded-md text-muted-foreground hover:text-foreground"
-                      onClick={() => controller.addSheet("Hoja")}
-                    />
-                  }
-                >
-                  <PlusIcon className="size-3.5" />
-                </TooltipTrigger>
-                <TooltipContent side="top">Añadir hoja</TooltipContent>
-              </Tooltip>
-            ) : null}
-          </div>
-
+      <SpreadsheetGridSection
+        capabilities={capabilities}
+        isDark={isDark}
+        hidden={activeTab !== "sheet"}
+        status={
           <span
             className={cn(
               "shrink-0 whitespace-nowrap",
@@ -1104,8 +1665,8 @@ function SpreadsheetWorkbookSurface({
               (capabilities.readonlyReason ?? "Solo lectura")
             )}
           </span>
-        </div>
-      </div>
+        }
+      />
 
       {activeTab === "text" && file.charCount > 0 ? (
         <ExtractedTextView fileId={file.id} />

@@ -2,6 +2,7 @@
 
 import { useState, type DragEvent } from "react";
 import {
+  ChevronDownIcon,
   FilePlus2Icon,
   FileTextIcon,
   GlobeIcon,
@@ -10,11 +11,20 @@ import {
   UploadIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatBytes, formatNumber } from "@/lib/format";
 import type { KnowledgeList } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import type { UploadMode } from "./knowledge-shared";
+import {
+  NewKnowledgeFileMenuItems,
+  type CreateKnowledgeKind,
+  type UploadMode,
+} from "./knowledge-shared";
 import type { UploadQueue } from "./upload-dropzone";
 
 export function KnowledgeEmptyPane({
@@ -23,14 +33,14 @@ export function KnowledgeEmptyPane({
   uploadMode,
   onUploadModeChange,
   queue,
-  onCreateDocument,
+  onCreateFile,
 }: {
   filesCount: number;
   usage: KnowledgeList["usage"];
   uploadMode: UploadMode;
   onUploadModeChange: (mode: UploadMode) => void;
   queue: UploadQueue;
-  onCreateDocument: () => void;
+  onCreateFile: (kind: CreateKnowledgeKind) => void;
 }) {
   const [draggingFiles, setDraggingFiles] = useState(false);
 
@@ -123,10 +133,16 @@ export function KnowledgeEmptyPane({
       </div>
 
       <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
-        <Button type="button" onClick={onCreateDocument}>
-          <FilePlus2Icon />
-          Nuevo documento
-        </Button>
+        <DropdownMenu>
+          <DropdownMenuTrigger render={<Button type="button" />}>
+            <FilePlus2Icon />
+            Nuevo archivo
+            <ChevronDownIcon className="size-3.5 opacity-80" />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="min-w-60">
+            <NewKnowledgeFileMenuItems onSelect={onCreateFile} />
+          </DropdownMenuContent>
+        </DropdownMenu>
         <Button type="button" variant="outline" onClick={() => queue.pick()}>
           <UploadIcon />
           Subir archivos

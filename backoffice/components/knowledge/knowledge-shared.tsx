@@ -26,10 +26,17 @@ import { cn } from "@/lib/utils";
 
 export type UploadMode = "internal" | "public" | "attach_only";
 
+export type CreateKnowledgeKind = "md" | "xlsx" | "csv";
+
 export type KnowledgeSelection =
   | { kind: "empty" }
   | { kind: "file"; fileId: string }
-  | { kind: "new-markdown"; folderId: string | null };
+  | { kind: "new-markdown"; folderId: string | null }
+  | {
+      kind: "new-spreadsheet";
+      format: "xlsx" | "csv";
+      folderId: string | null;
+    };
 
 export type KnowledgeFileActions = {
   onDownload: (file: KnowledgeFile) => void;
@@ -120,6 +127,36 @@ export function VisibilityBadge({
         </>
       )}
     </span>
+  );
+}
+
+export function NewKnowledgeFileMenuItems({
+  onSelect,
+}: {
+  onSelect: (kind: CreateKnowledgeKind) => void;
+}) {
+  return (
+    <>
+      <DropdownMenuItem onClick={() => onSelect("md")}>
+        <FileTextIcon className="text-primary" />
+        <span className="flex-1">Documento Markdown</span>
+        <span className="font-mono text-[11px] text-muted-foreground">.md</span>
+      </DropdownMenuItem>
+      <DropdownMenuItem onClick={() => onSelect("xlsx")}>
+        <FileSpreadsheetIcon className="text-emerald-600" />
+        <span className="flex-1">Hoja de cálculo Excel</span>
+        <span className="font-mono text-[11px] text-muted-foreground">
+          .xlsx
+        </span>
+      </DropdownMenuItem>
+      <DropdownMenuItem onClick={() => onSelect("csv")}>
+        <FileSpreadsheetIcon className="text-emerald-600" />
+        <span className="flex-1">Archivo CSV</span>
+        <span className="font-mono text-[11px] text-muted-foreground">
+          .csv
+        </span>
+      </DropdownMenuItem>
+    </>
   );
 }
 

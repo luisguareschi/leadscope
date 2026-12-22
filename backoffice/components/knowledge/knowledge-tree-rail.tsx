@@ -11,6 +11,7 @@ import {
 import { AnimatePresence, MotionConfig, motion } from "motion/react";
 import {
   ArrowRightLeftIcon,
+  ChevronDownIcon,
   ChevronRightIcon,
   EllipsisIcon,
   FilePlus2Icon,
@@ -54,6 +55,8 @@ import {
   FormatIcon,
   isAttachOnly,
   KnowledgeFileMenuItems,
+  NewKnowledgeFileMenuItems,
+  type CreateKnowledgeKind,
   type KnowledgeFileActions,
   type KnowledgeSelection,
 } from "./knowledge-shared";
@@ -151,7 +154,7 @@ export function KnowledgeTreeRail({
   replacingFileId,
   onSelectEmpty,
   onSelectFile,
-  onCreateDocument,
+  onCreateFile,
   onNewFolder,
   onRenameFolder,
   onMoveFolder,
@@ -167,7 +170,7 @@ export function KnowledgeTreeRail({
   replacingFileId: string | null;
   onSelectEmpty: () => void;
   onSelectFile: (fileId: string) => void;
-  onCreateDocument: (folderId: string | null) => void;
+  onCreateFile: (kind: CreateKnowledgeKind, folderId: string | null) => void;
   onNewFolder: (parentId: string | null) => void;
   onRenameFolder: (folder: KnowledgeFolder) => void;
   onMoveFolder: (request: MoveRequest) => void;
@@ -348,23 +351,33 @@ export function KnowledgeTreeRail({
             )}
 
             <div className="flex shrink-0 items-center gap-0.5">
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-xs"
-                      className="max-md:size-8"
-                      aria-label="Nuevo documento"
-                      onClick={() => onCreateDocument(null)}
-                    />
-                  }
-                >
-                  <FilePlus2Icon />
-                </TooltipTrigger>
-                <TooltipContent>Nuevo documento</TooltipContent>
-              </Tooltip>
+              <DropdownMenu>
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <DropdownMenuTrigger
+                        render={
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-xs"
+                            className="max-md:size-8"
+                            aria-label="Nuevo archivo"
+                          />
+                        }
+                      />
+                    }
+                  >
+                    <FilePlus2Icon />
+                  </TooltipTrigger>
+                  <TooltipContent>Nuevo archivo</TooltipContent>
+                </Tooltip>
+                <DropdownMenuContent align="end" className="min-w-60">
+                  <NewKnowledgeFileMenuItems
+                    onSelect={(kind) => onCreateFile(kind, null)}
+                  />
+                </DropdownMenuContent>
+              </DropdownMenu>
 
               <Tooltip>
                 <TooltipTrigger
@@ -417,10 +430,20 @@ export function KnowledgeTreeRail({
                   Todavía no hay archivos ni carpetas.
                 </p>
                 <div className="flex flex-wrap items-center justify-center gap-2 lg:hidden">
-                  <Button size="sm" onClick={() => onCreateDocument(null)}>
-                    <FilePlus2Icon />
-                    Nuevo documento
-                  </Button>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger
+                      render={<Button type="button" size="sm" />}
+                    >
+                      <FilePlus2Icon />
+                      Nuevo archivo
+                      <ChevronDownIcon className="size-3.5 opacity-80" />
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="start" className="min-w-60">
+                      <NewKnowledgeFileMenuItems
+                        onSelect={(kind) => onCreateFile(kind, null)}
+                      />
+                    </DropdownMenuContent>
+                  </DropdownMenu>
                   <Button
                     size="sm"
                     variant="outline"
@@ -479,12 +502,10 @@ export function KnowledgeTreeRail({
                       };
                       const folderMenuItems = (
                         <>
-                          <DropdownMenuItem
-                            onClick={() => onCreateDocument(folder.id)}
-                          >
-                            <FilePlus2Icon />
-                            Nuevo documento aquí
-                          </DropdownMenuItem>
+                          <NewKnowledgeFileMenuItems
+                            onSelect={(kind) => onCreateFile(kind, folder.id)}
+                          />
+                          <DropdownMenuSeparator />
                           <DropdownMenuItem
                             onClick={() => queue.pick(target(folder.id))}
                           >
@@ -589,14 +610,14 @@ export function KnowledgeTreeRail({
                                   </DropdownMenuTrigger>
                                   <DropdownMenuContent
                                     align="end"
-                                    className="min-w-48"
+                                    className="min-w-60"
                                   >
                                     {folderMenuItems}
                                   </DropdownMenuContent>
                                 </DropdownMenu>
                               </div>
                             </ContextMenuTrigger>
-                            <ContextMenuContent className="min-w-48">
+                            <ContextMenuContent className="min-w-60">
                               {folderMenuItems}
                             </ContextMenuContent>
                           </ContextMenu>
