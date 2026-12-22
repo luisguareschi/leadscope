@@ -54,6 +54,7 @@ model Company {
   threadNotes            ThreadNote[]
   billingProfile         CompanyBillingProfile?
   charges                ClientCharge[]
+  invoices               ClientInvoice[]
 }
 
 /// Maps a backoffice login to the one company it belongs to.
@@ -541,12 +542,86 @@ model ClientCharge {
   paidAt        DateTime?
   paymentMethod String?
   notes         String?            @db.Text
+  /// Active (non-voided) invoice covering this charge. Cleared when that invoice is voided.
+  invoiceId     String?
   createdAt     DateTime           @default(now())
   updatedAt     DateTime           @updatedAt
   company       Company            @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  invoice       ClientInvoice?     @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
 
   @@unique([companyId, month], map: "ClientCharge_companyId_month_subscription_key", where: { kind: "subscription" })
   @@unique([companyId, month], map: "ClientCharge_companyId_month_anthropic_key", where: { kind: "anthropic_reimbursement" })
   @@index([month, status])
   @@index([companyId, month])
+  @@index([invoiceId])
+}
+
+enum ClientInvoiceStatus {
+  issued
+  voided
+}
+
+/// Singleton platform issuer profile shown on client invoices. Platform admin only.
+model PlatformBillingSettings {
+  id             String   @id @default("default")
+  issuerName     String   @default("LeadScope")
+  issuerEmail    String?
+  issuerPhone    String?
+  issuerAddress  String?  @db.Text
+  paymentDetails String?  @db.Text
+  footerNotes    String?  @db.Text
+  invoicePrefix  String   @default("FAC")
+  updatedAt      DateTime @updatedAt
+}
+
+/// A commercial PDF invoice issued by the platform admin for one or more client charges.
+/// Issuer details, recipient name, line items, and total are immutable snapshots at emission time.
+model ClientInvoice {
+  id             String              @id @default(cuid())
+  companyId      String
+  /// Formatted sequential invoice number, e.g. `FAC-2026-0001`.
+  number         String              @unique
+  sequenceYear   Int
+  sequenceNumber Int
+  status         ClientInvoiceStatus @default(issued)
+  issueDate      DateTime
+  dueDate        DateTime?
+  recipientName  String
+  issuerName     String
+  issuerEmail    String?
+  issuerPhone    String?
+  issuerAddress  String?             @db.Text
+  paymentDetails String?             @db.Text
+  footerNotes    String?             @db.Text
+  notes          String?             @db.Text
+  /// Total amount in USD cents (sum of `items[].amountCents`).
+  totalCents     Int
+  voidedAt       DateTime?
+  voidReason     String?             @db.Text
+  createdByEmail String
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+  company        Company             @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  items          ClientInvoiceItem[]
+  charges        ClientCharge[]
+
+  @@unique([sequenceYear, sequenceNumber])
+  @@index([companyId, createdAt])
+  @@index([status, issueDate])
+}
+
+/// Snapshot line item belonging to a `ClientInvoice`.
+model ClientInvoiceItem {
+  id          String        @id @default(cuid())
+  invoiceId   String
+  /// Historical id of the originating `ClientCharge`, when linked to a charge.
+  chargeId    String?
+  sortOrder   Int           @default(0)
+  description String
+  /// Calendar month (`YYYY-MM`) of the originating charge, when applicable.
+  periodMonth String?
+  amountCents Int
+  invoice     ClientInvoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@index([invoiceId, sortOrder])
 }

@@ -35,7 +35,7 @@ export function testDb(): Db {
 
 export async function resetDb(db: Db = testDb()): Promise<void> {
   await db.$executeRawUnsafe(
-    'TRUNCATE "ClientCharge", "CompanyBillingProfile", "PlatformCost", "PushSubscription", "CompanySettingsVersion", "AdminAuditEntry", "LlmUsage", "ThreadNote", "Message", "Thread", "KnowledgeFile", "KnowledgeFolder", "Operator", "Company" RESTART IDENTITY CASCADE',
+    'TRUNCATE "ClientInvoiceItem", "ClientInvoice", "PlatformBillingSettings", "ClientCharge", "CompanyBillingProfile", "PlatformCost", "PushSubscription", "CompanySettingsVersion", "AdminAuditEntry", "LlmUsage", "ThreadNote", "Message", "Thread", "KnowledgeFile", "KnowledgeFolder", "Operator", "Company" RESTART IDENTITY CASCADE',
   );
 }
 
