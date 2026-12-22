@@ -2,6 +2,7 @@ import type { XlsxViewerMessages } from "@extend-ai/react-xlsx";
 import type { KnowledgeFile } from "@/lib/types";
 
 export type SpreadsheetMode = "xlsx-editable" | "csv-editable" | "readonly";
+export type CreatableSpreadsheetFormat = "xlsx" | "csv";
 
 export type SpreadsheetCapabilities = {
   mode: SpreadsheetMode;
@@ -13,6 +14,28 @@ export type SpreadsheetCapabilities = {
   /** Short Spanish reason shown when the workbook opens in read-only mode. */
   readonlyReason: string | null;
 };
+
+/** Capabilities for a newly created blank spreadsheet in Conocimiento. */
+export function createSpreadsheetCapabilities(
+  format: CreatableSpreadsheetFormat,
+): SpreadsheetCapabilities {
+  if (format === "xlsx") {
+    return {
+      mode: "xlsx-editable",
+      editable: true,
+      supportsFormatting: true,
+      supportsSheets: true,
+      readonlyReason: null,
+    };
+  }
+  return {
+    mode: "csv-editable",
+    editable: true,
+    supportsFormatting: false,
+    supportsSheets: false,
+    readonlyReason: null,
+  };
+}
 
 /**
  * Classifies a Conocimiento file for the spreadsheet workspace.

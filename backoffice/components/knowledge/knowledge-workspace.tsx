@@ -41,6 +41,7 @@ import { DescriptionDialog } from "./description-dialog";
 import { KnowledgeEmptyPane } from "./knowledge-empty-pane";
 import { KnowledgeFileViewerPane } from "./knowledge-file-viewer-pane";
 import type {
+  CreateKnowledgeKind,
   KnowledgeFileActions,
   KnowledgeSelection,
   UploadMode,
@@ -89,6 +90,9 @@ function sameSelection(a: KnowledgeSelection, b: KnowledgeSelection): boolean {
   if (a.kind === "file" && b.kind === "file") return a.fileId === b.fileId;
   if (a.kind === "new-markdown" && b.kind === "new-markdown") {
     return a.folderId === b.folderId;
+  }
+  if (a.kind === "new-spreadsheet" && b.kind === "new-spreadsheet") {
+    return a.format === b.format && a.folderId === b.folderId;
   }
   return true;
 }
@@ -153,6 +157,17 @@ export function KnowledgeWorkspace({ data }: { data: KnowledgeList }) {
     ) {
       return { kind: "new-markdown", folderId: null };
     }
+    if (
+      selection.kind === "new-spreadsheet" &&
+      selection.folderId &&
+      !tree.folders.has(selection.folderId)
+    ) {
+      return {
+        kind: "new-spreadsheet",
+        format: selection.format,
+        folderId: null,
+      };
+    }
     return selection;
   }, [selection, activeFile, tree]);
 
@@ -181,7 +196,7 @@ export function KnowledgeWorkspace({ data }: { data: KnowledgeList }) {
     dirtyRef.current = false;
     savingRef.current = false;
     setPendingSelection(null);
-    if (next.kind === "new-markdown") {
+    if (next.kind === "new-markdown" || next.kind === "new-spreadsheet") {
       setCreateSession((current) => current + 1);
     }
     setSelection(next);
@@ -338,6 +353,16 @@ export function KnowledgeWorkspace({ data }: { data: KnowledgeList }) {
           tree.isSameOrInside(folder.id, selection.folderId)
         ) {
           setSelection({ kind: "new-markdown", folderId: null });
+        } else if (
+          selection.kind === "new-spreadsheet" &&
+          selection.folderId &&
+          tree.isSameOrInside(folder.id, selection.folderId)
+        ) {
+          setSelection({
+            kind: "new-spreadsheet",
+            format: selection.format,
+            folderId: null,
+          });
         }
         toast.success(
           result.deletedFiles > 0
@@ -370,10 +395,24 @@ export function KnowledgeWorkspace({ data }: { data: KnowledgeList }) {
     onDelete: setDeletingFile,
   };
 
-  const handleCreatedDocument = (created: KnowledgeFile) => {
-    railRef.current?.openPath(created.folderId);
-    applySelection({ kind: "file", fileId: created.id });
+  const handleCreateFile = (
+    kind: CreateKnowledgeKind,
+    folderId: string | null,
+  ) => {
+    if (kind === "md") {
+      navigate({ kind: "new-markdown", folderId });
+    } else {
+      navigate({ kind: "new-spreadsheet", format: kind, folderId });
+    }
   };
+
+  const handleCreatedDocument = useCallback(
+    (created: KnowledgeFile) => {
+      railRef.current?.openPath(created.folderId);
+      applySelection({ kind: "file", fileId: created.id });
+    },
+    [applySelection],
+  );
 
   return (
     <>
@@ -387,9 +426,7 @@ export function KnowledgeWorkspace({ data }: { data: KnowledgeList }) {
           replacingFileId={upload.isPending ? (replacing?.id ?? null) : null}
           onSelectEmpty={() => navigate({ kind: "empty" })}
           onSelectFile={(fileId) => navigate({ kind: "file", fileId })}
-          onCreateDocument={(folderId) =>
-            navigate({ kind: "new-markdown", folderId })
-          }
+          onCreateFile={handleCreateFile}
           onNewFolder={askNewFolder}
           onRenameFolder={askRenameFolder}
           onMoveFolder={setMoveRequest}
@@ -418,9 +455,7 @@ export function KnowledgeWorkspace({ data }: { data: KnowledgeList }) {
               uploadMode={uploadMode}
               onUploadModeChange={setUploadMode}
               queue={queue}
-              onCreateDocument={() =>
-                navigate({ kind: "new-markdown", folderId: null })
-              }
+              onCreateFile={(kind) => handleCreateFile(kind, null)}
             />
           ) : effectiveSelection.kind === "new-markdown" ? (
             <MarkdownDocumentPane
@@ -431,6 +466,23 @@ export function KnowledgeWorkspace({ data }: { data: KnowledgeList }) {
               }}
               tree={tree}
               usage={data.usage}
+              fileActions={fileActions}
+              onDirtyChange={setDirty}
+              onSavingChange={setSaving}
+              onCreated={handleCreatedDocument}
+              onRequestClose={() => navigate({ kind: "empty" })}
+              onDiscardClose={() => applySelection({ kind: "empty" })}
+            />
+          ) : effectiveSelection.kind === "new-spreadsheet" ? (
+            <SpreadsheetDocumentPane
+              key={`create-sheet:${effectiveSelection.format}:${createSession}`}
+              request={{
+                mode: "create",
+                format: effectiveSelection.format,
+                folderId: effectiveSelection.folderId,
+              }}
+              maxFileBytes={data.usage.maxFileBytes}
+              tree={tree}
               fileActions={fileActions}
               onDirtyChange={setDirty}
               onSavingChange={setSaving}
@@ -454,14 +506,19 @@ export function KnowledgeWorkspace({ data }: { data: KnowledgeList }) {
           ) : activeFile && activeSpreadsheetCapabilities ? (
             <SpreadsheetDocumentPane
               key={`sheet:${activeFile.id}`}
-              file={activeFile}
-              capabilities={activeSpreadsheetCapabilities}
+              request={{
+                mode: "edit",
+                file: activeFile,
+                capabilities: activeSpreadsheetCapabilities,
+              }}
               maxFileBytes={data.usage.maxFileBytes}
               tree={tree}
               fileActions={fileActions}
               onDirtyChange={setDirty}
               onSavingChange={setSaving}
-              onClose={() => navigate({ kind: "empty" })}
+              onCreated={handleCreatedDocument}
+              onRequestClose={() => navigate({ kind: "empty" })}
+              onDiscardClose={() => applySelection({ kind: "empty" })}
             />
           ) : activeFile ? (
             <KnowledgeFileViewerPane
@@ -511,7 +568,7 @@ export function KnowledgeWorkspace({ data }: { data: KnowledgeList }) {
         onClose={() => setMoveRequest(null)}
       />
 
-      {/* Discard unsaved Markdown changes guard */}
+      {/* Discard unsaved changes guard */}
       <AlertDialog
         open={pendingSelection !== null}
         onOpenChange={(open) => {
@@ -522,7 +579,7 @@ export function KnowledgeWorkspace({ data }: { data: KnowledgeList }) {
           <AlertDialogHeader>
             <AlertDialogTitle>¿Descartar los cambios?</AlertDialogTitle>
             <AlertDialogDescription>
-              Tienes cambios sin guardar en este documento. Si sales ahora, se
+              Tienes cambios sin guardar en este archivo. Si sales ahora, se
               perderán.
             </AlertDialogDescription>
           </AlertDialogHeader>

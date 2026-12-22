@@ -6,6 +6,7 @@ import { createApp } from "../../src/app.js";
 import { MIME_BY_FORMAT } from "../../src/features/knowledge/prepare-upload.js";
 import {
   detectCsvDelimiter,
+  spreadsheetDocumentName,
   spreadsheetEditMode,
 } from "../../src/features/knowledge/spreadsheet-codec.js";
 import type { FakeFileStorage } from "../../src/integrations/storage/storage.js";
@@ -27,6 +28,7 @@ let ctx: TestContext;
 let app: ReturnType<typeof createApp>;
 let companyId: string;
 let otherCompanyId: string;
+let foreignFolderId: string;
 let foreignXlsxFileId: string;
 const auth = { Authorization: "Bearer dev:operador@test.com" };
 const limits = {
@@ -85,6 +87,32 @@ function makeSparseXlsx(): Buffer {
   );
 }
 
+function makeRichMultiSheetXlsx(): Buffer {
+  const workbook = XLSX.utils.book_new();
+  const preciosSheet: XLSX.WorkSheet = {
+    A1: { t: "s", v: "Unidad" },
+    B1: { t: "s", v: "Base" },
+    C1: { t: "s", v: "Total" },
+    A2: { t: "s", v: "101" },
+    B2: { t: "n", v: 100, z: "#,##0" },
+    C2: { t: "n", v: 120, f: "B2*1.2", z: "#,##0" },
+    "!ref": "A1:C2",
+  };
+  const notasSheet = XLSX.utils.aoa_to_sheet([
+    ["Campo", "Valor"],
+    ["Moneda", "USD"],
+  ]);
+  XLSX.utils.book_append_sheet(workbook, preciosSheet, "Precios");
+  XLSX.utils.book_append_sheet(workbook, notasSheet, "Notas");
+  return Buffer.from(
+    XLSX.write(workbook, {
+      type: "buffer",
+      bookType: "xlsx",
+      cellStyles: true,
+    }) as Buffer,
+  );
+}
+
 beforeEach(async () => {
   await resetDb();
   companyId = (
@@ -98,6 +126,11 @@ beforeEach(async () => {
     data: { email: "operador@test.com", companyId },
   });
   ctx = createTestContext();
+  foreignFolderId = (
+    await db.knowledgeFolder.create({
+      data: { companyId: otherCompanyId, name: "Ajena", nameKey: "ajena" },
+    })
+  ).id;
   const foreignBytes = makeSpreadsheet([["Ajeno", "100"]], "xlsx");
   const foreignStoragePath = `${otherCompanyId}/knowledge/ajeno.xlsx`;
   await ctx.storage.upload(
@@ -159,6 +192,36 @@ const saveSpreadsheet = (id: string, data: Buffer, fileName = "edited.xlsx") =>
     .put(`/internal/knowledge/files/${id}/spreadsheet`)
     .set(auth)
     .attach("file", data, fileName);
+
+const createSpreadsheet = (
+  fields: {
+    name?: string;
+    format?: string;
+    folderId?: string;
+    visibility?: "internal" | "public";
+    includeInPrompt?: boolean;
+    description?: string;
+  },
+  data?: Buffer,
+  fileName = "new.xlsx",
+) => {
+  const req = request(app).post("/internal/knowledge/spreadsheets").set(auth);
+  if (fields.name !== undefined) req.field("name", fields.name);
+  if (fields.format !== undefined) req.field("format", fields.format);
+  if (fields.folderId !== undefined) req.field("folderId", fields.folderId);
+  if (fields.visibility !== undefined)
+    req.field("visibility", fields.visibility);
+  if (fields.includeInPrompt !== undefined) {
+    req.field("includeInPrompt", String(fields.includeInPrompt));
+  }
+  if (fields.description !== undefined) {
+    req.field("description", fields.description);
+  }
+  if (data !== undefined) {
+    req.attach("file", data, fileName);
+  }
+  return req;
+};
 
 describe("spreadsheet codec helpers", () => {
   it("classifies edit modes for spreadsheet and non-spreadsheet formats", () => {
@@ -830,5 +893,408 @@ describe("PUT /internal/knowledge/files/:id/spreadsheet", () => {
       .set(auth)
       .expect(200);
     expect(downloadedSemi.text).toBe(";;\n;B2;C2\n;B3;C3");
+  });
+});
+
+describe("POST /internal/knowledge/spreadsheets", () => {
+  it("normalizes spreadsheet document names for xlsx and csv", () => {
+    expect(spreadsheetDocumentName("  Precios  ", "xlsx")).toBe("Precios.xlsx");
+    expect(spreadsheetDocumentName("Precios.XLSX", "xlsx")).toBe(
+      "Precios.XLSX",
+    );
+    expect(spreadsheetDocumentName("  Lista  ", "csv")).toBe("Lista.csv");
+    expect(spreadsheetDocumentName("Lista.CSV", "csv")).toBe("Lista.CSV");
+    expect(() => spreadsheetDocumentName(".xlsx", "xlsx")).toThrow();
+    expect(() => spreadsheetDocumentName("  .CSV ", "csv")).toThrow();
+  });
+
+  it("creates an .xlsx at root preserving multi-sheet/formulas/formats, downloadable, workbook-readable, and included in prompt", async () => {
+    const richXlsx = makeRichMultiSheetXlsx();
+    const created = await createSpreadsheet(
+      {
+        name: "  Lista de Precios  ",
+        format: "xlsx",
+        description: "  Tarifario vigente  ",
+      },
+      richXlsx,
+    ).expect(201);
+
+    const expectedText =
+      "## Hoja: Precios\nUnidad,Base,Total\n101,100,120\n\n## Hoja: Notas\nCampo,Valor\nMoneda,USD";
+    expect(created.body.file).toMatchObject({
+      folderId: null,
+      name: "Lista de Precios.xlsx",
+      format: "xlsx",
+      formatLabel: "Excel",
+      mimeType: MIME_BY_FORMAT.xlsx,
+      sizeBytes: richXlsx.length,
+      charCount: expectedText.length,
+      visibility: "internal",
+      includeInPrompt: true,
+      hasFile: true,
+      description: "Tarifario vigente",
+      uploadedBy: "operador@test.com",
+    });
+
+    // Exact bytes are preserved in download and workbook endpoints (multi-sheet, formulas, number formats).
+    const downloaded = await request(app)
+      .get(`/internal/knowledge/files/${created.body.file.id}/download`)
+      .set(auth)
+      .buffer(true)
+      .parse(binaryParser)
+      .expect(200);
+    expect(Buffer.compare(downloaded.body as Buffer, richXlsx)).toBe(0);
+
+    const workbookRes = await getWorkbook(created.body.file.id).expect(200);
+    expect(workbookRes.headers["content-type"]).toBe(MIME_BY_FORMAT.xlsx);
+    expect(Buffer.compare(workbookRes.body as Buffer, richXlsx)).toBe(0);
+
+    const parsedWb = XLSX.read(workbookRes.body as Buffer, {
+      type: "buffer",
+      cellFormula: true,
+      cellNF: true,
+    });
+    expect(parsedWb.SheetNames).toEqual(["Precios", "Notas"]);
+    expect(parsedWb.Sheets["Precios"]?.["C2"]?.f).toBe("B2*1.2");
+    expect(parsedWb.Sheets["Precios"]?.["C2"]?.z).toBe("#,##0");
+
+    // Extracted text enters prompt preview.
+    const preview = await request(app)
+      .get("/internal/settings/prompt")
+      .set(auth)
+      .expect(200);
+    expect(preview.body.system).toContain(
+      '<document path="Lista de Precios.xlsx"',
+    );
+    expect(preview.body.system).toContain('description="Tarifario vigente"');
+    expect(preview.body.system).toContain("## Hoja: Precios");
+    expect(preview.body.system).toContain("Moneda,USD");
+
+    // Providing an explicit .xlsx extension does not double-append .xlsx.
+    const explicit = await createSpreadsheet(
+      { name: "Resumen.XLSX", format: "xlsx" },
+      makeSpreadsheet([["Col", "Val"]], "xlsx"),
+    ).expect(201);
+    expect(explicit.body.file.name).toBe("Resumen.XLSX");
+  });
+
+  it("creates a .csv inside a folder converting .xlsx to UTF-8 comma-delimited CSV without double extension", async () => {
+    const folder = (await createFolder("Comercial").expect(201)).body.folder;
+    const xlsxInput = makeSpreadsheet(
+      [
+        ["Unidad", "Precio", "Nota", ""],
+        ["001", "USD 150.000", 'Con, coma y "comillas"', ""],
+        ["002", "USD 180.000", "Piso 4\nBalcón", ""],
+        ["", "", "", ""],
+      ],
+      "xlsx",
+    );
+
+    const created = await createSpreadsheet(
+      {
+        name: "Unidades",
+        format: "csv",
+        folderId: folder.id,
+        description: "  Stock actualizado  ",
+      },
+      xlsxInput,
+    ).expect(201);
+
+    const expectedCsv =
+      'Unidad,Precio,Nota\n001,USD 150.000,"Con, coma y ""comillas"""\n002,USD 180.000,"Piso 4\nBalcón"';
+    expect(created.body.file).toMatchObject({
+      folderId: folder.id,
+      name: "Unidades.csv",
+      format: "csv",
+      formatLabel: "CSV",
+      mimeType: MIME_BY_FORMAT.csv,
+      sizeBytes: Buffer.byteLength(expectedCsv, "utf8"),
+      charCount: expectedCsv.length,
+      visibility: "internal",
+      includeInPrompt: true,
+      hasFile: true,
+      description: "Stock actualizado",
+    });
+
+    // Downloadable as text/csv with UTF-8 comma-delimited contents.
+    const downloaded = await request(app)
+      .get(`/internal/knowledge/files/${created.body.file.id}/download`)
+      .set(auth)
+      .expect(200);
+    expect(downloaded.headers["content-type"]).toContain("text/csv");
+    expect(downloaded.text).toBe(expectedCsv);
+
+    // Workbook endpoint re-opens the created CSV cleanly.
+    const workbookRes = await getWorkbook(created.body.file.id).expect(200);
+    expect(workbookRes.headers["content-type"]).toBe(MIME_BY_FORMAT.xlsx);
+    expect(readFirstSheetRows(workbookRes.body as Buffer)).toEqual([
+      ["Unidad", "Precio", "Nota"],
+      ["001", "USD 150.000", 'Con, coma y "comillas"'],
+      ["002", "USD 180.000", "Piso 4\nBalcón"],
+    ]);
+
+    // Extracted text enters prompt with folder path.
+    const preview = await request(app)
+      .get("/internal/settings/prompt")
+      .set(auth)
+      .expect(200);
+    expect(preview.body.system).toContain(
+      '<document path="Comercial / Unidades.csv"',
+    );
+    expect(preview.body.system).toContain('description="Stock actualizado"');
+    expect(preview.body.system).toContain("001,USD 150.000");
+
+    // Explicit .csv extension does not become .csv.csv.
+    const explicitCsv = await createSpreadsheet(
+      {
+        name: "Clientes.CSV",
+        format: "csv",
+        folderId: folder.id,
+      },
+      makeSpreadsheet([["Nombre", "Ciudad"]], "xlsx"),
+    ).expect(201);
+    expect(explicitCsv.body.file.name).toBe("Clientes.CSV");
+  });
+
+  it("rejects case-insensitive duplicate names in the same folder with 409 name_taken without overwriting or leaking storage, and allows same name in another folder", async () => {
+    const fakeStorage = ctx.storage as FakeFileStorage;
+    const folder = (await createFolder("Torres").expect(201)).body.folder;
+    const originalXlsx = makeSpreadsheet([["Unidad", "Original"]], "xlsx");
+    const first = (
+      await createSpreadsheet(
+        { name: "Precios", format: "xlsx" },
+        originalXlsx,
+      ).expect(201)
+    ).body.file;
+
+    const keysBeforeCollision = new Set(fakeStorage.files.keys());
+
+    const clash = await createSpreadsheet(
+      { name: "precios.XLSX", format: "xlsx" },
+      makeSpreadsheet([["Unidad", "Sobrescrito"]], "xlsx"),
+    ).expect(409);
+    expect(clash.body.error.code).toBe("name_taken");
+
+    // Original row and storage remain untouched, and no orphan blob was left behind.
+    const stored = await db.knowledgeFile.findUniqueOrThrow({
+      where: { id: first.id },
+    });
+    expect(stored.text).toContain("Original");
+    expect(stored.text).not.toContain("Sobrescrito");
+    expect(new Set(fakeStorage.files.keys())).toEqual(keysBeforeCollision);
+
+    // Same name inside a different folder succeeds.
+    const inFolder = await createSpreadsheet(
+      { name: "Precios", format: "xlsx", folderId: folder.id },
+      makeSpreadsheet([["Unidad", "En carpeta"]], "xlsx"),
+    ).expect(201);
+    expect(inFolder.body.file).toMatchObject({
+      folderId: folder.id,
+      name: "Precios.xlsx",
+    });
+  });
+
+  it("rejects invalid names with 400 invalid_name without leaking storage", async () => {
+    const fakeStorage = ctx.storage as FakeFileStorage;
+    const sampleXlsx = makeSpreadsheet([["A", "1"]], "xlsx");
+    const keysBefore = new Set(fakeStorage.files.keys());
+
+    const invalidCases: Array<{ name: string; format: "xlsx" | "csv" }> = [
+      { name: "", format: "xlsx" },
+      { name: "   ", format: "csv" },
+      { name: "a/b", format: "xlsx" },
+      { name: "a\\b", format: "csv" },
+      { name: ".xlsx", format: "xlsx" },
+      { name: "  .XLSX ", format: "xlsx" },
+      { name: ".csv", format: "csv" },
+      { name: "  .CSV ", format: "csv" },
+      { name: "a".repeat(196), format: "xlsx" },
+      { name: "a".repeat(197), format: "csv" },
+      { name: "a".repeat(201), format: "xlsx" },
+    ];
+
+    for (const tc of invalidCases) {
+      const res = await createSpreadsheet(
+        { name: tc.name, format: tc.format },
+        sampleXlsx,
+      ).expect(400);
+      expect(res.body.error.code).toBe("invalid_name");
+    }
+
+    expect(new Set(fakeStorage.files.keys())).toEqual(keysBefore);
+  });
+
+  it("rejects missing file, corrupt payloads, empty internal sheets, byte/char limits, invalid visibility combos, and foreign folders with no leaked storage blobs", async () => {
+    const fakeStorage = ctx.storage as FakeFileStorage;
+    const sampleXlsx = makeSpreadsheet([["A", "1"]], "xlsx");
+    const keysStart = new Set(fakeStorage.files.keys());
+
+    // Missing file -> 400 missing_file
+    const missingRes = await createSpreadsheet({
+      name: "SinArchivo",
+      format: "xlsx",
+    }).expect(400);
+    expect(missingRes.body.error.code).toBe("missing_file");
+
+    // Corrupt non-xlsx bytes -> 422 corrupt_file
+    const corruptRes = await createSpreadsheet(
+      { name: "Corrupto", format: "xlsx" },
+      Buffer.from("not a zip"),
+    ).expect(422);
+    expect(corruptRes.body.error.code).toBe("corrupt_file");
+
+    // Valid zip that is not an Excel workbook (.docx) -> 422 corrupt_file for both xlsx and csv
+    const docxBytes = await makeDocx(["Documento Word"]);
+    const docxAsXlsx = await createSpreadsheet(
+      { name: "FalsoXlsx", format: "xlsx" },
+      docxBytes,
+    ).expect(422);
+    expect(docxAsXlsx.body.error.code).toBe("corrupt_file");
+
+    const docxAsCsv = await createSpreadsheet(
+      { name: "FalsoCsv", format: "csv" },
+      docxBytes,
+    ).expect(422);
+    expect(docxAsCsv.body.error.code).toBe("corrupt_file");
+
+    // Empty internal spreadsheet -> 422 empty_text (both xlsx and csv)
+    const emptyXlsx = await createSpreadsheet(
+      { name: "VacioXlsx", format: "xlsx" },
+      makeEmptyXlsx(),
+    ).expect(422);
+    expect(emptyXlsx.body.error.code).toBe("empty_text");
+
+    const emptyCsv = await createSpreadsheet(
+      { name: "VacioCsv", format: "csv" },
+      makeEmptyXlsx(),
+    ).expect(422);
+    expect(emptyCsv.body.error.code).toBe("empty_text");
+
+    // Over maxFileBytes (200_000) -> 413 file_too_large
+    const oversized = Buffer.concat([
+      Buffer.from([0x50, 0x4b, 0x03, 0x04]),
+      Buffer.alloc(limits.maxFileBytes + 1024),
+    ]);
+    const tooLarge = await createSpreadsheet(
+      { name: "Grande", format: "xlsx" },
+      oversized,
+    ).expect(413);
+    expect(tooLarge.body.error.code).toBe("file_too_large");
+
+    // Over maxCharsPerFile (400) -> 422 file_text_too_long
+    const overPerFile = await createSpreadsheet(
+      { name: "Largo", format: "xlsx" },
+      makeSpreadsheet([["Texto", "x".repeat(410)]], "xlsx"),
+    ).expect(422);
+    expect(overPerFile.body.error.code).toBe("file_text_too_long");
+
+    // internal + includeInPrompt: false -> 422 include_in_prompt_requires_public
+    const invalidCombo = await createSpreadsheet(
+      {
+        name: "InternoExcluido",
+        format: "xlsx",
+        visibility: "internal",
+        includeInPrompt: false,
+      },
+      sampleXlsx,
+    ).expect(422);
+    expect(invalidCombo.body.error.code).toBe(
+      "include_in_prompt_requires_public",
+    );
+
+    // Foreign folderId -> 404 (must clean up uploaded storage blob)
+    await createSpreadsheet(
+      { name: "Intruso", format: "xlsx", folderId: foreignFolderId },
+      sampleXlsx,
+    ).expect(404);
+
+    expect(new Set(fakeStorage.files.keys())).toEqual(keysStart);
+
+    // Over maxCharsTotal (600) -> 422 company_text_limit (must clean up uploaded storage blob)
+    await upload("relleno.txt", Buffer.from("r".repeat(380))).expect(201);
+    const keysAfterFiller = new Set(fakeStorage.files.keys());
+
+    const overTotal = await createSpreadsheet(
+      { name: "ExcedeTotal", format: "xlsx" },
+      makeSpreadsheet([["Texto", "y".repeat(300)]], "xlsx"),
+    ).expect(422);
+    expect(overTotal.body.error.code).toBe("company_text_limit");
+    expect(new Set(fakeStorage.files.keys())).toEqual(keysAfterFiller);
+  });
+
+  it("supports visibility: public with includeInPrompt: false (attach-only, allows empty sheet and skips char limits)", async () => {
+    await upload("relleno.txt", Buffer.from("r".repeat(380))).expect(201);
+
+    // Empty public attach-only spreadsheet succeeds for both .xlsx and .csv.
+    const emptyPublicXlsx = await createSpreadsheet(
+      {
+        name: "Plantilla Vacia",
+        format: "xlsx",
+        visibility: "public",
+        includeInPrompt: false,
+      },
+      makeEmptyXlsx(),
+    ).expect(201);
+    expect(emptyPublicXlsx.body.file).toMatchObject({
+      name: "Plantilla Vacia.xlsx",
+      format: "xlsx",
+      visibility: "public",
+      includeInPrompt: false,
+      charCount: 0,
+    });
+
+    const emptyPublicCsv = await createSpreadsheet(
+      {
+        name: "CSV Vacio",
+        format: "csv",
+        visibility: "public",
+        includeInPrompt: false,
+      },
+      makeEmptyXlsx(),
+    ).expect(201);
+    expect(emptyPublicCsv.body.file).toMatchObject({
+      name: "CSV Vacio.csv",
+      format: "csv",
+      visibility: "public",
+      includeInPrompt: false,
+      charCount: 0,
+    });
+
+    // Oversized text public attach-only spreadsheet skips per-file (400) and company total (600) char limits.
+    const longPublic = await createSpreadsheet(
+      {
+        name: "Catalogo Extenso",
+        format: "xlsx",
+        visibility: "public",
+        includeInPrompt: false,
+        description: "Planilla descargable",
+      },
+      makeSpreadsheet([["Item", "z".repeat(500)]], "xlsx"),
+    ).expect(201);
+    expect(longPublic.body.file).toMatchObject({
+      name: "Catalogo Extenso.xlsx",
+      visibility: "public",
+      includeInPrompt: false,
+      description: "Planilla descargable",
+    });
+    expect(longPublic.body.file.charCount).toBeGreaterThan(500);
+
+    // Used prompt chars only reflects relleno.txt (380), and prompt lists Catalogo Extenso only in <sendable_files>.
+    const list = await request(app)
+      .get("/internal/knowledge/files")
+      .set(auth)
+      .expect(200);
+    expect(list.body.usage.usedChars).toBe(380);
+
+    const preview = await request(app)
+      .get("/internal/settings/prompt")
+      .set(auth)
+      .expect(200);
+    expect(preview.body.system).not.toContain(
+      '<document path="Catalogo Extenso.xlsx"',
+    );
+    expect(preview.body.system).toContain(
+      `<file id="${longPublic.body.file.id}" path="Catalogo Extenso.xlsx" format="xlsx" description="Planilla descargable" />`,
+    );
   });
 });
