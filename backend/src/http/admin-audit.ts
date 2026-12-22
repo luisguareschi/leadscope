@@ -135,3 +135,48 @@ export function auditChargeWrites(ctx: AppContext): RequestHandler {
     next();
   };
 }
+
+/** Billing invoice writes under `/billing/invoices` or `/billing/invoices/:invoiceId/*`. */
+export function auditInvoiceWrites(ctx: AppContext): RequestHandler {
+  return async (req, res, next) => {
+    const adminEmail = sessionOf(req).sessionEmail;
+    const invoiceId =
+      typeof req.params.invoiceId === "string"
+        ? req.params.invoiceId.trim()
+        : "";
+    if (invoiceId) {
+      const invoice = await ctx.db.clientInvoice.findUnique({
+        where: { id: invoiceId },
+        select: { companyId: true, company: { select: { slug: true } } },
+      });
+      if (!invoice) throw notFound("Factura no encontrada");
+      await recordAdminWrite(ctx, req, res, {
+        companyId: invoice.companyId,
+        companySlug: invoice.company.slug,
+        adminEmail,
+      });
+      next();
+      return;
+    }
+
+    const bodyCompanyId =
+      typeof req.body === "object" &&
+      req.body !== null &&
+      typeof (req.body as { companyId?: unknown }).companyId === "string"
+        ? (req.body as { companyId: string }).companyId.trim()
+        : "";
+    const company = bodyCompanyId
+      ? await ctx.db.company.findUnique({
+          where: { id: bodyCompanyId },
+          select: { id: true, slug: true },
+        })
+      : null;
+
+    await recordAdminWrite(ctx, req, res, {
+      companyId: company?.id ?? null,
+      companySlug: company?.slug ?? "platform",
+      adminEmail,
+    });
+    next();
+  };
+}

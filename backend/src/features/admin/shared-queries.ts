@@ -7,6 +7,7 @@ import type {
   ClientBillingStatus,
   ClientChargeKind,
   ClientChargeStatus,
+  ClientInvoiceStatus,
   Prisma,
 } from "../../generated/prisma/client.js";
 import { anthropicUsd, roundUsd } from "../metrics/pricing.js";
@@ -30,6 +31,17 @@ import {
 export type MonthPaymentStatus =
   "paid" | "pending" | "overdue" | "waived" | "none";
 
+export type AdminChargeInvoiceRef = {
+  id: string;
+  number: string;
+  status: ClientInvoiceStatus;
+};
+
+export const ADMIN_CHARGE_INCLUDE = {
+  company: { select: { id: true, name: true, slug: true } },
+  invoice: { select: { id: true, number: true, status: true } },
+} as const;
+
 export type AdminChargeDto = {
   id: string | null;
   expected: boolean;
@@ -48,6 +60,7 @@ export type AdminChargeDto = {
   paidAt: Date | null;
   paymentMethod: string | null;
   notes: string | null;
+  invoice: AdminChargeInvoiceRef | null;
   createdAt: Date | null;
   updatedAt: Date | null;
 };
@@ -71,6 +84,7 @@ export type RealChargeWithCompany = {
     name: string;
     slug: string;
   };
+  invoice: AdminChargeInvoiceRef | null;
 };
 
 export type BillingCompanyInfo = {
@@ -145,6 +159,13 @@ export function toRealChargeDto(
     paidAt: charge.paidAt,
     paymentMethod: charge.paymentMethod,
     notes: charge.notes,
+    invoice: charge.invoice
+      ? {
+          id: charge.invoice.id,
+          number: charge.invoice.number,
+          status: charge.invoice.status,
+        }
+      : null,
     createdAt: charge.createdAt,
     updatedAt: charge.updatedAt,
   };
@@ -180,6 +201,7 @@ export function synthesizeExpectedCharge(
     paidAt: null,
     paymentMethod: null,
     notes: null,
+    invoice: null,
     createdAt: null,
     updatedAt: null,
   };
@@ -215,6 +237,7 @@ export function synthesizeExpectedAnthropicCharge(
     paidAt: null,
     paymentMethod: null,
     notes: null,
+    invoice: null,
     createdAt: null,
     updatedAt: null,
   };

@@ -28,8 +28,10 @@ import type {
   AuthUserRemoval,
   ChatMessage,
   ClientChargeDto,
+  ClientInvoiceDto,
   CompanyBillingProfileDto,
   CreateClientChargeInput,
+  CreateClientInvoiceInput,
   CreatePlatformCostInput,
   KapsoPlan,
   KnowledgeFile,
@@ -50,6 +52,7 @@ import type {
   Me,
   Operator,
   OperatorWrite,
+  PlatformBillingSettingsDto,
   PlatformCostDto,
   SettingsOptions,
   PromptPreview,
@@ -79,6 +82,7 @@ import type {
   TestTurnRequest,
   TestTurnResponse,
   UpdateClientChargeInput,
+  UpdatePlatformBillingSettingsInput,
   UpdatePlatformCostInput,
   UpdateThreadLeadInput,
 } from "./types";
@@ -1555,6 +1559,105 @@ export function useDeleteClientCharge() {
       api<void>(`/internal/admin/billing/charges/${chargeId}`, {
         method: "DELETE",
       }),
+    onSuccess: () => client.invalidateQueries({ queryKey: ["admin"] }),
+  });
+}
+
+export function useAdminBillingSettings(enabled = true) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["admin", "billing", "settings"],
+    enabled,
+    queryFn: () =>
+      api<{ settings: PlatformBillingSettingsDto }>(
+        "/internal/admin/billing/settings",
+      ),
+  });
+}
+
+export function useUpdateAdminBillingSettings() {
+  const api = useApi();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: UpdatePlatformBillingSettingsInput) =>
+      api<{ settings: PlatformBillingSettingsDto }>(
+        "/internal/admin/billing/settings",
+        {
+          method: "PUT",
+          body: JSON.stringify(input),
+        },
+      ),
+    onSuccess: () => {
+      void client.invalidateQueries({
+        queryKey: ["admin", "billing", "settings"],
+      });
+      void client.invalidateQueries({ queryKey: ["admin", "audit"] });
+    },
+  });
+}
+
+export function useAdminInvoices(
+  filters: {
+    companyId?: string;
+    month?: string;
+    status?: "issued" | "voided" | "all";
+  } = {},
+  enabled = true,
+) {
+  const api = useApi();
+  return useQuery({
+    queryKey: [
+      "admin",
+      "billing",
+      "invoices",
+      filters.companyId ?? "",
+      filters.month ?? "",
+      filters.status ?? "all",
+    ],
+    enabled,
+    placeholderData: keepPreviousData,
+    queryFn: () =>
+      api<{ invoices: ClientInvoiceDto[] }>(
+        withQuery("/internal/admin/billing/invoices", {
+          companyId: filters.companyId || undefined,
+          month: filters.month || undefined,
+          status: filters.status || undefined,
+        }),
+      ),
+  });
+}
+
+export function useCreateClientInvoice() {
+  const api = useApi();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: CreateClientInvoiceInput) =>
+      api<{ invoice: ClientInvoiceDto }>("/internal/admin/billing/invoices", {
+        method: "POST",
+        body: JSON.stringify(input),
+      }),
+    onSuccess: () => client.invalidateQueries({ queryKey: ["admin"] }),
+  });
+}
+
+export function useVoidClientInvoice() {
+  const api = useApi();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      invoiceId,
+      reason,
+    }: {
+      invoiceId: string;
+      reason?: string | null;
+    }) =>
+      api<{ invoice: ClientInvoiceDto }>(
+        `/internal/admin/billing/invoices/${invoiceId}/void`,
+        {
+          method: "POST",
+          body: JSON.stringify(reason?.trim() ? { reason: reason.trim() } : {}),
+        },
+      ),
     onSuccess: () => client.invalidateQueries({ queryKey: ["admin"] }),
   });
 }

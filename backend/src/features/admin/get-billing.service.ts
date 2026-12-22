@@ -7,6 +7,7 @@ import {
   recentMonths,
 } from "./month-math.js";
 import {
+  ADMIN_CHARGE_INCLUDE,
   absorbedCompaniesForMonth,
   buildMonthBilling,
   loadAbsorbedAnthropicForMonth,
@@ -62,7 +63,7 @@ export async function getAdminBilling(
     }),
     ctx.db.clientCharge.findMany({
       where: { month: { in: historyMonths } },
-      include: { company: { select: { id: true, name: true, slug: true } } },
+      include: ADMIN_CHARGE_INCLUDE,
     }),
     ctx.db.platformCost.findMany(),
   ]);

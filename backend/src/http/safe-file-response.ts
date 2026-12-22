@@ -24,18 +24,29 @@ function asciiFallbackFilename(name: string): string {
  */
 export function sendSafeStoredFile(
   res: Response,
-  file: { data: Buffer; mimeType: string; fileName?: string | null },
+  file: {
+    data: Buffer;
+    mimeType: string;
+    fileName?: string | null;
+    disposition?: "inline" | "attachment";
+    cacheControl?: string;
+  },
 ): void {
   const mime =
     file.mimeType.split(";")[0]?.trim().toLowerCase() ||
     "application/octet-stream";
-  const disposition = SAFE_INLINE_MIMES.has(mime) ? "inline" : "attachment";
+  const disposition =
+    file.disposition === "attachment"
+      ? "attachment"
+      : SAFE_INLINE_MIMES.has(mime)
+        ? "inline"
+        : "attachment";
   const name = file.fileName?.trim();
 
   res.setHeader("Content-Type", mime);
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Content-Security-Policy", "default-src 'none'; sandbox");
-  res.setHeader("Cache-Control", "private, max-age=3600");
+  res.setHeader("Cache-Control", file.cacheControl ?? "private, max-age=3600");
   if (name) {
     const fallback = asciiFallbackFilename(name);
     const encoded = encodeURIComponent(name);

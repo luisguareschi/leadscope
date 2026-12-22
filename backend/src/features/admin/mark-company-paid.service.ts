@@ -7,6 +7,7 @@ import {
   monthEndDueDate,
 } from "./month-math.js";
 import {
+  ADMIN_CHARGE_INCLUDE,
   loadAbsorbedAnthropicForMonth,
   toRealChargeDto,
   type AdminChargeDto,
@@ -50,10 +51,25 @@ export async function markCompanySubscriptionPaid(
 
     const existing = await tx.clientCharge.findFirst({
       where: { companyId, month: input.month, kind },
-      select: { id: true, status: true, paidAt: true },
+      select: {
+        id: true,
+        status: true,
+        paidAt: true,
+        amountCents: true,
+        invoiceId: true,
+      },
     });
 
     if (existing) {
+      if (
+        existing.invoiceId !== null &&
+        input.amountCents !== undefined &&
+        input.amountCents !== existing.amountCents
+      ) {
+        throw conflict(
+          "Anula la factura antes de cambiar el importe de este cobro.",
+        );
+      }
       const nextPaidAt =
         input.paidAt !== undefined
           ? (input.paidAt ?? now)
@@ -75,7 +91,7 @@ export async function markCompanySubscriptionPaid(
             ? { notes: input.notes?.trim() || null }
             : {}),
         },
-        include: { company: { select: { id: true, name: true, slug: true } } },
+        include: ADMIN_CHARGE_INCLUDE,
       });
       return toRealChargeDto(updated, now);
     }
@@ -126,7 +142,7 @@ export async function markCompanySubscriptionPaid(
           paymentMethod: input.paymentMethod?.trim() || null,
           notes: input.notes?.trim() || null,
         },
-        include: { company: { select: { id: true, name: true, slug: true } } },
+        include: ADMIN_CHARGE_INCLUDE,
       });
       return toRealChargeDto(created, now);
     } catch (error) {

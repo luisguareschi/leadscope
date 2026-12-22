@@ -829,6 +829,14 @@ export type ClientChargeStatus = "pending" | "paid" | "waived";
 export type MonthPaymentStatus =
   "paid" | "pending" | "overdue" | "waived" | "none";
 
+export type ClientInvoiceStatus = "issued" | "voided";
+
+export type ChargeInvoiceRef = {
+  id: string;
+  number: string;
+  status: ClientInvoiceStatus;
+};
+
 export type PlatformCostCategory =
   "infrastructure" | "ai" | "messaging" | "domain" | "software" | "other";
 
@@ -937,6 +945,7 @@ export type ClientChargeDto = {
   paidAt: string | null;
   paymentMethod: string | null;
   notes: string | null;
+  invoice?: ChargeInvoiceRef | null;
   createdAt?: string;
   updatedAt?: string;
 };
@@ -987,6 +996,7 @@ export type AdminCompanyDetail = {
   };
   billingProfile: CompanyBillingProfileDto | null;
   charges: ClientChargeDto[];
+  invoices?: ClientInvoiceDto[];
   quickStats: {
     leadsLast30d: number;
     unassignedToContact: number;
@@ -1115,4 +1125,84 @@ export type UpdatePlatformCostInput = {
   endMonth?: string | null;
   notes?: string | null;
   effectiveFromMonth?: string;
+};
+
+export type PlatformBillingSettingsDto = {
+  issuerName: string;
+  issuerEmail: string | null;
+  issuerPhone: string | null;
+  issuerAddress: string | null;
+  paymentDetails: string | null;
+  footerNotes: string | null;
+  invoicePrefix: string;
+  updatedAt: string | null;
+};
+
+export type UpdatePlatformBillingSettingsInput = {
+  issuerName: string;
+  issuerEmail?: string | null;
+  issuerPhone?: string | null;
+  issuerAddress?: string | null;
+  paymentDetails?: string | null;
+  footerNotes?: string | null;
+  invoicePrefix?: string;
+};
+
+export type ClientInvoiceItemDto = {
+  id: string;
+  chargeId: string | null;
+  sortOrder: number;
+  description: string;
+  periodMonth: string | null;
+  amountCents: number;
+};
+
+export type ClientInvoiceDto = {
+  id: string;
+  companyId: string;
+  companyName: string;
+  companySlug: string;
+  number: string;
+  status: ClientInvoiceStatus;
+  issueDate: string;
+  dueDate: string | null;
+  recipientName: string;
+  issuerName: string;
+  issuerEmail: string | null;
+  issuerPhone: string | null;
+  issuerAddress: string | null;
+  paymentDetails: string | null;
+  footerNotes: string | null;
+  notes: string | null;
+  totalCents: number;
+  voidedAt: string | null;
+  voidReason: string | null;
+  createdByEmail: string;
+  createdAt: string;
+  updatedAt: string;
+  items: ClientInvoiceItemDto[];
+  linkedChargeIds: string[];
+};
+
+export type CreateInvoiceChargeRefInput =
+  | {
+      type: "persisted";
+      chargeId: string;
+      description?: string;
+    }
+  | {
+      type: "expected";
+      month: string;
+      kind: "subscription" | "anthropic_reimbursement";
+      description?: string;
+      amountCents?: number;
+    };
+
+export type CreateClientInvoiceInput = {
+  companyId: string;
+  charges: CreateInvoiceChargeRefInput[];
+  recipientName?: string;
+  issueDate?: string;
+  dueDate?: string | null;
+  notes?: string | null;
 };
