@@ -623,7 +623,7 @@ function FinanceContent() {
                                   </Button>
                                 ) : isChargeInvoiceable(charge) ? (
                                   <Button
-                                    size="sm"
+                                    size="xs"
                                     variant="ghost"
                                     onClick={() =>
                                       setInvoiceDialog({
@@ -639,7 +639,7 @@ function FinanceContent() {
                                 {displayStatus !== "paid" &&
                                 displayStatus !== "waived" ? (
                                   <Button
-                                    size="sm"
+                                    size="xs"
                                     variant="outline"
                                     disabled={
                                       markCompanyPaid.isPending ||
@@ -648,7 +648,7 @@ function FinanceContent() {
                                     onClick={() => handleMarkPaid(charge)}
                                   >
                                     <CheckCircle2Icon />
-                                    Marcar pagado
+                                    Pagado
                                   </Button>
                                 ) : null}
                                 <Button

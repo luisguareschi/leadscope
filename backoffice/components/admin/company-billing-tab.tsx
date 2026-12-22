@@ -580,7 +580,7 @@ export function CompanyBillingTab({
                               </Button>
                             ) : isChargeInvoiceable(charge) ? (
                               <Button
-                                size="sm"
+                                size="xs"
                                 variant="ghost"
                                 onClick={() =>
                                   setInvoiceDialog({
@@ -596,7 +596,7 @@ export function CompanyBillingTab({
                             {displayStatus !== "paid" &&
                             displayStatus !== "waived" ? (
                               <Button
-                                size="sm"
+                                size="xs"
                                 variant="outline"
                                 disabled={
                                   markCompanyPaid.isPending ||
@@ -605,7 +605,7 @@ export function CompanyBillingTab({
                                 onClick={() => handleMarkPaid(charge)}
                               >
                                 <CheckCircle2Icon />
-                                Marcar pagado
+                                Pagado
                               </Button>
                             ) : null}
                             <Button
