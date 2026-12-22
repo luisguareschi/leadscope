@@ -53,6 +53,8 @@ import type {
   PlatformBillingSettingsDto,
 } from "@/lib/types";
 
+const MAX_INVOICE_CHARGES = 30;
+
 function computeLatestDueDate(charges: ClientChargeDto[]): string {
   let latest = "";
   for (const charge of charges) {
@@ -77,7 +79,9 @@ function getDefaultSelectedKeys(
     return status === "pending" || status === "overdue";
   });
   if (pendingOrOverdue.length > 0) {
-    return pendingOrOverdue.map(chargeSelectionKey);
+    return pendingOrOverdue
+      .slice(0, MAX_INVOICE_CHARGES)
+      .map(chargeSelectionKey);
   }
   if (invoiceable.length > 0) {
     return [chargeSelectionKey(invoiceable[0])];
@@ -160,22 +164,31 @@ function CreateInvoiceCompanyForm({
     }
   };
 
+  const atChargeLimit = selectedCharges.length >= MAX_INVOICE_CHARGES;
+
   const toggleCharge = (key: string) => {
     if (selectedSet.has(key)) {
       updateSelection(selectedKeys.filter((item) => item !== key));
-    } else {
+    } else if (!atChargeLimit) {
       updateSelection([...selectedKeys, key]);
     }
   };
 
+  const maxSelectable = Math.min(
+    invoiceableCharges.length,
+    MAX_INVOICE_CHARGES,
+  );
   const allSelected =
-    invoiceableCharges.length > 0 &&
-    selectedCharges.length === invoiceableCharges.length;
+    maxSelectable > 0 && selectedCharges.length >= maxSelectable;
 
   const onSubmit = (event: FormEvent) => {
     event.preventDefault();
     if (selectedCharges.length === 0) {
       setError("Selecciona al menos un cobro para incluir en la factura.");
+      return;
+    }
+    if (selectedCharges.length > MAX_INVOICE_CHARGES) {
+      setError("Puedes incluir hasta 30 cobros por factura.");
       return;
     }
     const trimmedRecipient = recipientName.trim();
@@ -263,7 +276,9 @@ function CreateInvoiceCompanyForm({
                   updateSelection(
                     allSelected
                       ? []
-                      : invoiceableCharges.map(chargeSelectionKey),
+                      : invoiceableCharges
+                          .slice(0, MAX_INVOICE_CHARGES)
+                          .map(chargeSelectionKey),
                   )
                 }
               >
@@ -288,6 +303,7 @@ function CreateInvoiceCompanyForm({
               {invoiceableCharges.map((charge) => {
                 const key = chargeSelectionKey(charge);
                 const checked = selectedSet.has(key);
+                const disabled = !checked && atChargeLimit;
                 const displayStatus = resolveChargeDisplayStatus(charge);
                 const lineDescription = descriptions[key] ?? charge.description;
                 return (
@@ -295,15 +311,25 @@ function CreateInvoiceCompanyForm({
                     key={key}
                     className={cn(
                       "flex flex-col gap-2 px-3.5 py-3 transition-colors",
-                      checked ? "bg-primary/[0.04]" : "hover:bg-muted/40",
+                      checked
+                        ? "bg-primary/[0.04]"
+                        : disabled
+                          ? "opacity-60"
+                          : "hover:bg-muted/40",
                     )}
                   >
-                    <label className="flex cursor-pointer items-start gap-3">
+                    <label
+                      className={cn(
+                        "flex items-start gap-3",
+                        disabled ? "cursor-not-allowed" : "cursor-pointer",
+                      )}
+                    >
                       <input
                         type="checkbox"
                         checked={checked}
+                        disabled={disabled}
                         onChange={() => toggleCharge(key)}
-                        className="mt-0.5 size-4 shrink-0 rounded border-border accent-primary"
+                        className="mt-0.5 size-4 shrink-0 rounded border-border accent-primary disabled:cursor-not-allowed"
                       />
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -349,6 +375,12 @@ function CreateInvoiceCompanyForm({
               })}
             </div>
           )}
+
+          {atChargeLimit ? (
+            <p className="text-xs text-muted-foreground">
+              Máximo {MAX_INVOICE_CHARGES} cobros por factura.
+            </p>
+          ) : null}
         </div>
 
         {/* Invoice fields */}
@@ -507,6 +539,7 @@ function CreateInvoiceDialogBody({
   const [selectedCompanyId, setSelectedCompanyId] = useState(
     initialCharge?.companyId ?? defaultCompanyId ?? companies?.[0]?.id ?? "",
   );
+  const [openedAt, setOpenedAt] = useState(() => Date.now());
 
   const usePreloadedCharges = Boolean(
     availableCharges && selectedCompanyId === defaultCompanyId,
@@ -549,11 +582,13 @@ function CreateInvoiceDialogBody({
     selectedCompanyId,
   ]);
 
-  const loadingCharges =
+  const waitingForFreshCharges =
     !usePreloadedCharges &&
     Boolean(selectedCompanyId) &&
-    companyDetailQuery.isPending &&
-    !companyDetailQuery.data;
+    (companyDetailQuery.isPending ||
+      (companyDetailQuery.isFetching &&
+        companyDetailQuery.isStale &&
+        companyDetailQuery.dataUpdatedAt < openedAt));
 
   const formKey = `${selectedCompanyId}:${
     initialCharge && initialCharge.companyId === selectedCompanyId
@@ -570,7 +605,9 @@ function CreateInvoiceDialogBody({
             items={companyItems}
             value={selectedCompanyId}
             onValueChange={(value) => {
-              if (value) setSelectedCompanyId(value);
+              if (!value || value === selectedCompanyId) return;
+              setSelectedCompanyId(value);
+              setOpenedAt(Date.now());
             }}
           >
             <SelectTrigger id="invoice-company" className="w-full">
@@ -591,7 +628,7 @@ function CreateInvoiceDialogBody({
         <p className="py-4 text-sm text-muted-foreground">
           Selecciona una empresa para ver sus cobros disponibles.
         </p>
-      ) : loadingCharges ? (
+      ) : waitingForFreshCharges ? (
         <div className="flex flex-col gap-3 py-2">
           <Skeleton className="h-24 w-full rounded-xl" />
           <Skeleton className="h-10 w-full" />
@@ -657,37 +694,40 @@ export function CreateInvoiceDialog({
 }) {
   const [issuerDialogOpen, setIssuerDialogOpen] = useState(false);
 
+  const handleOpenChange = (nextOpen: boolean) => {
+    if (!nextOpen) setIssuerDialogOpen(false);
+    onOpenChange(nextOpen);
+  };
+
   return (
-    <>
-      <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent className="flex max-h-[calc(100dvh-2rem-var(--safe-top)-var(--safe-bottom))] flex-col gap-4 overflow-y-auto sm:max-w-2xl">
-          <DialogHeader>
-            <DialogTitle>Nueva factura</DialogTitle>
-            <DialogDescription>
-              Elige uno o varios cobros de la misma empresa para generar una
-              factura comercial en PDF.
-            </DialogDescription>
-          </DialogHeader>
+    <Dialog open={open} onOpenChange={handleOpenChange}>
+      <DialogContent className="flex max-h-[calc(100dvh-2rem-var(--safe-top)-var(--safe-bottom))] flex-col gap-4 overflow-y-auto sm:max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>Nueva factura</DialogTitle>
+          <DialogDescription>
+            Elige uno o varios cobros de la misma empresa para generar una
+            factura comercial en PDF.
+          </DialogDescription>
+        </DialogHeader>
 
-          {open ? (
-            <CreateInvoiceDialogBody
-              companies={companies}
-              defaultCompanyId={defaultCompanyId}
-              defaultCompanyName={defaultCompanyName}
-              initialCharge={initialCharge}
-              availableCharges={availableCharges}
-              onOpenIssuerDialog={() => setIssuerDialogOpen(true)}
-              onOpenChange={onOpenChange}
-              onCreated={onCreated}
-            />
-          ) : null}
-        </DialogContent>
-      </Dialog>
+        {open ? (
+          <CreateInvoiceDialogBody
+            companies={companies}
+            defaultCompanyId={defaultCompanyId}
+            defaultCompanyName={defaultCompanyName}
+            initialCharge={initialCharge}
+            availableCharges={availableCharges}
+            onOpenIssuerDialog={() => setIssuerDialogOpen(true)}
+            onOpenChange={handleOpenChange}
+            onCreated={onCreated}
+          />
+        ) : null}
 
-      <BillingIssuerDialog
-        open={issuerDialogOpen}
-        onOpenChange={setIssuerDialogOpen}
-      />
-    </>
+        <BillingIssuerDialog
+          open={issuerDialogOpen}
+          onOpenChange={setIssuerDialogOpen}
+        />
+      </DialogContent>
+    </Dialog>
   );
 }

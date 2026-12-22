@@ -33,11 +33,15 @@ function binaryParser(
   res.on("error", (err: Error) => callback(err, Buffer.alloc(0)));
 }
 
-async function readPdfText(buffer: Buffer): Promise<string> {
+async function readPdfPages(buffer: Buffer): Promise<string[]> {
   const { text } = await extractPdfText(new Uint8Array(buffer), {
     mergePages: false,
   });
-  return text.join("\n");
+  return text;
+}
+
+async function readPdfText(buffer: Buffer): Promise<string> {
+  return (await readPdfPages(buffer)).join("\n");
 }
 
 beforeEach(async () => {
@@ -531,5 +535,350 @@ describe("client invoices lifecycle, grouping, validation, voiding, and PDF", ()
     expect(actions).toContain(
       `POST /internal/admin/billing/invoices/${firstInvoice.id}/void`,
     );
+  });
+
+  it("handles concurrent invoice creation for the same charge and across companies without races or unique violations", async () => {
+    const sharedCharge = (
+      await request(app)
+        .post("/internal/admin/billing/charges")
+        .set(admin)
+        .send({
+          companyId: altamiraId,
+          month: "2026-12",
+          kind: "one_time",
+          description: "Integración CRM",
+          amountCents: 12_000,
+          status: "pending",
+        })
+        .expect(201)
+    ).body.charge;
+
+    // Two concurrent requests targeting the exact same charge: one succeeds, one gets 409.
+    const sameChargeResults = await Promise.all([
+      request(app)
+        .post("/internal/admin/billing/invoices")
+        .set(admin)
+        .send({
+          companyId: altamiraId,
+          charges: [{ type: "persisted", chargeId: sharedCharge.id }],
+        }),
+      request(app)
+        .post("/internal/admin/billing/invoices")
+        .set(admin)
+        .send({
+          companyId: altamiraId,
+          charges: [{ type: "persisted", chargeId: sharedCharge.id }],
+        }),
+    ]);
+
+    expect(sameChargeResults.map((r) => r.status).sort()).toEqual([201, 409]);
+
+    const otherChargeA = (
+      await request(app)
+        .post("/internal/admin/billing/charges")
+        .set(admin)
+        .send({
+          companyId: altamiraId,
+          month: "2026-12",
+          kind: "one_time",
+          description: "Soporte Altamira",
+          amountCents: 10_000,
+          status: "pending",
+        })
+        .expect(201)
+    ).body.charge;
+
+    const otherChargeB = (
+      await request(app)
+        .post("/internal/admin/billing/charges")
+        .set(admin)
+        .send({
+          companyId: pasoRealId,
+          month: "2026-12",
+          kind: "one_time",
+          description: "Soporte Paso Real",
+          amountCents: 18_000,
+          status: "pending",
+        })
+        .expect(201)
+    ).body.charge;
+
+    // Two concurrent invoices across different companies in the same year both succeed with sequential numbers.
+    const crossCompanyResults = await Promise.all([
+      request(app)
+        .post("/internal/admin/billing/invoices")
+        .set(admin)
+        .send({
+          companyId: altamiraId,
+          charges: [{ type: "persisted", chargeId: otherChargeA.id }],
+        }),
+      request(app)
+        .post("/internal/admin/billing/invoices")
+        .set(admin)
+        .send({
+          companyId: pasoRealId,
+          charges: [{ type: "persisted", chargeId: otherChargeB.id }],
+        }),
+    ]);
+
+    expect(crossCompanyResults.map((r) => r.status)).toEqual([201, 201]);
+    expect(
+      crossCompanyResults.map((r) => r.body.invoice.number as string).sort(),
+    ).toEqual(["FAC-2026-0002", "FAC-2026-0003"]);
+  });
+
+  it("normalizes UTC-midnight issueDate across year rollover and rejects out-of-range years with 400", async () => {
+    const res = await request(app)
+      .post("/internal/admin/billing/invoices")
+      .set(admin)
+      .send({
+        companyId: altamiraId,
+        charges: [{ type: "expected", month: "2026-12", kind: "subscription" }],
+        issueDate: "2027-01-01T00:00:00.000Z",
+      })
+      .expect(201);
+
+    const invoice = res.body.invoice;
+    expect(invoice.number).toBe("FAC-2027-0001");
+
+    const janList = await request(app)
+      .get("/internal/admin/billing/invoices?month=2027-01")
+      .set(admin)
+      .expect(200);
+    expect(janList.body.invoices.map((i: { id: string }) => i.id)).toContain(
+      invoice.id,
+    );
+
+    const decList = await request(app)
+      .get("/internal/admin/billing/invoices?month=2026-12")
+      .set(admin)
+      .expect(200);
+    expect(
+      decList.body.invoices.map((i: { id: string }) => i.id),
+    ).not.toContain(invoice.id);
+
+    const pdfRes = await request(app)
+      .get(`/internal/admin/billing/invoices/${invoice.id}/pdf`)
+      .set(admin)
+      .buffer(true)
+      .parse(binaryParser)
+      .expect(200);
+    const pdfText = await readPdfText(pdfRes.body as Buffer);
+    expect(pdfText).toContain("FAC-2027-0001");
+    expect(pdfText).toContain("01/01/2027");
+
+    // Out-of-range dates (3-digit, 4-digit > 2199, 5-digit ISO) return 400, never 500.
+    for (const badDate of [
+      "0206-12-22",
+      "9999-01-01",
+      "0206-12-22T00:00:00.000Z",
+      "+010000-01-01T00:00:00.000Z",
+    ]) {
+      const badRes = await request(app)
+        .post("/internal/admin/billing/invoices")
+        .set(admin)
+        .send({
+          companyId: altamiraId,
+          charges: [
+            {
+              type: "expected",
+              month: "2026-12",
+              kind: "anthropic_reimbursement",
+            },
+          ],
+          issueDate: badDate,
+        })
+        .expect(400);
+      expect(badRes.body.error.code).toBe("invalid_input");
+      expect(badRes.body.error.message).toContain(
+        "La fecha debe estar entre los años 2000 y 2199.",
+      );
+    }
+  });
+
+  it("applies updated invoicePrefix to new invoices while preserving prior invoice number and issuer snapshot", async () => {
+    const first = (
+      await request(app)
+        .post("/internal/admin/billing/invoices")
+        .set(admin)
+        .send({
+          companyId: altamiraId,
+          charges: [
+            { type: "expected", month: "2026-12", kind: "subscription" },
+          ],
+        })
+        .expect(201)
+    ).body.invoice;
+    expect(first.number).toBe("FAC-2026-0001");
+    expect(first.issuerName).toBe("LeadScope Studio");
+
+    await request(app)
+      .put("/internal/admin/billing/settings")
+      .set(admin)
+      .send({
+        issuerName: "LeadScope Global LLC",
+        issuerEmail: "global@leadscope.io",
+        invoicePrefix: "INV",
+      })
+      .expect(200);
+
+    const second = (
+      await request(app)
+        .post("/internal/admin/billing/invoices")
+        .set(admin)
+        .send({
+          companyId: altamiraId,
+          charges: [
+            {
+              type: "expected",
+              month: "2026-12",
+              kind: "anthropic_reimbursement",
+            },
+          ],
+        })
+        .expect(201)
+    ).body.invoice;
+    expect(second.number).toBe("INV-2026-0002");
+    expect(second.issuerName).toBe("LeadScope Global LLC");
+
+    const firstPdfRes = await request(app)
+      .get(`/internal/admin/billing/invoices/${first.id}/pdf`)
+      .set(admin)
+      .buffer(true)
+      .parse(binaryParser)
+      .expect(200);
+    const firstPdfText = await readPdfText(firstPdfRes.body as Buffer);
+    expect(firstPdfText).toContain("FAC-2026-0001");
+    expect(firstPdfText).toContain("LeadScope Studio");
+    expect(firstPdfText).not.toContain("LeadScope Global LLC");
+    expect(firstPdfText).not.toContain("INV-2026-0001");
+  });
+
+  it("stamps the ANULADA watermark on every page of a multi-page voided PDF", async () => {
+    const chargeIds: string[] = [];
+    for (let i = 1; i <= 25; i++) {
+      const created = (
+        await request(app)
+          .post("/internal/admin/billing/charges")
+          .set(admin)
+          .send({
+            companyId: altamiraId,
+            month: "2026-12",
+            kind: "one_time",
+            description: `Servicio adicional #${i} — desarrollo e integración de flujo conversacional para seguimiento comercial`,
+            amountCents: 1_000 * i,
+            status: "pending",
+          })
+          .expect(201)
+      ).body.charge;
+      chargeIds.push(created.id);
+    }
+
+    const invoice = (
+      await request(app)
+        .post("/internal/admin/billing/invoices")
+        .set(admin)
+        .send({
+          companyId: altamiraId,
+          charges: chargeIds.map((chargeId) => ({
+            type: "persisted" as const,
+            chargeId,
+          })),
+          notes: "Factura con múltiples ítems para validar salto de página.",
+        })
+        .expect(201)
+    ).body.invoice;
+
+    await request(app)
+      .post(`/internal/admin/billing/invoices/${invoice.id}/void`)
+      .set(admin)
+      .send({ reason: "Reemisión con detalle agrupado" })
+      .expect(200);
+
+    const pdfRes = await request(app)
+      .get(`/internal/admin/billing/invoices/${invoice.id}/pdf`)
+      .set(admin)
+      .buffer(true)
+      .parse(binaryParser)
+      .expect(200);
+
+    const pages = await readPdfPages(pdfRes.body as Buffer);
+    expect(pages.length).toBeGreaterThanOrEqual(2);
+    for (const pageText of pages) {
+      expect(pageText).toContain("ANULADA");
+    }
+  });
+
+  it("allows payment status/metadata updates on invoiced charges but blocks amountCents edits", async () => {
+    const invoice = (
+      await request(app)
+        .post("/internal/admin/billing/invoices")
+        .set(admin)
+        .send({
+          companyId: altamiraId,
+          charges: [
+            { type: "expected", month: "2026-12", kind: "subscription" },
+          ],
+        })
+        .expect(201)
+    ).body.invoice;
+
+    const chargeId = invoice.items[0].chargeId as string;
+
+    // Updating status, paymentMethod, and notes succeeds.
+    const paidRes = await request(app)
+      .patch(`/internal/admin/billing/charges/${chargeId}`)
+      .set(admin)
+      .send({
+        status: "paid",
+        paymentMethod: "Transferencia bancaria",
+        notes: "Acreditado en Itaú",
+      })
+      .expect(200);
+    expect(paidRes.body.charge).toMatchObject({
+      id: chargeId,
+      status: "paid",
+      paymentMethod: "Transferencia bancaria",
+      notes: "Acreditado en Itaú",
+      amountCents: 50_000,
+    });
+
+    // Changing amountCents via PATCH returns 409.
+    const patchAmountRes = await request(app)
+      .patch(`/internal/admin/billing/charges/${chargeId}`)
+      .set(admin)
+      .send({ amountCents: 60_000 })
+      .expect(409);
+    expect(patchAmountRes.body.error.code).toBe("conflict");
+
+    // Passing the same amountCents via PATCH is allowed.
+    await request(app)
+      .patch(`/internal/admin/billing/charges/${chargeId}`)
+      .set(admin)
+      .send({ amountCents: 50_000 })
+      .expect(200);
+
+    // Changing amountCents via POST mark-paid returns 409.
+    const markPaidAmountRes = await request(app)
+      .post(`/internal/admin/billing/companies/${altamiraId}/mark-paid`)
+      .set(admin)
+      .send({
+        month: "2026-12",
+        kind: "subscription",
+        amountCents: 55_000,
+      })
+      .expect(409);
+    expect(markPaidAmountRes.body.error.code).toBe("conflict");
+
+    // Marking paid without changing amountCents succeeds.
+    await request(app)
+      .post(`/internal/admin/billing/companies/${altamiraId}/mark-paid`)
+      .set(admin)
+      .send({
+        month: "2026-12",
+        kind: "subscription",
+        paymentMethod: "Transferencia USD",
+      })
+      .expect(200);
   });
 });

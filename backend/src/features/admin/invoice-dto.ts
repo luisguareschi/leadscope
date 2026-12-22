@@ -204,14 +204,17 @@ export function formatPeriodMonthEs(month: string | null): string {
   return `${label} ${year}`;
 }
 
-export function formatInvoiceDateEs(date: Date): string {
-  const isoDate =
-    date.getUTCHours() === 0 &&
+export function resolveCalendarDateInPlatformTz(date: Date): string {
+  return date.getUTCHours() === 0 &&
     date.getUTCMinutes() === 0 &&
     date.getUTCSeconds() === 0 &&
     date.getUTCMilliseconds() === 0
-      ? date.toISOString().slice(0, 10)
-      : localParts(date, PLATFORM_TIME_ZONE).dateStr;
+    ? date.toISOString().slice(0, 10)
+    : localParts(date, PLATFORM_TIME_ZONE).dateStr;
+}
+
+export function formatInvoiceDateEs(date: Date): string {
+  const isoDate = resolveCalendarDateInPlatformTz(date);
   const [year, month, day] = isoDate.split("-");
   return `${day}/${month}/${year}`;
 }

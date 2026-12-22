@@ -6,6 +6,7 @@ import {
   DEFAULT_INVOICE_PREFIX,
   DEFAULT_ISSUER_NAME,
   formatInvoiceNumber,
+  resolveCalendarDateInPlatformTz,
   toClientInvoiceDto,
   type ClientInvoiceDto,
 } from "./invoice-dto.js";
@@ -72,15 +73,11 @@ export async function createAdminInvoice(
       },
     });
 
-    const issueDate =
-      input.issueDate ??
-      zonedDayStart(
-        localParts(now, PLATFORM_TIME_ZONE).dateStr,
-        PLATFORM_TIME_ZONE,
-      );
-    const sequenceYear = Number(
-      localParts(issueDate, PLATFORM_TIME_ZONE).dateStr.slice(0, 4),
-    );
+    const issueDateStr = input.issueDate
+      ? resolveCalendarDateInPlatformTz(input.issueDate)
+      : localParts(now, PLATFORM_TIME_ZONE).dateStr;
+    const sequenceYear = Number(issueDateStr.split("-")[0]);
+    const issueDate = zonedDayStart(issueDateStr, PLATFORM_TIME_ZONE);
 
     await tx.$executeRaw`
       SELECT pg_advisory_xact_lock(hashtext('client_invoice_seq'), ${sequenceYear}::integer)
@@ -269,10 +266,13 @@ export async function createAdminInvoice(
     });
 
     const resolvedIds = resolvedItems.map((item) => item.charge.id);
-    await tx.clientCharge.updateMany({
-      where: { id: { in: resolvedIds } },
+    const updated = await tx.clientCharge.updateMany({
+      where: { id: { in: resolvedIds }, invoiceId: null },
       data: { invoiceId: created.id },
     });
+    if (updated.count !== resolvedIds.length) {
+      throw conflict("Uno de los cobros ya tiene una factura emitida.");
+    }
 
     const hydrated = await tx.clientInvoice.findUniqueOrThrow({
       where: { id: created.id },

@@ -69,6 +69,7 @@ export async function renderInvoicePdf(data: InvoicePdfData): Promise<Buffer> {
   return new Promise<Buffer>((resolve, reject) => {
     const doc = new PDFDocument({
       size: "A4",
+      bufferPages: true,
       margins: {
         top: MARGIN_TOP,
         bottom: MARGIN_BOTTOM,
@@ -91,9 +92,6 @@ export async function renderInvoicePdf(data: InvoicePdfData): Promise<Buffer> {
     const maxY = () => doc.page.height - MARGIN_BOTTOM;
 
     const addNewPage = (): number => {
-      if (data.status === "voided") {
-        drawVoidWatermark(doc);
-      }
       doc.addPage();
       return MARGIN_TOP;
     };
@@ -215,6 +213,9 @@ export async function renderInvoicePdf(data: InvoicePdfData): Promise<Buffer> {
         width: contentWidth - 24,
       });
       const boxHeight = 28 + detailHeight;
+      if (y + boxHeight > maxY()) {
+        y = addNewPage();
+      }
 
       doc
         .roundedRect(MARGIN_X, y, contentWidth, boxHeight, 4)
@@ -237,6 +238,14 @@ export async function renderInvoicePdf(data: InvoicePdfData): Promise<Buffer> {
     }
 
     // --- Bill To ---
+    doc.font("Helvetica-Bold").fontSize(12);
+    const recipientHeight = doc.heightOfString(data.recipientName, {
+      width: contentWidth,
+    });
+    if (y + 16 + recipientHeight > maxY()) {
+      y = addNewPage();
+    }
+
     doc
       .font("Helvetica-Bold")
       .fontSize(8.5)
@@ -296,9 +305,7 @@ export async function renderInvoicePdf(data: InvoicePdfData): Promise<Buffer> {
       return startY + headerH;
     };
 
-    y = drawTableHeader(y);
-
-    for (const item of data.items) {
+    const measureItemRowHeight = (item: InvoicePdfItem): number => {
       doc.font("Helvetica").fontSize(9.5);
       const descH = doc.heightOfString(item.description, {
         width: colDescW,
@@ -307,7 +314,23 @@ export async function renderInvoicePdf(data: InvoicePdfData): Promise<Buffer> {
       const periodH = doc.heightOfString(item.periodLabel, {
         width: colPeriodW,
       });
-      const rowH = Math.max(descH, periodH, 14) + 18;
+      return Math.max(descH, periodH, 14) + 18;
+    };
+
+    const firstItem = data.items[0];
+    if (firstItem) {
+      const firstRowH = measureItemRowHeight(firstItem);
+      if (y + 26 + firstRowH > maxY() - 24) {
+        y = addNewPage();
+      }
+    } else if (y + 26 > maxY() - 24) {
+      y = addNewPage();
+    }
+
+    y = drawTableHeader(y);
+
+    for (const item of data.items) {
+      const rowH = measureItemRowHeight(item);
 
       if (y + rowH > maxY() - 24) {
         y = addNewPage();
@@ -474,7 +497,11 @@ export async function renderInvoicePdf(data: InvoicePdfData): Promise<Buffer> {
     }
 
     if (data.status === "voided") {
-      drawVoidWatermark(doc);
+      const range = doc.bufferedPageRange();
+      for (let i = range.start; i < range.start + range.count; i++) {
+        doc.switchToPage(i);
+        drawVoidWatermark(doc);
+      }
     }
 
     doc.end();

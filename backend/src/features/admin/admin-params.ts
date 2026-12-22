@@ -1,10 +1,13 @@
 import { z } from "zod";
 import { kapsoPlanSchema } from "../../companies/kapso-plan.js";
 import { zonedDayStart } from "../metrics/time-zone.js";
+import { resolveCalendarDateInPlatformTz } from "./invoice-dto.js";
 import { PLATFORM_TIME_ZONE } from "./month-math.js";
 
 const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const BOUNDED_MONTH_RE = /^(?:20\d{2}|21\d{2})-(?:0[1-9]|1[0-2])$/;
+const DATE_YEAR_RANGE_MESSAGE =
+  "La fecha debe estar entre los años 2000 y 2199.";
 
 function isRealDateStr(value: string): boolean {
   if (!DATE_ONLY_RE.test(value)) return false;
@@ -23,6 +26,11 @@ function isRealDateStr(value: string): boolean {
 export const dateInputSchema = z.string().transform((raw, ctx): Date => {
   const trimmed = raw.trim();
   if (DATE_ONLY_RE.test(trimmed)) {
+    const year = Number(trimmed.slice(0, 4));
+    if (year < 2000 || year > 2199) {
+      ctx.addIssue({ code: "custom", message: DATE_YEAR_RANGE_MESSAGE });
+      return z.NEVER;
+    }
     if (!isRealDateStr(trimmed)) {
       ctx.addIssue({ code: "custom", message: "La fecha no existe." });
       return z.NEVER;
@@ -32,6 +40,18 @@ export const dateInputSchema = z.string().transform((raw, ctx): Date => {
   const parsed = new Date(trimmed);
   if (Number.isNaN(parsed.getTime())) {
     ctx.addIssue({ code: "custom", message: "Fecha inválida." });
+    return z.NEVER;
+  }
+  const utcYear = parsed.getUTCFullYear();
+  if (utcYear < 1999 || utcYear > 2200) {
+    ctx.addIssue({ code: "custom", message: DATE_YEAR_RANGE_MESSAGE });
+    return z.NEVER;
+  }
+  const resolvedYear = Number(
+    resolveCalendarDateInPlatformTz(parsed).split("-")[0],
+  );
+  if (resolvedYear < 2000 || resolvedYear > 2199) {
+    ctx.addIssue({ code: "custom", message: DATE_YEAR_RANGE_MESSAGE });
     return z.NEVER;
   }
   return parsed;
@@ -105,7 +125,7 @@ export const createInvoiceBodySchema = z.strictObject({
   charges: z
     .array(invoiceChargeRefSchema)
     .min(1, "Selecciona al menos un cobro.")
-    .max(30),
+    .max(30, "Puedes incluir hasta 30 cobros por factura."),
   recipientName: z.string().trim().min(1).max(160).optional(),
   issueDate: dateInputSchema.optional(),
   dueDate: dateInputSchema.nullable().optional(),

@@ -125,6 +125,13 @@ const platformDateFormat = new Intl.DateTimeFormat("es", {
   timeZone: PLATFORM_TIME_ZONE,
 });
 
+const platformIsoDateFormat = new Intl.DateTimeFormat("en-CA", {
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  timeZone: PLATFORM_TIME_ZONE,
+});
+
 /** Formats a date-only (`YYYY-MM-DD`) or platform-timezone ISO timestamp consistently with the PDF. */
 export function formatInvoiceDate(value: string | null | undefined): string {
   if (!value) return "—";
@@ -155,6 +162,17 @@ export function todayIsoDate(now = new Date()): string {
 /** Extracts `YYYY-MM-DD` from a date-only or ISO timestamp string, or returns `""`. */
 export function extractIsoDate(value: string | null | undefined): string {
   if (!value) return "";
-  const match = /^(\d{4}-\d{2}-\d{2})/.exec(value.trim());
-  return match ? match[1] : "";
+  const trimmed = value.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+  const date = new Date(trimmed);
+  if (Number.isNaN(date.getTime())) return "";
+  if (
+    date.getUTCHours() === 0 &&
+    date.getUTCMinutes() === 0 &&
+    date.getUTCSeconds() === 0 &&
+    date.getUTCMilliseconds() === 0
+  ) {
+    return date.toISOString().slice(0, 10);
+  }
+  return platformIsoDateFormat.format(date);
 }

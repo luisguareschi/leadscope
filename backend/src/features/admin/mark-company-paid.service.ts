@@ -51,10 +51,25 @@ export async function markCompanySubscriptionPaid(
 
     const existing = await tx.clientCharge.findFirst({
       where: { companyId, month: input.month, kind },
-      select: { id: true, status: true, paidAt: true },
+      select: {
+        id: true,
+        status: true,
+        paidAt: true,
+        amountCents: true,
+        invoiceId: true,
+      },
     });
 
     if (existing) {
+      if (
+        existing.invoiceId !== null &&
+        input.amountCents !== undefined &&
+        input.amountCents !== existing.amountCents
+      ) {
+        throw conflict(
+          "Anula la factura antes de cambiar el importe de este cobro.",
+        );
+      }
       const nextPaidAt =
         input.paidAt !== undefined
           ? (input.paidAt ?? now)

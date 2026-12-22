@@ -188,12 +188,18 @@ export function ClientChargeDialog({
   const [notes, setNotes] = useState(charge?.notes ?? "");
   const [error, setError] = useState<string | null>(null);
 
+  const hasActiveInvoice = Boolean(mode === "edit" && charge?.invoice);
   const pending = create.isPending || update.isPending;
 
   const onSubmit = (event: FormEvent) => {
     event.preventDefault();
-    const amountCents = parseUsdToCents(amountUsd);
-    if (!Number.isFinite(amountCents) || amountCents < 0) {
+    const amountCents = hasActiveInvoice
+      ? (charge?.amountCents ?? 0)
+      : parseUsdToCents(amountUsd);
+    if (
+      !hasActiveInvoice &&
+      (!Number.isFinite(amountCents) || amountCents < 0)
+    ) {
       setError("Ingresa un monto válido en USD.");
       return;
     }
@@ -239,7 +245,7 @@ export function ClientChargeDialog({
         chargeId: charge.id,
         patch: {
           description: description.trim(),
-          amountCents,
+          ...(hasActiveInvoice ? {} : { amountCents }),
           status,
           paymentMethod: paymentMethod.trim() || null,
           notes: notes.trim() || null,
@@ -275,7 +281,9 @@ export function ClientChargeDialog({
           <DialogDescription>
             {mode === "create"
               ? "Registra un cobro mensual o un cargo único (implementación, horas extra)."
-              : "Actualiza el importe, estado o detalles de pago."}
+              : hasActiveInvoice
+                ? "Actualiza la descripción, el estado o los detalles de pago."
+                : "Actualiza el importe, estado o detalles de pago."}
           </DialogDescription>
         </DialogHeader>
         <form
@@ -388,7 +396,8 @@ export function ClientChargeDialog({
                 type="number"
                 step="0.01"
                 min="0"
-                required
+                required={!hasActiveInvoice}
+                disabled={hasActiveInvoice}
                 placeholder="250.00"
                 value={amountUsd}
                 onChange={(event) => {
@@ -403,7 +412,9 @@ export function ClientChargeDialog({
                 items={CHARGE_STATUS_OPTIONS}
                 value={status}
                 onValueChange={(value) => {
-                  if (value) setStatus(value);
+                  if (value && !(hasActiveInvoice && value === "waived")) {
+                    setStatus(value);
+                  }
                 }}
               >
                 <SelectTrigger id="charge-status" className="w-full">
@@ -411,13 +422,23 @@ export function ClientChargeDialog({
                 </SelectTrigger>
                 <SelectContent>
                   {CHARGE_STATUS_OPTIONS.map((option) => (
-                    <SelectItem key={option.value} value={option.value}>
+                    <SelectItem
+                      key={option.value}
+                      value={option.value}
+                      disabled={hasActiveInvoice && option.value === "waived"}
+                    >
                       {option.label}
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
             </Field>
+            {hasActiveInvoice ? (
+              <FieldDescription className="col-span-2">
+                Anula la factura para modificar el importe o exonerar este
+                cobro.
+              </FieldDescription>
+            ) : null}
           </div>
 
           <Field>

@@ -1587,7 +1587,12 @@ export function useUpdateAdminBillingSettings() {
           body: JSON.stringify(input),
         },
       ),
-    onSuccess: () => client.invalidateQueries({ queryKey: ["admin"] }),
+    onSuccess: () => {
+      void client.invalidateQueries({
+        queryKey: ["admin", "billing", "settings"],
+      });
+      void client.invalidateQueries({ queryKey: ["admin", "audit"] });
+    },
   });
 }
 
