@@ -1,10 +1,36 @@
 import * as XLSX from "xlsx";
 import { decodeText } from "../../integrations/knowledge/extract-text.js";
 import { matchesContainer } from "../../integrations/knowledge/formats.js";
-import { HttpError } from "../../lib/http-error.js";
+import { badRequest, HttpError } from "../../lib/http-error.js";
+import { cleanName, MAX_FILE_NAME } from "./knowledge-folders.js";
 
 export type SpreadsheetEditMode = "xlsx-editable" | "csv-editable" | "readonly";
+export type CreatableSpreadsheetFormat = "xlsx" | "csv";
 export type CsvDelimiter = "," | ";" | "\t";
+
+/** Validates and normalizes the filename for a newly created `.xlsx` or `.csv` file. */
+export function spreadsheetDocumentName(
+  raw: string,
+  format: CreatableSpreadsheetFormat,
+): string {
+  const label = format === "xlsx" ? "la hoja de cálculo" : "el archivo CSV";
+  const extension = `.${format}`;
+  const name = cleanName(raw, MAX_FILE_NAME, label);
+  if (name.toLowerCase().endsWith(extension)) {
+    if (!name.slice(0, -extension.length).trim()) {
+      throw badRequest(`Escribe un nombre para ${label}.`, "invalid_name");
+    }
+    return name;
+  }
+  const withExtension = `${name}${extension}`;
+  if (withExtension.length > MAX_FILE_NAME) {
+    throw badRequest(
+      `El nombre puede tener hasta ${MAX_FILE_NAME} caracteres.`,
+      "invalid_name",
+    );
+  }
+  return withExtension;
+}
 
 const MAX_DETECTION_LINES = 10;
 const EXCEL_INVALID_SHEET_CHARS = /[:\\/?*[\]]/g;
