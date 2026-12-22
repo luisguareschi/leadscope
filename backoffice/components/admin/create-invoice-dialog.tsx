@@ -586,9 +586,14 @@ function CreateInvoiceDialogBody({
     !usePreloadedCharges &&
     Boolean(selectedCompanyId) &&
     (companyDetailQuery.isPending ||
-      (companyDetailQuery.isFetching &&
+      (openedAt > 0 &&
+        companyDetailQuery.isFetching &&
         companyDetailQuery.isStale &&
         companyDetailQuery.dataUpdatedAt < openedAt));
+
+  if (!waitingForFreshCharges && openedAt !== 0) {
+    setOpenedAt(0);
+  }
 
   const formKey = `${selectedCompanyId}:${
     initialCharge && initialCharge.companyId === selectedCompanyId
