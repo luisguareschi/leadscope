@@ -26,6 +26,7 @@ import {
   isChargeOverdue,
   monthBoundsUtc,
   monthEndDueDate,
+  monthsRange,
 } from "./month-math.js";
 
 export type MonthPaymentStatus =
@@ -328,6 +329,102 @@ export function buildMonthBilling(
   const charges = sortAdminCharges([...realDtos, ...expectedDtos]);
   const summary = computeBillingSummary(mrrCents, charges);
   return { charges, summary };
+}
+
+export type CompanyChargeContext = {
+  id: string;
+  name: string;
+  slug: string;
+  archivedAt: Date | null;
+  billingProfile: {
+    monthlyFeeCents: number;
+    billingDay: number;
+    billingStartMonth: string | null;
+    status: ClientBillingStatus;
+    anthropicPaidByPlatform: boolean;
+  } | null;
+};
+
+/**
+ * Builds the full charge history for a single company: persisted charges plus synthesized
+ * expected monthly `subscription` and `anthropic_reimbursement` charges from `billingStartMonth`
+ * through `billingCurrentMonth` (capped at the latest 12 months), sorted newest-month first.
+ */
+export async function buildCompanyCharges(
+  ctx: AppContext,
+  company: CompanyChargeContext,
+  realCharges: readonly RealChargeWithCompany[],
+  now: Date,
+  billingCurrentMonth = currentMonthInTz(now, PLATFORM_TIME_ZONE),
+): Promise<AdminChargeDto[]> {
+  const chargeDtos: AdminChargeDto[] = realCharges.map((charge) =>
+    toRealChargeDto(charge, now),
+  );
+  const profile = company.billingProfile;
+
+  if (
+    company.archivedAt === null &&
+    profile &&
+    profile.status === "active" &&
+    profile.billingStartMonth &&
+    profile.billingStartMonth <= billingCurrentMonth
+  ) {
+    const persistedSubMonths = new Set(
+      realCharges
+        .filter((charge) => charge.kind === "subscription")
+        .map((charge) => charge.month),
+    );
+    const persistedAnthropicMonths = new Set(
+      realCharges
+        .filter((charge) => charge.kind === "anthropic_reimbursement")
+        .map((charge) => charge.month),
+    );
+    const candidateMonths = monthsRange(
+      profile.billingStartMonth,
+      billingCurrentMonth,
+      12,
+    );
+
+    const missingAnthropicMonths = candidateMonths.filter(
+      (m) =>
+        isAnthropicRebillingActiveForMonth(profile, m) &&
+        !persistedAnthropicMonths.has(m),
+    );
+    const anthropicByMonth = new Map(
+      await Promise.all(
+        missingAnthropicMonths.map(
+          async (m) =>
+            [
+              m,
+              (await loadAbsorbedAnthropicForMonth(ctx, m, [company]))
+                .totalCents,
+            ] as const,
+        ),
+      ),
+    );
+
+    for (const m of candidateMonths) {
+      if (isBillingActiveForMonth(profile, m) && !persistedSubMonths.has(m)) {
+        chargeDtos.push(synthesizeExpectedCharge(company, profile, m, now));
+      }
+      const anthropicCents = anthropicByMonth.get(m) ?? 0;
+      if (anthropicCents > 0) {
+        chargeDtos.push(
+          synthesizeExpectedAnthropicCharge(company, anthropicCents, m, now),
+        );
+      }
+    }
+  }
+
+  chargeDtos.sort((a, b) => {
+    if (a.month !== b.month) return b.month.localeCompare(a.month);
+    if (a.kind !== b.kind) return KIND_ORDER[a.kind] - KIND_ORDER[b.kind];
+    const aTime = a.createdAt ? a.createdAt.getTime() : 0;
+    const bTime = b.createdAt ? b.createdAt.getTime() : 0;
+    return bTime - aTime;
+  });
+
+  return chargeDtos;
 }
 
 export type AbsorbedAnthropicCompanyRow = {
