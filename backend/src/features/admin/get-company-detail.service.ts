@@ -15,28 +15,15 @@ import {
 } from "../metrics/pricing.js";
 import { localParts } from "../metrics/time-zone.js";
 import {
-  isAnthropicRebillingActiveForMonth,
-  isBillingActiveForMonth,
-} from "./finance-math.js";
-import {
   CLIENT_INVOICE_INCLUDE,
   toClientInvoiceDto,
   type ClientInvoiceDto,
 } from "./invoice-dto.js";
-import {
-  PLATFORM_TIME_ZONE,
-  currentMonthInTz,
-  daysInMonth,
-  monthBoundsUtc,
-  monthsRange,
-} from "./month-math.js";
+import { daysInMonth, monthBoundsUtc } from "./month-math.js";
 import {
   ADMIN_CHARGE_INCLUDE,
+  buildCompanyCharges,
   integrationFlags,
-  loadAbsorbedAnthropicForMonth,
-  synthesizeExpectedAnthropicCharge,
-  synthesizeExpectedCharge,
-  toRealChargeDto,
   type AdminChargeDto,
 } from "./shared-queries.js";
 
@@ -154,7 +141,6 @@ export async function getAdminCompanyDetail(
   const timeZone = config.timezone;
   const todayStr = localParts(now, timeZone).dateStr;
   const companyCurrentMonth = todayStr.slice(0, 7);
-  const billingCurrentMonth = currentMonthInTz(now, PLATFORM_TIME_ZONE);
   const { start: companyMonthStart, end: companyMonthEnd } = monthBoundsUtc(
     companyCurrentMonth,
     timeZone,
@@ -272,75 +258,7 @@ export async function getAdminCompanyDetail(
   const spend30d = anthropicSpend(toModelUsage(llmLast30d));
   const spendMonth = anthropicSpend(toModelUsage(llmCurrentMonth));
 
-  const chargeDtos: AdminChargeDto[] = realCharges.map((charge) =>
-    toRealChargeDto(charge, now),
-  );
-  if (
-    company.archivedAt === null &&
-    profile &&
-    profile.status === "active" &&
-    profile.billingStartMonth &&
-    profile.billingStartMonth <= billingCurrentMonth
-  ) {
-    const persistedSubMonths = new Set(
-      realCharges
-        .filter((charge) => charge.kind === "subscription")
-        .map((charge) => charge.month),
-    );
-    const persistedAnthropicMonths = new Set(
-      realCharges
-        .filter((charge) => charge.kind === "anthropic_reimbursement")
-        .map((charge) => charge.month),
-    );
-    const candidateMonths = monthsRange(
-      profile.billingStartMonth,
-      billingCurrentMonth,
-      12,
-    );
-
-    const missingAnthropicMonths = candidateMonths.filter(
-      (m) =>
-        isAnthropicRebillingActiveForMonth(profile, m) &&
-        !persistedAnthropicMonths.has(m),
-    );
-    const anthropicByMonth = new Map(
-      await Promise.all(
-        missingAnthropicMonths.map(
-          async (m) =>
-            [
-              m,
-              (await loadAbsorbedAnthropicForMonth(ctx, m, [company]))
-                .totalCents,
-            ] as const,
-        ),
-      ),
-    );
-
-    for (const m of candidateMonths) {
-      if (isBillingActiveForMonth(profile, m) && !persistedSubMonths.has(m)) {
-        chargeDtos.push(synthesizeExpectedCharge(company, profile, m, now));
-      }
-      const anthropicCents = anthropicByMonth.get(m) ?? 0;
-      if (anthropicCents > 0) {
-        chargeDtos.push(
-          synthesizeExpectedAnthropicCharge(company, anthropicCents, m, now),
-        );
-      }
-    }
-
-    const kindRank: Record<AdminChargeDto["kind"], number> = {
-      subscription: 0,
-      anthropic_reimbursement: 1,
-      one_time: 2,
-    };
-    chargeDtos.sort((a, b) => {
-      if (a.month !== b.month) return b.month.localeCompare(a.month);
-      if (a.kind !== b.kind) return kindRank[a.kind] - kindRank[b.kind];
-      const aTime = a.createdAt ? a.createdAt.getTime() : 0;
-      const bTime = b.createdAt ? b.createdAt.getTime() : 0;
-      return bTime - aTime;
-    });
-  }
+  const chargeDtos = await buildCompanyCharges(ctx, company, realCharges, now);
 
   return {
     company: {
