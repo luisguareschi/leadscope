@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { BellIcon, LogOutIcon, ReceiptTextIcon } from "lucide-react";
+import { BellIcon, LogOutIcon } from "lucide-react";
 import { NotificationsDialog } from "@/components/push/notifications-dialog";
 import { ThemeMenuItems } from "@/components/theme-toggle";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
@@ -22,11 +22,9 @@ import { initials } from "@/lib/format";
 export function NavUser({
   email,
   label = "Operador",
-  showBillingLink = false,
 }: {
   email: string;
   label?: string;
-  showBillingLink?: boolean;
 }) {
   const { signOut, email: sessionEmail } = useAuth();
   const router = useRouter();
@@ -63,15 +61,6 @@ export function NavUser({
             <BellIcon />
             Notificaciones
           </DropdownMenuItem>
-          {showBillingLink ? (
-            <DropdownMenuItem
-              className="md:hidden"
-              onClick={() => router.push("/billing")}
-            >
-              <ReceiptTextIcon />
-              Facturación
-            </DropdownMenuItem>
-          ) : null}
           <DropdownMenuSeparator />
           <ThemeMenuItems />
           <DropdownMenuSeparator />

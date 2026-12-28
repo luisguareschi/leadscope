@@ -8,7 +8,6 @@ import {
   FlaskConicalIcon,
   LayoutDashboardIcon,
   MessagesSquareIcon,
-  ReceiptTextIcon,
   SlidersHorizontalIcon,
   UsersIcon,
   WalletIcon,
@@ -112,12 +111,6 @@ export function buildNavItems({
       shortTitle: "Ajustes",
       url: "/settings",
       icon: SlidersHorizontalIcon,
-    },
-    {
-      title: "Facturación",
-      shortTitle: "Pagos",
-      url: "/billing",
-      icon: ReceiptTextIcon,
     },
   ];
 }

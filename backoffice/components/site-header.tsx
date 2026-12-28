@@ -36,7 +36,6 @@ function titleFor(pathname: string, platformAdmin: boolean): string {
   if (pathname.startsWith("/knowledge")) return "Conocimiento";
   if (pathname.startsWith("/probar")) return "Probar asistente";
   if (pathname.startsWith("/settings")) return "Configuración";
-  if (pathname.startsWith("/billing")) return "Facturación";
   if (pathname.startsWith("/companies"))
     return platformAdmin ? "Empresas" : "Sin acceso";
   return "Conversaciones";
@@ -133,7 +132,6 @@ export function SiteHeader({ className }: { className?: string }) {
                   ? "Operador"
                   : "Administración"
               }
-              showBillingLink={!inAdmin && hasCompany}
             />
           </div>
         </div>

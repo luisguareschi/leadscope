@@ -161,7 +161,6 @@ const COMPANY_PAGES = [
   "/knowledge",
   "/probar",
   "/settings",
-  "/billing",
 ];
 
 function pageAfterSwitch(pathname: string | undefined): string {

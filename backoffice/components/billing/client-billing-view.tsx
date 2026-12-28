@@ -29,7 +29,8 @@ import {
   MediaPreviewDialog,
   type MediaPreviewItem,
 } from "@/components/knowledge/file-preview-dialog";
-import { Notice, Panel } from "@/components/panel";
+import { Notice, Panel, Section } from "@/components/panel";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
   Empty,
@@ -50,6 +51,7 @@ import {
 } from "@/components/ui/table";
 import { formatDate, formatNumber } from "@/lib/format";
 import { formatCentsUsd, formatYearMonth } from "@/lib/kapso-plans";
+import { useClientBilling, useMe } from "@/lib/queries";
 import type {
   ClientBillingChargeDto,
   ClientBillingInvoiceDto,
@@ -66,18 +68,34 @@ function isPendingCharge(charge: ClientBillingChargeDto): boolean {
   );
 }
 
-function chargeDateLabel(charge: ClientBillingChargeDto): string {
+function chargeDateParts(charge: ClientBillingChargeDto): {
+  primary: string;
+  secondary: string | null;
+} {
   if (charge.paidAt) {
-    const base = `Pagado el ${formatDate(charge.paidAt)}`;
-    return charge.paymentMethod ? `${base} · ${charge.paymentMethod}` : base;
+    return {
+      primary: `Pagado el ${formatDate(charge.paidAt)}`,
+      secondary: charge.paymentMethod || null,
+    };
   }
   if (charge.effectiveStatus === "paid") {
-    return charge.paymentMethod || "—";
+    return {
+      primary: charge.paymentMethod || "—",
+      secondary: null,
+    };
   }
   if (charge.dueDate) {
-    return `Vence ${formatInvoiceDate(charge.dueDate)}`;
+    return {
+      primary: `Vence ${formatInvoiceDate(charge.dueDate)}`,
+      secondary: null,
+    };
   }
-  return "—";
+  return { primary: "—", secondary: null };
+}
+
+function chargeDateLabel(charge: ClientBillingChargeDto): string {
+  const { primary, secondary } = chargeDateParts(charge);
+  return secondary ? `${primary} · ${secondary}` : primary;
 }
 
 function planCaption(plan: ClientBillingOverview["plan"]): string {
@@ -115,8 +133,8 @@ function conceptsSummary(invoice: ClientBillingInvoiceDto): {
 
 export function ClientBillingSkeleton() {
   return (
-    <div className="flex flex-col gap-6 px-4 lg:px-6">
-      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+    <div className="flex flex-col gap-6">
+      <div className="grid grid-cols-2 gap-3 @3xl/content:grid-cols-4">
         {Array.from({ length: 4 }, (_, index) => (
           <Skeleton key={index} className="h-28 rounded-xl" />
         ))}
@@ -124,6 +142,40 @@ export function ClientBillingSkeleton() {
       <Skeleton className="h-64 rounded-xl" />
       <Skeleton className="h-52 rounded-xl" />
     </div>
+  );
+}
+
+export function ClientBillingSection() {
+  const me = useMe();
+  const hasCompany = Boolean(me.data?.company);
+  const billing = useClientBilling(hasCompany);
+
+  return (
+    <Section
+      title="Facturación"
+      description="Consulta tu abono mensual, el estado de tus pagos y descarga tus facturas."
+    >
+      {me.isPending || !hasCompany || (billing.isPending && !billing.data) ? (
+        <ClientBillingSkeleton />
+      ) : !billing.data && billing.isError ? (
+        <Alert variant="destructive">
+          <AlertTitle>No se pudo cargar la facturación</AlertTitle>
+          <AlertDescription>{billing.error.message}</AlertDescription>
+        </Alert>
+      ) : billing.data ? (
+        <>
+          {billing.isError ? (
+            <Alert variant="destructive">
+              <AlertTitle>No se pudo actualizar la facturación</AlertTitle>
+              <AlertDescription>{billing.error.message}</AlertDescription>
+            </Alert>
+          ) : null}
+          <ClientBillingView data={billing.data} />
+        </>
+      ) : (
+        <ClientBillingSkeleton />
+      )}
+    </Section>
   );
 }
 
@@ -296,7 +348,7 @@ export function ClientBillingView({ data }: { data: ClientBillingOverview }) {
           </Notice>
         ) : null}
 
-        <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+        <div className="grid grid-cols-2 gap-3 @3xl/content:grid-cols-4">
           <div className="flex min-w-0 flex-col gap-1 rounded-xl bg-card px-4 py-4 ring-1 ring-border/60 dark:ring-0">
             <div className="flex flex-wrap items-center justify-between gap-1.5">
               <p className="text-[13px] leading-snug text-muted-foreground">
@@ -435,7 +487,7 @@ export function ClientBillingView({ data }: { data: ClientBillingOverview }) {
             </p>
           ) : (
             <div>
-              <ul className="divide-y divide-border/70 md:hidden">
+              <ul className="divide-y divide-border/70 @2xl/content:hidden">
                 {filteredCharges.map((charge, index) => {
                   const isWaived = charge.effectiveStatus === "waived";
                   const dateText = chargeDateLabel(charge);
@@ -496,11 +548,10 @@ export function ClientBillingView({ data }: { data: ClientBillingOverview }) {
                 })}
               </ul>
 
-              <div className="max-md:hidden">
+              <div className="hidden @2xl/content:block">
                 <Table>
                   <TableHeader>
                     <TableRow>
-                      <TableHead>Mes</TableHead>
                       <TableHead>Concepto</TableHead>
                       <TableHead>Estado</TableHead>
                       <TableHead>Pago / Vencimiento</TableHead>
@@ -512,6 +563,7 @@ export function ClientBillingView({ data }: { data: ClientBillingOverview }) {
                     {filteredCharges.map((charge, index) => {
                       const isWaived = charge.effectiveStatus === "waived";
                       const kindSubtitle = chargeKindSubtitle(charge);
+                      const dateParts = chargeDateParts(charge);
                       return (
                         <TableRow
                           key={
@@ -519,18 +571,14 @@ export function ClientBillingView({ data }: { data: ClientBillingOverview }) {
                             `${charge.month}-${charge.kind}-${index}`
                           }
                         >
-                          <TableCell className="whitespace-nowrap">
-                            {formatYearMonth(charge.month)}
-                          </TableCell>
                           <TableCell className="whitespace-normal">
                             <span className="block font-medium">
                               {charge.description}
                             </span>
-                            {kindSubtitle ? (
-                              <span className="block text-xs text-muted-foreground">
-                                {kindSubtitle}
-                              </span>
-                            ) : null}
+                            <span className="block text-xs text-muted-foreground">
+                              {formatYearMonth(charge.month)}
+                              {kindSubtitle ? ` · ${kindSubtitle}` : ""}
+                            </span>
                           </TableCell>
                           <TableCell>
                             <PaymentStatusPill
@@ -538,7 +586,14 @@ export function ClientBillingView({ data }: { data: ClientBillingOverview }) {
                             />
                           </TableCell>
                           <TableCell className="text-xs text-muted-foreground">
-                            {chargeDateLabel(charge)}
+                            <span className="block text-foreground/85">
+                              {dateParts.primary}
+                            </span>
+                            {dateParts.secondary ? (
+                              <span className="block">
+                                {dateParts.secondary}
+                              </span>
+                            ) : null}
                           </TableCell>
                           <TableCell
                             className={cn(
@@ -588,7 +643,7 @@ export function ClientBillingView({ data }: { data: ClientBillingOverview }) {
               </p>
             ) : (
               <div>
-                <ul className="divide-y divide-border/70 md:hidden">
+                <ul className="divide-y divide-border/70 @2xl/content:hidden">
                   {invoices.map((invoice) => {
                     const { primary, extraCount } = conceptsSummary(invoice);
                     const isDownloading = downloadingId === invoice.id;
@@ -650,7 +705,7 @@ export function ClientBillingView({ data }: { data: ClientBillingOverview }) {
                   })}
                 </ul>
 
-                <div className="max-md:hidden">
+                <div className="hidden @2xl/content:block">
                   <Table>
                     <TableHeader>
                       <TableRow>
