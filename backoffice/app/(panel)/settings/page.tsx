@@ -8,6 +8,8 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
+import { cn } from "cn";
+import { ClientBillingSection } from "@/components/billing/client-billing-view";
 import { IntegrationSection } from "@/components/integrations/integrations-section";
 import { OperatorsPanel } from "@/components/operators/operators-panel";
 import type { ConfigDraft } from "@/components/settings/config-draft";
@@ -57,10 +59,12 @@ type Navigation = {
 function Shell({
   nav,
   stateOf,
+  wide = false,
   children,
 }: {
   nav: Navigation;
   stateOf?: (id: SectionId) => "error" | "changed" | null;
+  wide?: boolean;
   children: ReactNode;
 }) {
   return (
@@ -73,7 +77,12 @@ function Shell({
           stateOf={stateOf}
         />
       </aside>
-      <div className="@container/content max-w-4xl min-w-0 flex-1">
+      <div
+        className={cn(
+          "@container/content min-w-0 flex-1",
+          wide ? "max-w-5xl" : "max-w-4xl",
+        )}
+      >
         {children}
       </div>
     </div>
@@ -126,6 +135,7 @@ function LoadedSettings({
     <ConfigEditorProvider value={editor}>
       <Shell
         nav={nav}
+        wide={active === "billing"}
         stateOf={(id) => (isConfigSection(id) ? editor.sectionState(id) : null)}
       >
         <form onSubmit={onSubmit} hidden={!isAssistantSection(active)}>
@@ -166,6 +176,7 @@ function LoadedSettings({
         {active === "prompt" ? (
           <PromptSection rules={data.platformRules} />
         ) : null}
+        {active === "billing" ? <ClientBillingSection /> : null}
         {active === "versions" ? <VersionsCard /> : null}
         {active === "operators" && supportCompanyId ? (
           <Section
@@ -188,7 +199,6 @@ function SettingsView() {
   const pathname = usePathname();
   const params = useSearchParams();
   const me = useMe();
-  const settings = useSettings();
   const rootRef = useRef<HTMLDivElement>(null);
   // Operators are managed by a platform admin, from Empresas or from here through support access.
   const supportCompanyId = me.data?.supportAccess
@@ -207,6 +217,7 @@ function SettingsView() {
     requested && available.includes(requested as SectionId)
       ? (requested as SectionId)
       : DEFAULT_SECTION;
+  const settings = useSettings(active !== "billing");
 
   const select = (id: SectionId) => {
     const next = new URLSearchParams(params);
@@ -232,6 +243,10 @@ function SettingsView() {
           supportCompanyId={supportCompanyId}
           companyName={companyName}
         />
+      ) : active === "billing" ? (
+        <Shell nav={nav} wide>
+          <ClientBillingSection />
+        </Shell>
       ) : (
         <Shell nav={nav}>
           {settings.isError ? (

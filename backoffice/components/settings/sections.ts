@@ -10,6 +10,7 @@ import {
   MessageCircleIcon,
   MessageSquareQuoteIcon,
   MessagesSquareIcon,
+  ReceiptTextIcon,
   ScrollTextIcon,
   ShieldBanIcon,
   UsersIcon,
@@ -43,6 +44,7 @@ export type SectionId =
   | IntegrationSectionId
   | "instructions"
   | "prompt"
+  | "billing"
   | "versions"
   | "operators";
 
@@ -87,6 +89,7 @@ export const SECTION_GROUPS: SectionGroup[] = [
   {
     label: "Empresa",
     items: [
+      { id: "billing", label: "Facturación", icon: ReceiptTextIcon },
       { id: "versions", label: "Historial", icon: HistoryIcon },
       {
         id: "operators",

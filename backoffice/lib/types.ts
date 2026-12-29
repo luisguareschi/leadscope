@@ -1206,3 +1206,79 @@ export type CreateClientInvoiceInput = {
   dueDate?: string | null;
   notes?: string | null;
 };
+
+/* -------------------------------------------------------------------------- */
+/* Client Billing (`/internal/billing`)                                        */
+/* -------------------------------------------------------------------------- */
+
+export type ClientBillingPlan = {
+  configured: boolean;
+  monthlyFeeCents: number;
+  billingDay: number;
+  billingStartMonth: string | null;
+  status: ClientBillingStatus;
+  anthropicPaidByPlatform: boolean;
+};
+
+export type ClientBillingSummary = {
+  currentMonth: string;
+  pendingCents: number;
+  overdueCents: number;
+  overdueCount: number;
+  pendingCount: number;
+  paidCents: number;
+  paidCount: number;
+  issuedInvoicesCount: number;
+  nextDueDate: string | null;
+};
+
+export type ClientBillingChargeDto = {
+  id: string | null;
+  synthetic: boolean;
+  month: string;
+  kind: ClientChargeKind;
+  description: string;
+  amountCents: number;
+  status: ClientChargeStatus;
+  overdue: boolean;
+  effectiveStatus: MonthPaymentStatus;
+  dueDate: string | null;
+  paidAt: string | null;
+  paymentMethod: string | null;
+  invoice: { id: string; number: string } | null;
+};
+
+export type ClientBillingInvoiceItemDto = {
+  id: string;
+  description: string;
+  periodMonth: string | null;
+  amountCents: number;
+};
+
+export type ClientBillingInvoiceDto = {
+  id: string;
+  number: string;
+  issueDate: string;
+  dueDate: string | null;
+  recipientName: string;
+  notes: string | null;
+  totalCents: number;
+  updatedAt: string;
+  items: ClientBillingInvoiceItemDto[];
+};
+
+export type ClientPaymentInfoDto = {
+  issuerName: string;
+  issuerEmail: string | null;
+  issuerPhone: string | null;
+  paymentDetails: string | null;
+};
+
+export type ClientBillingOverview = {
+  company: { id: string; name: string };
+  plan: ClientBillingPlan;
+  summary: ClientBillingSummary;
+  paymentInfo: ClientPaymentInfoDto | null;
+  charges: ClientBillingChargeDto[];
+  invoices: ClientBillingInvoiceDto[];
+};

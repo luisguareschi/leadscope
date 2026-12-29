@@ -27,6 +27,7 @@ import type {
   AssistantStatus,
   AuthUserRemoval,
   ChatMessage,
+  ClientBillingOverview,
   ClientChargeDto,
   ClientInvoiceDto,
   CompanyBillingProfileDto,
@@ -986,10 +987,11 @@ export function useSettingsOptions() {
   });
 }
 
-export function useSettings() {
+export function useSettings(enabled = true) {
   const api = useApi();
   return useQuery({
     queryKey: ["settings"],
+    enabled,
     queryFn: () => api<CompanySettings>("/internal/settings"),
   });
 }
@@ -1029,6 +1031,7 @@ function useSettingsMutation<T>(
       void client.invalidateQueries({ queryKey: ["companies"] });
       void client.invalidateQueries({ queryKey: ["metrics"] });
       void client.invalidateQueries({ queryKey: ["admin"] });
+      void client.invalidateQueries({ queryKey: ["billing"] });
       void client.invalidateQueries({ queryKey: ["whatsapp", "templates"] });
       return client.invalidateQueries({ queryKey: ["settings"] });
     },
@@ -1321,6 +1324,16 @@ export function useSendTestPush() {
   });
 }
 
+/** Client-facing billing overview for the active company (`/settings?tab=billing`). */
+export function useClientBilling(enabled = true) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ["billing"],
+    enabled,
+    queryFn: () => api<ClientBillingOverview>("/internal/billing"),
+  });
+}
+
 /* -------------------------------------------------------------------------- */
 /* Superadmin Platform Dashboard (`/internal/admin/*`)                         */
 /* -------------------------------------------------------------------------- */
@@ -1402,6 +1415,7 @@ export function useUpdateAdminCompanyBilling(companyId: string) {
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: ["admin"] });
       void client.invalidateQueries({ queryKey: ["metrics"] });
+      void client.invalidateQueries({ queryKey: ["billing"] });
     },
   });
 }
@@ -1506,7 +1520,10 @@ export function useCreateClientCharge() {
         method: "POST",
         body: JSON.stringify(input),
       }),
-    onSuccess: () => client.invalidateQueries({ queryKey: ["admin"] }),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ["billing"] });
+      return client.invalidateQueries({ queryKey: ["admin"] });
+    },
   });
 }
 
@@ -1528,7 +1545,10 @@ export function useUpdateClientCharge() {
           body: JSON.stringify(patch),
         },
       ),
-    onSuccess: () => client.invalidateQueries({ queryKey: ["admin"] }),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ["billing"] });
+      return client.invalidateQueries({ queryKey: ["admin"] });
+    },
   });
 }
 
@@ -1547,7 +1567,10 @@ export function useMarkCompanyPaid() {
           body: JSON.stringify(body),
         },
       ),
-    onSuccess: () => client.invalidateQueries({ queryKey: ["admin"] }),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ["billing"] });
+      return client.invalidateQueries({ queryKey: ["admin"] });
+    },
   });
 }
 
@@ -1559,7 +1582,10 @@ export function useDeleteClientCharge() {
       api<void>(`/internal/admin/billing/charges/${chargeId}`, {
         method: "DELETE",
       }),
-    onSuccess: () => client.invalidateQueries({ queryKey: ["admin"] }),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ["billing"] });
+      return client.invalidateQueries({ queryKey: ["admin"] });
+    },
   });
 }
 
@@ -1592,6 +1618,7 @@ export function useUpdateAdminBillingSettings() {
         queryKey: ["admin", "billing", "settings"],
       });
       void client.invalidateQueries({ queryKey: ["admin", "audit"] });
+      void client.invalidateQueries({ queryKey: ["billing"] });
     },
   });
 }
@@ -1636,7 +1663,10 @@ export function useCreateClientInvoice() {
         method: "POST",
         body: JSON.stringify(input),
       }),
-    onSuccess: () => client.invalidateQueries({ queryKey: ["admin"] }),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ["billing"] });
+      return client.invalidateQueries({ queryKey: ["admin"] });
+    },
   });
 }
 
@@ -1658,7 +1688,10 @@ export function useVoidClientInvoice() {
           body: JSON.stringify(reason?.trim() ? { reason: reason.trim() } : {}),
         },
       ),
-    onSuccess: () => client.invalidateQueries({ queryKey: ["admin"] }),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ["billing"] });
+      return client.invalidateQueries({ queryKey: ["admin"] });
+    },
   });
 }
 

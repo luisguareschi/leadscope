@@ -30,40 +30,51 @@ export function InvoiceStatusPill({
   );
 }
 
+const DEFAULT_INVOICE_BASE_PATH = "/internal/admin/billing/invoices";
+
 export function invoicePdfPath(
   invoiceId: string,
   updatedAt?: string,
   download?: boolean,
+  basePath = DEFAULT_INVOICE_BASE_PATH,
 ): string {
   const params = new URLSearchParams();
   if (updatedAt) params.set("v", updatedAt);
   if (download) params.set("download", "1");
   const qs = params.toString();
   return qs
-    ? `/internal/admin/billing/invoices/${invoiceId}/pdf?${qs}`
-    : `/internal/admin/billing/invoices/${invoiceId}/pdf`;
+    ? `${basePath}/${invoiceId}/pdf?${qs}`
+    : `${basePath}/${invoiceId}/pdf`;
 }
 
-export function toInvoiceMediaPreview(invoice: {
-  id: string;
-  number: string;
-  companyName?: string;
-  recipientName?: string;
-  updatedAt?: string;
-}): MediaPreviewItem {
+export function toInvoiceMediaPreview(
+  invoice: {
+    id: string;
+    number: string;
+    companyName?: string;
+    recipientName?: string;
+    updatedAt?: string;
+  },
+  basePath = DEFAULT_INVOICE_BASE_PATH,
+): MediaPreviewItem {
   const clientLabel = invoice.recipientName || invoice.companyName;
   return {
     id: invoice.updatedAt ? `${invoice.id}:${invoice.updatedAt}` : invoice.id,
     name: `${invoice.number}.pdf`,
     mimeType: "application/pdf",
-    downloadPath: invoicePdfPath(invoice.id, invoice.updatedAt),
+    downloadPath: invoicePdfPath(
+      invoice.id,
+      invoice.updatedAt,
+      false,
+      basePath,
+    ),
     description: clientLabel
       ? `Factura comercial · ${clientLabel}`
       : "Factura comercial en PDF",
   };
 }
 
-export function useDownloadInvoicePdf() {
+export function useDownloadInvoicePdf(basePath = DEFAULT_INVOICE_BASE_PATH) {
   const fetchBlob = useFetchBlob();
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
 
@@ -72,7 +83,7 @@ export function useDownloadInvoicePdf() {
       setDownloadingId(invoice.id);
       try {
         const rawBlob = await fetchBlob(
-          invoicePdfPath(invoice.id, invoice.updatedAt, true),
+          invoicePdfPath(invoice.id, invoice.updatedAt, true, basePath),
         );
         const pdfBlob = new Blob([rawBlob], { type: "application/pdf" });
         const url = URL.createObjectURL(pdfBlob);
@@ -93,7 +104,7 @@ export function useDownloadInvoicePdf() {
         setDownloadingId(null);
       }
     },
-    [fetchBlob],
+    [fetchBlob, basePath],
   );
 
   return { downloadingId, downloadInvoicePdf };
