@@ -48,7 +48,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { formatDate, formatNumber } from "@/lib/format";
+import { formatNumber } from "@/lib/format";
 import { formatCentsUsd, formatYearMonth } from "@/lib/kapso-plans";
 import { useClientBilling, useMe } from "@/lib/queries";
 import type {
@@ -71,17 +71,19 @@ function chargeDateParts(charge: ClientBillingChargeDto): {
   primary: string;
   secondary: string | null;
 } {
-  if (charge.paidAt) {
-    return {
-      primary: `Pagado el ${formatDate(charge.paidAt)}`,
-      secondary: charge.paymentMethod || null,
-    };
-  }
   if (charge.effectiveStatus === "paid") {
-    return {
-      primary: charge.paymentMethod || "—",
-      secondary: null,
-    };
+    return charge.paidAt
+      ? {
+          primary: `Pagado el ${formatInvoiceDate(charge.paidAt)}`,
+          secondary: charge.paymentMethod || null,
+        }
+      : {
+          primary: charge.paymentMethod || "—",
+          secondary: null,
+        };
+  }
+  if (charge.effectiveStatus === "waived") {
+    return { primary: "—", secondary: null };
   }
   if (charge.dueDate) {
     return {
@@ -297,10 +299,10 @@ export function ClientBillingView({ data }: { data: ClientBillingOverview }) {
   ];
 
   const balanceValueClass =
-    summary.overdueCount > 0
-      ? "text-destructive"
-      : summary.pendingCents === 0
-        ? "text-status-ok"
+    summary.pendingCents === 0
+      ? "text-status-ok"
+      : summary.overdueCount > 0 && summary.overdueCents > 0
+        ? "text-destructive"
         : "text-primary";
 
   return (
@@ -419,14 +421,14 @@ export function ClientBillingView({ data }: { data: ClientBillingOverview }) {
           ) : (
             <div>
               <ul className="divide-y divide-border/70 @2xl/content:hidden">
-                {filteredCharges.map((charge, index) => {
+                {filteredCharges.map((charge) => {
                   const isWaived = charge.effectiveStatus === "waived";
                   const dateText = chargeDateLabel(charge);
                   const kindSubtitle = chargeKindSubtitle(charge);
                   return (
                     <li
                       key={
-                        charge.id ?? `${charge.month}-${charge.kind}-${index}`
+                        charge.id ?? `synthetic:${charge.month}:${charge.kind}`
                       }
                       className="flex flex-col gap-2.5 px-4 py-3.5"
                     >
@@ -491,7 +493,7 @@ export function ClientBillingView({ data }: { data: ClientBillingOverview }) {
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {filteredCharges.map((charge, index) => {
+                    {filteredCharges.map((charge) => {
                       const isWaived = charge.effectiveStatus === "waived";
                       const kindSubtitle = chargeKindSubtitle(charge);
                       const dateParts = chargeDateParts(charge);
@@ -499,7 +501,7 @@ export function ClientBillingView({ data }: { data: ClientBillingOverview }) {
                         <TableRow
                           key={
                             charge.id ??
-                            `${charge.month}-${charge.kind}-${index}`
+                            `synthetic:${charge.month}:${charge.kind}`
                           }
                         >
                           <TableCell className="whitespace-normal">
@@ -692,6 +694,7 @@ export function ClientBillingView({ data }: { data: ClientBillingOverview }) {
                                   type="button"
                                   size="xs"
                                   variant="outline"
+                                  aria-label={`Ver PDF de ${invoice.number}`}
                                   onClick={() => openInvoicePreview(invoice)}
                                 >
                                   <EyeIcon />
@@ -702,6 +705,7 @@ export function ClientBillingView({ data }: { data: ClientBillingOverview }) {
                                   size="xs"
                                   variant="ghost"
                                   disabled={isDownloading}
+                                  aria-label={`Descargar PDF de ${invoice.number}`}
                                   onClick={() =>
                                     void downloadInvoicePdf(invoice)
                                   }

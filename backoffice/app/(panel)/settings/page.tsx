@@ -199,7 +199,6 @@ function SettingsView() {
   const pathname = usePathname();
   const params = useSearchParams();
   const me = useMe();
-  const settings = useSettings();
   const rootRef = useRef<HTMLDivElement>(null);
   // Operators are managed by a platform admin, from Empresas or from here through support access.
   const supportCompanyId = me.data?.supportAccess
@@ -218,6 +217,7 @@ function SettingsView() {
     requested && available.includes(requested as SectionId)
       ? (requested as SectionId)
       : DEFAULT_SECTION;
+  const settings = useSettings(active !== "billing");
 
   const select = (id: SectionId) => {
     const next = new URLSearchParams(params);

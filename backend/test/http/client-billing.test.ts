@@ -764,4 +764,129 @@ describe("client invoice PDF endpoint", () => {
       .set(altamiraOp)
       .expect(404);
   });
+
+  it("blocks archived operators and archived companies with 403 across billing and PDF endpoints", async () => {
+    const charge = (
+      await request(app)
+        .post("/internal/admin/billing/charges")
+        .set(admin)
+        .send({
+          companyId: altamiraId,
+          month: "2026-12",
+          kind: "one_time",
+          description: "Cargo test",
+          amountCents: 10_000,
+          status: "pending",
+        })
+        .expect(201)
+    ).body.charge;
+
+    const invoice = (
+      await request(app)
+        .post("/internal/admin/billing/invoices")
+        .set(admin)
+        .send({
+          companyId: altamiraId,
+          charges: [{ type: "persisted", chargeId: charge.id }],
+        })
+        .expect(201)
+    ).body.invoice;
+
+    await db.operator.updateMany({
+      where: { companyId: altamiraId, email: "vicky@altamira.uy" },
+      data: { archivedAt: NOW },
+    });
+
+    const archivedOpRes = await request(app)
+      .get("/internal/billing")
+      .set(altamiraOp)
+      .expect(403);
+    expect(archivedOpRes.body.error.code).toBe("operator_archived");
+
+    const archivedOpPdf = await request(app)
+      .get(`/internal/billing/invoices/${invoice.id}/pdf`)
+      .set(altamiraOp)
+      .expect(403);
+    expect(archivedOpPdf.body.error.code).toBe("operator_archived");
+
+    await db.operator.updateMany({
+      where: { companyId: altamiraId, email: "vicky@altamira.uy" },
+      data: { archivedAt: null },
+    });
+    await db.company.update({
+      where: { id: altamiraId },
+      data: { archivedAt: NOW },
+    });
+
+    const archivedCoRes = await request(app)
+      .get("/internal/billing")
+      .set(altamiraOp)
+      .expect(403);
+    expect(archivedCoRes.body.error.code).toBe("company_archived");
+
+    const archivedCoPdf = await request(app)
+      .get(`/internal/billing/invoices/${invoice.id}/pdf`)
+      .set(altamiraOp)
+      .expect(403);
+    expect(archivedCoPdf.body.error.code).toBe("company_archived");
+  });
+
+  it("handles non-active billing statuses and zero-fee Anthropic-rebilled plans without synthesizing invalid charges", async () => {
+    await db.llmUsage.create({
+      data: {
+        companyId: altamiraId,
+        model: "claude-haiku-4-5",
+        inputTokens: 1_000_000,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        latencyMs: 40,
+        createdAt: new Date("2026-12-10T15:00:00.000Z"),
+      },
+    });
+
+    // Paused profile must not synthesize subscription or Anthropic reimbursement charges.
+    await request(app)
+      .put(`/internal/admin/companies/${altamiraId}/billing`)
+      .set(admin)
+      .send({
+        monthlyFeeCents: 35_000,
+        billingDay: 5,
+        billingStartMonth: "2026-12",
+        status: "paused",
+        anthropicPaidByPlatform: true,
+      })
+      .expect(200);
+
+    const pausedRes = await request(app)
+      .get("/internal/billing")
+      .set(altamiraOp)
+      .expect(200);
+    expect(pausedRes.body.plan.status).toBe("paused");
+    expect(pausedRes.body.charges).toEqual([]);
+
+    // Active profile with monthlyFeeCents = 0 and anthropicPaidByPlatform = true synthesizes only Anthropic reimbursement.
+    await request(app)
+      .put(`/internal/admin/companies/${altamiraId}/billing`)
+      .set(admin)
+      .send({
+        monthlyFeeCents: 0,
+        billingDay: 5,
+        billingStartMonth: "2026-12",
+        status: "active",
+        anthropicPaidByPlatform: true,
+      })
+      .expect(200);
+
+    const zeroFeeRes = await request(app)
+      .get("/internal/billing")
+      .set(altamiraOp)
+      .expect(200);
+    expect(zeroFeeRes.body.charges).toHaveLength(1);
+    expect(zeroFeeRes.body.charges[0]).toMatchObject({
+      synthetic: true,
+      kind: "anthropic_reimbursement",
+      amountCents: 100,
+    });
+  });
 });

@@ -987,10 +987,11 @@ export function useSettingsOptions() {
   });
 }
 
-export function useSettings() {
+export function useSettings(enabled = true) {
   const api = useApi();
   return useQuery({
     queryKey: ["settings"],
+    enabled,
     queryFn: () => api<CompanySettings>("/internal/settings"),
   });
 }
@@ -1030,6 +1031,7 @@ function useSettingsMutation<T>(
       void client.invalidateQueries({ queryKey: ["companies"] });
       void client.invalidateQueries({ queryKey: ["metrics"] });
       void client.invalidateQueries({ queryKey: ["admin"] });
+      void client.invalidateQueries({ queryKey: ["billing"] });
       void client.invalidateQueries({ queryKey: ["whatsapp", "templates"] });
       return client.invalidateQueries({ queryKey: ["settings"] });
     },
@@ -1322,7 +1324,7 @@ export function useSendTestPush() {
   });
 }
 
-/** Client-facing billing overview for the active company (`/billing`). */
+/** Client-facing billing overview for the active company (`/settings?tab=billing`). */
 export function useClientBilling(enabled = true) {
   const api = useApi();
   return useQuery({
