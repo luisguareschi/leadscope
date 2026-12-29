@@ -5,7 +5,6 @@ import { toast } from "sonner";
 import {
   Building2Icon,
   CheckIcon,
-  CircleAlertIcon,
   CopyIcon,
   DownloadIcon,
   EyeIcon,
@@ -29,7 +28,7 @@ import {
   MediaPreviewDialog,
   type MediaPreviewItem,
 } from "@/components/knowledge/file-preview-dialog";
-import { Notice, Panel, Section } from "@/components/panel";
+import { Panel, Section } from "@/components/panel";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
@@ -134,8 +133,8 @@ function conceptsSummary(invoice: ClientBillingInvoiceDto): {
 export function ClientBillingSkeleton() {
   return (
     <div className="flex flex-col gap-6">
-      <div className="grid grid-cols-2 gap-3 @3xl/content:grid-cols-4">
-        {Array.from({ length: 4 }, (_, index) => (
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        {Array.from({ length: 2 }, (_, index) => (
           <Skeleton key={index} className="h-28 rounded-xl" />
         ))}
       </div>
@@ -204,8 +203,6 @@ export function ClientBillingView({ data }: { data: ClientBillingOverview }) {
     [invoices],
   );
 
-  const latestInvoice = invoices[0] ?? null;
-
   const pendingChargesCount = useMemo(
     () => charges.filter(isPendingCharge).length,
     [charges],
@@ -267,12 +264,6 @@ export function ClientBillingView({ data }: { data: ClientBillingOverview }) {
     }
   };
 
-  const scrollToPaymentInfo = () => {
-    document
-      .getElementById("datos-de-pago")
-      ?.scrollIntoView({ behavior: "smooth", block: "start" });
-  };
-
   if (!plan.configured && charges.length === 0 && invoices.length === 0) {
     return (
       <Panel>
@@ -315,40 +306,7 @@ export function ClientBillingView({ data }: { data: ClientBillingOverview }) {
   return (
     <>
       <div className="flex flex-col gap-6">
-        {summary.overdueCount > 0 ? (
-          <Notice
-            tone="error"
-            icon={<CircleAlertIcon />}
-            title={
-              summary.overdueCount === 1
-                ? "Tienes 1 cobro vencido"
-                : `Tienes ${formatNumber(summary.overdueCount)} cobros vencidos`
-            }
-            action={
-              paymentDetailsText ? (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={scrollToPaymentInfo}
-                >
-                  Ver datos de pago
-                </Button>
-              ) : undefined
-            }
-          >
-            Saldo vencido:{" "}
-            <span className="font-medium text-foreground tabular-nums">
-              {formatCentsUsd(summary.overdueCents)}
-            </span>
-            .{" "}
-            {paymentDetailsText
-              ? "Consulta los datos de pago abajo para regularizarlo."
-              : "Si ya realizaste el pago, contáctanos para actualizar el estado."}
-          </Notice>
-        ) : null}
-
-        <div className="grid grid-cols-2 gap-3 @3xl/content:grid-cols-4">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="flex min-w-0 flex-col gap-1 rounded-xl bg-card px-4 py-4 ring-1 ring-border/60 dark:ring-0">
             <div className="flex flex-wrap items-center justify-between gap-1.5">
               <p className="text-[13px] leading-snug text-muted-foreground">
@@ -406,33 +364,6 @@ export function ClientBillingView({ data }: { data: ClientBillingOverview }) {
                     }`}
               </p>
             )}
-          </div>
-
-          <div className="flex min-w-0 flex-col gap-1 rounded-xl bg-card px-4 py-4 ring-1 ring-border/60 dark:ring-0">
-            <p className="text-[13px] leading-snug text-muted-foreground">
-              Total pagado
-            </p>
-            <p className="font-heading text-xl font-semibold tracking-tight tabular-nums sm:text-2xl">
-              {formatCentsUsd(summary.paidCents)}
-            </p>
-            <p className="text-xs leading-snug text-pretty text-muted-foreground">
-              {formatNumber(summary.paidCount)}{" "}
-              {summary.paidCount === 1 ? "cobro pagado" : "cobros pagados"}
-            </p>
-          </div>
-
-          <div className="flex min-w-0 flex-col gap-1 rounded-xl bg-card px-4 py-4 ring-1 ring-border/60 dark:ring-0">
-            <p className="text-[13px] leading-snug text-muted-foreground">
-              Facturas emitidas
-            </p>
-            <p className="font-heading text-xl font-semibold tracking-tight tabular-nums sm:text-2xl">
-              {formatNumber(summary.issuedInvoicesCount)}
-            </p>
-            <p className="text-xs leading-snug text-pretty text-muted-foreground">
-              {latestInvoice
-                ? `${latestInvoice.number} · ${formatInvoiceDate(latestInvoice.issueDate)}`
-                : "Sin facturas emitidas todavía"}
-            </p>
           </div>
         </div>
 
@@ -797,8 +728,6 @@ export function ClientBillingView({ data }: { data: ClientBillingOverview }) {
 
         {paymentInfo ? (
           <Panel
-            id="datos-de-pago"
-            className="scroll-mt-4"
             title="Datos de pago"
             description="Información para realizar tus pagos y consultas de facturación."
             actions={

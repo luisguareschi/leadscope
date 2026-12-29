@@ -54,7 +54,6 @@ export function Section({
 
 /** A bordered group of rows, with an optional heading of its own. */
 export function Panel({
-  id,
   title,
   description,
   actions,
@@ -62,7 +61,6 @@ export function Panel({
   headerClassName,
   children,
 }: {
-  id?: string;
   title?: ReactNode;
   description?: ReactNode;
   actions?: ReactNode;
@@ -72,7 +70,6 @@ export function Panel({
 }) {
   return (
     <div
-      id={id}
       className={cn(
         "divide-y divide-border/70 overflow-hidden rounded-xl bg-card ring-1 ring-border/60 dark:ring-0",
         className,
